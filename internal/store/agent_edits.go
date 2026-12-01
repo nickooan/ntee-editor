@@ -67,6 +67,9 @@ type AgentEditSession struct {
 	// GitReport is what the agent said it did about GitFollowUp; nil until
 	// it reports.
 	GitReport *AgentEditGitReport `json:"gitReport,omitempty"`
+	// Threads are the user's comment threads with the session's agents,
+	// kept with the record (and trimmed with it); stored as [] for none.
+	Threads []ReviewThread `json:"threads"`
 }
 
 // AgentEditGitReport is the agent's word on the git work the user asked of
@@ -105,6 +108,9 @@ type AgentEditChangeRequest struct {
 	At         time.Time `json:"at"`
 	AnsweredAt time.Time `json:"answeredAt"` // zero until an agent edits or ends
 	AnsweredBy string    `json:"answeredBy"` // the agent that answered; "" = unnamed
+	// ThreadIDs are the comments that asked for the changes; [] for a plain
+	// request, which sends the user to the agent's terminal instead.
+	ThreadIDs []string `json:"threadIds"`
 }
 
 // OpenChangeRequest is the user's change request no agent has answered yet.
@@ -122,6 +128,16 @@ func (session AgentEditSession) WithStoredDefaults() AgentEditSession {
 	if session.ChangeRequests == nil {
 		session.ChangeRequests = []AgentEditChangeRequest{}
 	}
+	if slices.ContainsFunc(session.ChangeRequests, func(request AgentEditChangeRequest) bool { return request.ThreadIDs == nil }) {
+		requests := slices.Clone(session.ChangeRequests) // callers share the slice
+		for index := range requests {
+			if requests[index].ThreadIDs == nil {
+				requests[index].ThreadIDs = []string{}
+			}
+		}
+		session.ChangeRequests = requests
+	}
+	session.Threads = withThreadDefaults(session.Threads)
 	if session.GitFollowUp == "" {
 		session.GitFollowUp = GitFollowUpNone
 	}
@@ -308,6 +324,14 @@ func SummarizeAgentEdit(session AgentEditSession) AgentEditSession {
 		files[index] = AgentEditFile{Rel: file.Rel, BaseExists: file.BaseExists, BaseSession: file.BaseSession, Result: file.Result, ResultNote: file.ResultNote, Edits: []AgentEdit{}}
 	}
 	session.Files = files
+	threads := make([]ReviewThread, len(session.Threads))
+	for index, thread := range session.Threads {
+		// The summary counts the threads; their code and messages are in
+		// the whole record.
+		thread.Code, thread.Selected, thread.Messages = []string{}, "", []ReviewThreadMessage{}
+		threads[index] = thread
+	}
+	session.Threads = threads
 	return session
 }
 
@@ -391,6 +415,7 @@ func (log *AgentEditLog) SavePendingAgentEditFiles(session AgentEditSession, cha
 	log.apartMu.Lock()
 	allFiles := !log.apart[pendingKey]
 	log.apartMu.Unlock()
+	session.Threads = withThreadDefaults(session.Threads)
 	header := pendingAgentEditHeader{AgentEditSession: session, FileRels: make([]string, len(session.Files))}
 	header.Files = []AgentEditFile{}
 	files := map[string][]byte{}
@@ -438,6 +463,7 @@ func (log *AgentEditLog) markApart(pendingKey string, apart bool) {
 }
 
 func (log *AgentEditLog) FinishAgentEdit(session AgentEditSession, keep int) error {
+	session.Threads = withThreadDefaults(session.Threads)
 	data, err := json.Marshal(session)
 	if err != nil {
 		return err
@@ -473,6 +499,7 @@ func (log *AgentEditLog) FinishAgentEdit(session AgentEditSession, keep int) err
 }
 
 func (log *AgentEditLog) SaveFinishedAgentEdit(session AgentEditSession) error {
+	session.Threads = withThreadDefaults(session.Threads)
 	data, err := json.Marshal(session)
 	if err != nil {
 		return err

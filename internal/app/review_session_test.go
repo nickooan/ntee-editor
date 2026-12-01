@@ -188,7 +188,7 @@ func TestReviewSessionStepsThroughAFilesNotes(t *testing.T) {
 	}
 	file, _ := m.selectedReviewFile()
 	markers := file.noteMarkerRows()
-	if len(markers) != 1 || !markers[file.noteRow(file.notes[0])] {
+	if len(markers) != 1 || markers[file.noteRow(file.notes[0])] != diffNoteMarkNote {
 		t.Fatalf("only the note not on screen is marked: %v", markers)
 	}
 

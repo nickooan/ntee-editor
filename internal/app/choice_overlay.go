@@ -24,6 +24,7 @@ const (
 	choiceLeaveAgentEditReview                   // Esc on a staged review: apply, discard or keep for later — same payload
 	choiceForceEndAgentEdits                     // stop waiting for a session's agents still editing — same payload
 	choiceAgentEditsUnsaved                      // before applying: replace or skip files with unsaved work — same payload
+	choiceSendReviewComment                      // send the review's comment to its agent — payload in review.comment
 )
 
 // overlayLineStyle is how one body line of a choice overlay is drawn.
@@ -165,6 +166,10 @@ func (m Model) handleChoiceKey(key string) (tea.Model, tea.Cmd) {
 		}
 	case choiceAgentEditsReady, choiceApplyAgentEdits, choiceDiscardAgentEdits, choiceLeaveAgentEditReview, choiceForceEndAgentEdits, choiceAgentEditsUnsaved:
 		return m.resolveAgentEditsChoice(kind, chosen, choiceCount)
+	case choiceSendReviewComment:
+		if chosen == 0 {
+			return m.sendReviewComment()
+		}
 	}
 	return m, nil
 }

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -35,6 +36,14 @@ type externalSession struct {
 	reviews []reviewRequest
 	base    string
 	saved   bool
+	// The session's one history record (writeReviewSessionRecord): when it
+	// was first written (its key), and the status and note it was saved
+	// with for good once saved is set. threads are the user's comment
+	// threads with the agent, released with the session.
+	recordedAt   time.Time
+	recordStatus store.ExternalStatus
+	recordNote   string
+	threads      []store.ReviewThread
 }
 
 // endedSession remembers how a session ended, so its agent is told to stop
@@ -54,7 +63,7 @@ func (m Model) handleSessionMessage(msg externalMessageMsg) (tea.Model, tea.Cmd)
 	id := msg.record.Session
 	switch msg.record.Command {
 	case extmsg.CommandWait:
-		return m.waitForSessionEnd(id, msg.reply), nil
+		return m.waitForSessionEnd(id, msg.reply)
 	case extmsg.CommandEnd:
 		return m.completeSession(id, msg.reply)
 	}
@@ -91,7 +100,7 @@ func (m Model) handleSessionMessage(msg externalMessageMsg) (tea.Model, tea.Cmd)
 				return m, nil
 			}
 			next, cmd, reply := m.receiveReviewSessionFile(pending.reviews[0])
-			sendExternalReply(msg.reply, reply)
+			sendExternalReply(msg.reply, extmsg.WithUnreadComments(reply, store.QueuedReviewThreads(next.session.threads), extmsg.SessionReview, id))
 			return next, cmd
 		}
 		m.session.steps = append(slices.Clip(m.session.steps), pending)
@@ -388,7 +397,8 @@ func (m Model) completeSession(id string, reply chan<- string) (Model, tea.Cmd) 
 	}
 	m.session.complete = true
 	if m.session.kind == extmsg.SessionReview {
-		sendExternalReply(reply, "session "+id+" complete — the user is reviewing "+strconv.Itoa(reviewFileCount(m.session.reviews))+" files")
+		complete := "session " + id + " complete — the user is reviewing " + strconv.Itoa(reviewFileCount(m.session.reviews)) + " files"
+		sendExternalReply(reply, extmsg.WithUnreadComments(complete, store.QueuedReviewThreads(m.session.threads), extmsg.SessionReview, id))
 		if !m.session.started {
 			return m, nil
 		}
@@ -403,18 +413,22 @@ func (m Model) completeSession(id string, reply chan<- string) (Model, tea.Cmd) 
 }
 
 // waitForSessionEnd is the agent's wait: it is answered when the session is
-// over — the user finished it or closed it.
-func (m Model) waitForSessionEnd(id string, reply chan<- string) Model {
+// over — the user finished it or closed it — or, for a review session, by
+// the user's comments, at once when some are queued.
+func (m Model) waitForSessionEnd(id string, reply chan<- string) (Model, tea.Cmd) {
 	if m.session.id == id {
+		if next, save, delivered := m.deliverReviewSessionComments(reply); delivered {
+			return next, save
+		}
 		m.session.waiters = append(slices.Clip(m.session.waiters), reply)
-		return m
+		return m, nil
 	}
 	if ended, ok := m.endedSessionFor(id); ok {
 		sendExternalReply(reply, ended.reply())
 	} else {
 		sendExternalReply(reply, extmsg.ErrorReply("no session "+id+" is running"))
 	}
-	return m
+	return m, nil
 }
 
 // endSession closes the running session: its waiters hear how it ended, its

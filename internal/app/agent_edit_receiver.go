@@ -246,6 +246,10 @@ func (r *ExternalReceiver) handleAgentEdit(message extmsg.Message, settings stor
 				" — to join it instead, discard this session and edit in session " + others[0].Session
 		}
 	}
+	if record, ok := r.agentEdits.Snapshot(id); ok {
+		// The user commented while the agent was editing: it hears so here.
+		text = extmsg.WithUnreadComments(text, store.QueuedReviewThreads(record.Threads), extmsg.SessionEdit, id)
+	}
 	return extmsg.OkReply(extmsg.WithVersion(text, result.Version))
 }
 

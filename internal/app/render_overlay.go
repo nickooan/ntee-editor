@@ -202,58 +202,11 @@ func renderPreviewRows(lines []string, hl [][]view.HighlightSegment, re *regexp.
 // displays; the window follows the cursor line, preferring the tail.
 const grepMaxInputRows = 3
 
-// renderGrepInputRows renders the grep query one row per line: prompt and
-// right-aligned count on the first row, aligned padding on continuations, the
-// cursor on its own line/column. Queries over grepMaxInputRows lines window
-// around the cursor; lines clipped above show as a "grep…" prompt marker.
+// renderGrepInputRows renders the grep query one row per line (the shared
+// multiLineInput rows): prompt and right-aligned count on the first row, a
+// "grep…" prompt when lines above are clipped.
 func renderGrepInputRows(query string, cursor int, count string, innerW int) []string {
-	lines := strings.Split(query, "\n")
-	curLine, curCol := grepLineCol(query, cursor)
-	start := max(0, len(lines)-grepMaxInputRows)
-	if curLine < start {
-		start = curLine
-	}
-	end := min(len(lines), start+grepMaxInputRows)
-	promptW := lipgloss.Width("grep ")
-	avail := max(1, innerW-promptW)
-	rows := make([]string, 0, end-start)
-	for i := start; i < end; i++ {
-		var body string
-		if i == curLine {
-			// The cursor row: keep the cursor column visible when the line
-			// overflows, reserving one cell for the cursor itself.
-			runes, col := []rune(lines[i]), curCol
-			if len(runes) > avail-1 {
-				from := 0
-				if col > avail-1 {
-					from = col - (avail - 1)
-				}
-				to := min(len(runes), from+avail-1)
-				runes, col = runes[from:to], col-from
-			}
-			body = renderInputLine(string(runes), col)
-		} else {
-			body = statusTextStyle.Render(truncateRunes(lines[i], avail))
-		}
-		var row string
-		if i == start {
-			prompt := "grep "
-			if start > 0 {
-				prompt = "grep…" // same width — earlier lines are clipped
-			}
-			row = promptStyle.Render(prompt) + body
-			if pad := innerW - lipgloss.Width(row) - lipgloss.Width(count); pad > 0 {
-				row += statusTextStyle.Render(strings.Repeat(" ", pad)) + overlayHintStyle.Render(count)
-			}
-		} else {
-			row = statusTextStyle.Render(strings.Repeat(" ", promptW)) + body
-		}
-		if pad := innerW - lipgloss.Width(row); pad > 0 {
-			row += statusTextStyle.Render(strings.Repeat(" ", pad))
-		}
-		rows = append(rows, row)
-	}
-	return rows
+	return multiLineInput{text: query, cursor: cursor}.rows("grep ", "grep…", count, grepMaxInputRows, innerW)
 }
 
 // renderGrepOverlay draws the repo-wide content search: top ~60% is a

@@ -178,7 +178,8 @@ func (m Model) renderReview(width, height int) string {
 				focused: m.review.search.focused,
 			}
 		}
-		body = renderDiffDocument(file.document, m.review.position, search, file.noteMarkerRows(), m.reviewCodeFrame(file), width, rowsHeight, m.tabWidthFor(file.workspaceRel))
+		marks := diffRowMarks{notes: file.noteMarkerRows(), selection: m.review.lineSelection.diffMarks(m.review.position.row)}
+		body = renderDiffDocument(file.document, m.review.position, search, marks, m.reviewCodeFrame(file), width, rowsHeight, m.tabWidthFor(file.workspaceRel))
 		body = m.withReviewNote(file, body, width, rowsHeight)
 	}
 	return header + "\n" + m.withReviewPanel(file, body, width, rowsHeight)
@@ -295,6 +296,12 @@ func (m Model) withReviewPanel(file reviewFile, body string, width, height int) 
 // written against an earlier content of the file.
 func reviewNoteLabels(file reviewFile, note reviewNote) noteBoxLabels {
 	labels := noteBoxLabels{scrollHints: [2]string{"wheel", "wheel"}}
+	if note.thread != "" {
+		// A comment thread: orange like a session step, dimmed once outdated.
+		labels.title = " comment " + note.threadTitle + " · " + note.threadState + " "
+		labels.highlighted, labels.dimmed = !note.outdated, note.outdated
+		return labels
+	}
 	title := " note"
 	if len(file.notes) > 1 {
 		title += fmt.Sprintf(" %d/%d", min(file.activeNote, len(file.notes)-1)+1, len(file.notes))
@@ -315,7 +322,7 @@ func reviewNoteLabels(file reviewFile, note reviewNote) noteBoxLabels {
 // change; over a file with no rows, under the placeholder line.
 func (m Model) reviewNoteBox(file reviewFile, width, height int) (lineNoteBox, bool) {
 	note, ok := file.activeReviewNote()
-	if !ok {
+	if !ok || !file.noteBoxShown(note) {
 		return lineNoteBox{}, false
 	}
 	rows := file.document.rows
@@ -363,6 +370,9 @@ func padStyledTo(line string, width int, style lipgloss.Style) string {
 // renderReviewStatus is the status row: the search bar while searching,
 // otherwise position in the file set plus key hints.
 func (m Model) renderReviewStatus() string {
+	if m.review.comment.open {
+		return m.renderReviewCommentBar()
+	}
 	if m.review.search.active {
 		return m.renderDocumentSearchStatus("review", m.review.search, len(m.reviewMatchesFor(m.review.search.query)))
 	}
@@ -415,7 +425,16 @@ func (m Model) renderReviewStatus() string {
 	if len(m.reviewRepos()) > 1 {
 		repoHint = "{/} repo · "
 	}
-	navigationHints := "↑/↓ move · Shift+↑/↓ file · " + repoHint + "n/p change · " + noteHint + m.actionHints(
+	commentHint := ""
+	switch {
+	case m.reviewTakesComments() && m.review.lineSelection.lineMode:
+		commentHint = "Enter comment · Shift+↑/↓ extend · Esc clear · "
+	case m.reviewTakesComments() && m.review.lineSelection.active:
+		commentHint = "Enter comment · " + m.keys.Label(keymap.ExpandSelection) + " line · Esc clear · "
+	case m.reviewTakesComments():
+		commentHint = "Enter comment · " + m.keys.Label(keymap.ExpandSelection) + " select · "
+	}
+	navigationHints := commentHint + "↑/↓ move · Shift+↑/↓ file · " + repoHint + "n/p change · " + noteHint + m.actionHints(
 		hintFor("find", keymap.Find), hintFor("files", keymap.GotoFile), hintFor("grep", keymap.Grep))
 	if m.review.agentEdits != "" && !m.review.agentEditsTrace {
 		return line + statusTextStyle.Render("   ") + hintStyle.Render(navigationHints)
@@ -466,4 +485,23 @@ func (m Model) reviewSessionBadge() string {
 		badge += " · complete"
 	}
 	return badge
+}
+
+// reviewCommentBarRows is how many rows the comment bar's text takes.
+func (m Model) reviewCommentBarRows() int {
+	return min(commentBarMaxRows, m.review.comment.input.lineCount())
+}
+
+// renderReviewCommentBar is the status area while a comment is written: a
+// title row naming what it is on and the keys, then the text.
+func (m Model) renderReviewCommentBar() string {
+	draft := m.review.comment
+	target := draft.anchor.rel + " " + draft.anchor.linesLabel()
+	if draft.thread != "" {
+		target = "reply on " + draft.thread + " · " + target
+	}
+	title := withNotice(m, promptStyle.Render("@comment")+statusTextStyle.Render(" "+target)) +
+		statusTextStyle.Render("   ") + hintStyle.Render("Enter send… · Shift+Enter/Ctrl+J newline · Esc close (keeps the draft)")
+	rows := draft.input.rows("› ", "… ", "", commentBarMaxRows, max(10, m.width))
+	return title + "\n" + strings.Join(rows, "\n")
 }

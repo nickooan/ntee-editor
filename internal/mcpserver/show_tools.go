@@ -22,11 +22,14 @@ const (
 	toolWalkthrough     = "walkthrough_step"
 	toolWalkthroughEnd  = "walkthrough_end"
 	toolWalkthroughWait = "walkthrough_wait"
+	// toolCommentReply answers a comment the user left in a review (a
+	// walkthrough's or an edit session's): no session, the id names it.
+	toolCommentReply = "comment_reply"
 )
 
 func isShowTool(name string) bool {
 	switch name {
-	case toolShow, toolWalkthrough, toolWalkthroughEnd, toolWalkthroughWait:
+	case toolShow, toolWalkthrough, toolWalkthroughEnd, toolWalkthroughWait, toolCommentReply:
 		return true
 	}
 	return false
@@ -102,6 +105,9 @@ func checkShowArguments(name string, arguments toolArguments) error {
 // line with the note; a walkthrough step reviews one file in the
 // walkthrough's live review session, the note on its line.
 func (tools *editTools) callShow(ctx context.Context, name string, arguments toolArguments) toolResult {
+	if name == toolCommentReply {
+		return tools.callCommentReply(ctx, arguments)
+	}
 	if err := checkShowArguments(name, arguments); err != nil {
 		return textResult(err.Error()+" — nothing was sent", true)
 	}
@@ -164,6 +170,9 @@ func (tools *editTools) callShow(ctx context.Context, name string, arguments too
 		return textResult(walkthroughWaitingText(walkthrough), false)
 	case name == toolWalkthroughWait && strings.HasPrefix(line, "ok finished"):
 		tools.walkthroughOver(walkthrough)
+	case name == toolWalkthroughWait && extmsg.IsCommentsReply(line):
+		// A comment is no end: the walkthrough goes on.
+		return textResult(commentsText(line, toolWalkthroughWait)+walkthroughTag(walkthrough), false)
 	}
 	return textResult(forShowTools(line)+walkthroughTag(walkthrough), extmsg.IsErrorReply(line))
 }
@@ -208,4 +217,53 @@ func forShowTools(reply string) string {
 	reply = cliSessionWaitHint.ReplaceAllString(reply, "call "+toolWalkthroughWait)
 	reply = cliSessionEndHint.ReplaceAllString(reply, "end it first (the user or the agent running it must end it)")
 	return showHintsForTools.Replace(reply)
+}
+
+// callCommentReply sends the agent's answer on a user's comment; the
+// editor finds the thread by its id.
+func (tools *editTools) callCommentReply(ctx context.Context, arguments toolArguments) toolResult {
+	text := strings.TrimSpace(arguments.Text)
+	switch {
+	case !extmsg.IsCommentID(arguments.Comment):
+		return textResult("comment is the id the comment came with (such as c3) — nothing was sent", true)
+	case text == "":
+		return textResult("text is your answer — nothing was sent", true)
+	case len(text) > extmsg.MaxCommentReplyBytes:
+		return textResult(fmt.Sprintf("text is too long (max %d KiB) — answer in a few short lines, and continue in your terminal for more; nothing was sent", extmsg.MaxCommentReplyBytes>>10), true)
+	}
+	socketPath, err := tools.config.FindSocket(nil)
+	if err != nil {
+		return textResult(noShowEditorText(err), true)
+	}
+	request := extmsg.BuildRequest(extmsg.CommandReply, arguments.Comment, "", nil, text)
+	line, _, _, err := extmsg.SendEdit(ctx, socketPath, extmsg.CommandReply, request, tools.config.RequestTimeout)
+	if err != nil {
+		return textResult("cannot reach the editor: "+err.Error(), true)
+	}
+	return textResult(forShowTools(forTools(line)), extmsg.IsErrorReply(line))
+}
+
+// commentsText is a wait's answer carrying the user's comments, in tool
+// terms: the comments as the editor wrote them, then how to answer.
+func commentsText(line, waitTool string) string {
+	header, body, _ := strings.Cut(line, "\n")
+	count, _, _ := strings.Cut(strings.TrimPrefix(header, "ok comments — "), " from the user")
+	text := "the user left " + count + " in the editor, on the code they were reviewing:\n" + body + "\n\n" +
+		"Answer each with " + toolCommentReply + " (comment id, text): a few short lines, read in a small box beside the code. " +
+		"For a longer explanation, say so in one line and continue in your terminal. " +
+		"If you change the commented lines, answer first saying what you changed and why: the comment then shows as outdated."
+	if strings.Contains(header, extmsg.PhraseBackToEditing) {
+		text += "\nThe edit session is open for edits again: stage any follow-ups with " + toolReplace + "/" + toolWrite + " (read_file first), then call " + toolEnd + " even with no edits, then " + waitTool + "."
+	} else {
+		text += "\nThen call " + waitTool + " again."
+	}
+	if more := strings.Index(header, " more on the next wait"); more >= 0 {
+		text += " More comments are queued: " + waitTool + " brings them."
+	}
+	return text
+}
+
+func firstLine(text string) string {
+	line, _, _ := strings.Cut(text, "\n")
+	return line
 }

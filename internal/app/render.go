@@ -1504,10 +1504,10 @@ var (
 	// slot the diagnostics gutter uses for its ● badge.
 	diffMarkAddStyle = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Background(colDiffAddBg)
 	// A review note's line, in the +/- column.
-	diffNoteMarkStyle    = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBg)
-	diffNoteMarkAddStyle = diffNoteMarkStyle.Background(colDiffAddBg)
-	diffNoteMarkDelStyle = diffNoteMarkStyle.Background(colDiffDelBg)
-	diffMarkDelStyle     = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colDiffDelBg)
+	diffNoteMarkStyle     = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBg)
+	diffCommentMarkStyle  = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBg)
+	diffOutdatedMarkStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	diffMarkDelStyle      = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colDiffDelBg)
 
 	// Blame mode gutter: author pops in aqua, the date recedes into the gutter
 	// gray, and uncommitted lines dim the whole annotation to a faint

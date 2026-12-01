@@ -11,11 +11,24 @@ import (
 // key not listed falls through inert, which is what makes the mode
 // read-only — no editing, no jump-to-definition.
 func (m Model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
+	if m.review.comment.open {
+		return m.handleReviewCommentKey(msg)
+	}
 	if m.review.search.active {
 		return m.handleReviewSearchKey(msg)
 	}
 	k := msg.String()
+	if next, handled := m.handleReviewCommentingKey(k); handled {
+		return next, nil
+	}
+	// Any other key ends a selection: it would otherwise point at rows the
+	// key moved away from.
+	m.review.lineSelection = reviewLineSelection{}
 	switch {
+	case m.keys.Matches(keymap.Inspect, k):
+		// The dashboard opens over the review, which stays as it is: Esc
+		// comes back to it, and Ctrl+T › comments shows its threads.
+		return m.enterInspectOverReview()
 	case m.keys.Matches(keymap.Find, k):
 		if file, ok := m.selectedReviewFile(); ok && len(file.document.rows) > 0 {
 			m.review.search = documentSearch{active: true}
@@ -111,5 +124,6 @@ func (m Model) handleReviewClick(x, y int) (Model, bool) {
 	}
 	m = m.pauseAutoDrive()
 	m.review.position = m.review.position.clickedAt(row, column, span)
+	m.review.lineSelection = reviewLineSelection{}
 	return m, true
 }

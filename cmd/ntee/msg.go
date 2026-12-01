@@ -172,8 +172,9 @@ Review sessions — a live review the user follows while you write code:
       The user quits with Esc (they confirm first); you are then told to
       stop. Send end when you are done changing files — the review stays
       open for the user. Nothing goes to the editor's history until the
-      session is over; then the whole review is saved as one entry, notes
-      included, that the user can replay.
+      session is over (or the user comments); then the whole review is
+      saved as one entry, notes and comments included, that the user can
+      replay.
       What each command prints:
         review  ok file N queued      exit 0  before the user started it
                 ok file N added …     exit 0  keep sending files
@@ -187,6 +188,38 @@ Review sessions — a live review the user follows while you write code:
                 your end, ended … (exit 3) if they quit before it
       On the wire: "review --review-session=<id> [<rev>]", one path, then
       the optional note after a "---" line.
+
+Comments — the user answers you from the review:
+
+  ntee --msg [--msg-review-session <id>] --msg-note "<answer>" reply <comment id>
+  ntee --msg --msg-edit-session <id> [--msg-agent <agent>] --msg-note - reply c3 <<'EOF'
+  <answer>
+  EOF
+      In a review session's review, or an edit session's live review, the
+      user can select lines (Ctrl+A, Shift+Up/Down) and send you a comment.
+      Your next wait then prints the comments instead of waiting on (exit 6):
+        ok comments — 1 new comment from the user on review session …
+        comment c3 on /abs/path/file.go#L15-L30 (lines 15–30)
+          code:
+          | <the commented lines; a removed line starts with "- ">
+          user:
+          | <their text>
+      A one-line anchor may carry columns: #L15C5-C10 (and a "selected:"
+      line). A follow-up on a thread also quotes "your last answer".
+      Answer each with reply: a few short lines, shown in a box beside the
+      code (the user sees older messages under Ctrl+T › comments). For a
+      long explanation, say so briefly and continue in your terminal. To
+      change the code, do it as usual (resend the file in a review session;
+      stage, end and wait in an edit session). When your change touches the
+      commented lines, answer first with what you changed and why: the
+      comment then shows as outdated. Then wait again.
+      Other replies may end with "· N unread user comments — run: … wait":
+      a wait brings them at once.
+        reply   ok reply added to comment c3 …        exit 0
+                ended …                               exit 3  the session is over
+                error …                               exit 1  no such comment, too long, …
+      The answer is at most 4 KiB. On the wire: "reply [--review-session=<id>
+      | --edit-session=<id>] <comment id>", then the answer after a "---" line.
 
   The editor runs one session at a time, of any kind: while one is running
   or waiting to start, a request of another id — or of the same id as
@@ -317,6 +350,10 @@ Edit sessions — stage your file edits in the editor instead of writing them:
                       terminal and ask what they want; the session
                       is open for edits again — stage the
                       follow-ups in it, then end it again)
+                ok comments — the user's review comments     exit 6
+                      (see "Comments" below; when it says the
+                      session is back to editing, stage any
+                      follow-ups, then end it again)
       On the wire: "write --edit-session=<id>" (or replace), one path, then
       the content after a "---" line — a replace's as {"old","new","all"}
       JSON, which this command builds for you.
@@ -464,6 +501,7 @@ const (
 	exitSessionEnded     = 3 // the session is over: stop sending steps
 	exitSessionWaiting   = 4 // the user hasn't answered yet: run wait
 	exitChangesRequested = 5 // edit session: the user asks for changes — ask them, then edit and end again
+	exitComments         = 6 // a wait brings the user's review comments: answer them with reply, then wait again
 )
 
 // sendMessage is the --msg client: it resolves the paths, finds the running
@@ -496,6 +534,9 @@ func sendMessage(args []string, options msgOptions) int {
 	if err := checkLineNote(command, paths, note, session); err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	}
+	if command == extmsg.CommandReply {
+		return sendCommentReply(paths[0], note, session, options)
 	}
 	if session.kind == extmsg.SessionEdit && command != extmsg.CommandEnd && command != extmsg.CommandWait ||
 		command == extmsg.CommandRead || command == extmsg.CommandStaged {
@@ -586,6 +627,8 @@ func exitCodeForReply(reply string) int {
 		return exitSessionEnded
 	case extmsg.IsChangesRequestedReply(reply):
 		return exitChangesRequested
+	case extmsg.IsCommentsReply(reply):
+		return exitComments
 	case strings.HasPrefix(reply, "ok waiting"):
 		return exitSessionWaiting
 	}
@@ -597,6 +640,9 @@ func exitCodeForReply(reply string) int {
 // one file; note and diff sessions step through opens; a note session's
 // open takes no base revision.
 func checkSessionCommand(command string, paths []string, session msgSession, base string) error {
+	if command == extmsg.CommandReply {
+		return checkReplyCommand(paths, session, base)
+	}
 	if session.kind == extmsg.SessionEdit {
 		return checkEditCommand(command, paths, session, base)
 	}
@@ -637,6 +683,45 @@ func checkSessionCommand(command string, paths []string, session msgSession, bas
 	return nil
 }
 
+// checkReplyCommand checks an answer on a user's comment: one comment id,
+// at most a review or edit session flag, no base revision.
+func checkReplyCommand(paths []string, session msgSession, base string) error {
+	switch {
+	case base != "":
+		return errors.New("--msg-base does not go with reply")
+	case session.id != "" && session.kind != extmsg.SessionReview && session.kind != extmsg.SessionEdit:
+		return errors.New("reply goes with --msg-review-session or --msg-edit-session <id>, or with none")
+	case len(paths) != 1 || !extmsg.IsCommentID(paths[0]):
+		return errors.New("reply takes one comment id (such as c3), the answer in --msg-note: ntee --msg --msg-note '<answer>' reply c3")
+	}
+	return nil
+}
+
+// sendCommentReply sends an agent's answer on a user's comment: the editor
+// finds the comment's thread by its id and shows the answer beside it.
+func sendCommentReply(comment, note string, session msgSession, options msgOptions) int {
+	if strings.TrimSpace(note) == "" {
+		fmt.Fprintln(os.Stderr, "reply needs the answer: --msg-note '<answer>' (or --msg-note - on stdin)")
+		return 1
+	}
+	socketPath, err := findEditorSocket(options.root, nil)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 1
+	}
+	option := session.option()
+	if options.agent != "" {
+		option += " " + extmsg.AgentOption + options.agent
+	}
+	output, code := deliverRequest(socketPath, extmsg.BuildRequest(extmsg.CommandReply, comment, option, nil, note), session, editRequestTimeout)
+	if code == 1 && !extmsg.IsErrorReply(output) {
+		fmt.Fprintln(os.Stderr, output)
+		return code
+	}
+	fmt.Println(output)
+	return code
+}
+
 // checkLineNote refuses a note the editor would refuse, before the request
 // is sent: an open takes one with a line to sit next to; a review session's
 // file takes one with or without a line (none = its first change).
@@ -644,7 +729,7 @@ func checkLineNote(command string, paths []string, note string, session msgSessi
 	if strings.TrimSpace(note) == "" {
 		return nil
 	}
-	if command == extmsg.CommandReview && session.kind == extmsg.SessionReview || (command == extmsg.CommandCheck || command == extmsg.CommandReport) && session.kind == extmsg.SessionEdit {
+	if command == extmsg.CommandReview && session.kind == extmsg.SessionReview || (command == extmsg.CommandCheck || command == extmsg.CommandReport) && session.kind == extmsg.SessionEdit || command == extmsg.CommandReply {
 		return nil
 	}
 	if command != extmsg.CommandOpen {

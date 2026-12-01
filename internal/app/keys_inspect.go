@@ -18,7 +18,7 @@ import (
 
 // inspectMenuItems are the left-pane rows of the inspection dashboard, in
 // display order. inspectMenu indexes into this list.
-var inspectMenuItems = []string{"ntee-db", "lsp", "system", "op-commands", "keybinds", "code style", "external", "agent edits"}
+var inspectMenuItems = []string{"ntee-db", "lsp", "system", "op-commands", "keybinds", "code style", "external", "agent edits", "comments"}
 
 const (
 	inspectMenuDB = iota
@@ -29,6 +29,7 @@ const (
 	inspectMenuCodeStyle
 	inspectMenuExternal
 	inspectMenuAgentEdits
+	inspectMenuComments
 )
 
 // syntaxStyles is the curated set of chroma styles offered by `syscolor`.
@@ -85,6 +86,7 @@ func (m Model) enterInspect() (tea.Model, tea.Cmd) {
 	m.codeStylePicker = codeStylePickerState{}
 	m.externalPicker = externalPickerState{}
 	m.agentEditsPicker = agentEditsPickerState{}
+	m.commentsPicker = commentsPickerState{}
 	m = m.refreshAgentEditsPending()
 	m, loadOpCommands := m.loadOpCommandsCmd()
 	m, loadHistory := m.loadExternalHistoryCmd()
@@ -118,6 +120,9 @@ func (m Model) handleInspectKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	}
 	if m.agentEditsPicker.focused {
 		return m.handleAgentEditsPickerKey(msg)
+	}
+	if m.commentsPicker.focused {
+		return m.handleCommentsPickerKey(msg)
 	}
 	switch msg.String() {
 	case "esc":
@@ -157,6 +162,10 @@ func (m Model) handleInspectKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.externalPicker.focused = true
 			break
 		}
+		if m.inspectMenu == inspectMenuComments && atInputEnd {
+			m = m.focusCommentsPicker()
+			break
+		}
 		if m.inspectMenu == inspectMenuAgentEdits && atInputEnd {
 			m.agentEditsPicker.focused = true
 			m.agentEditsPicker.index = input.Clamp(m.agentEditsPicker.index, 0, m.agentEditsPickerRowCount()-1)
@@ -172,7 +181,7 @@ func (m Model) handleInspectKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 // renderInspectInput draws the @inspection bar input; it drops its cursor while
 // the op-commands table has focus, so only the table shows where typing goes.
 func (m Model) renderInspectInput() string {
-	if m.opTable.focused || m.stylePicker.focused || m.lspPicker.focused || m.keybindPicker.focused || m.codeStylePicker.focused || m.externalPicker.focused || m.agentEditsPicker.focused {
+	if m.opTable.focused || m.stylePicker.focused || m.lspPicker.focused || m.keybindPicker.focused || m.codeStylePicker.focused || m.externalPicker.focused || m.agentEditsPicker.focused || m.commentsPicker.focused {
 		return execTextStyle.Render(m.inspectInput)
 	}
 	return renderInputLineStyled(m.inspectInput, m.inspectCursor, execTextStyle)
@@ -232,6 +241,12 @@ func (m Model) inspectHint() string {
 		return "Enter trace the changes · Esc back to the sessions"
 	case m.agentEditsPicker.focused:
 		return "↑/↓ row · Enter change / details · a apply · x discard · ← back"
+	case m.commentsPicker.focused && m.inspectPrevMode == modeReview:
+		return "↑/↓ thread · PgUp/PgDn scroll · Enter back to the review on it · ← back"
+	case m.commentsPicker.focused:
+		return "↑/↓ thread · PgUp/PgDn scroll · ← back"
+	case m.inspectMenu == inspectMenuComments:
+		return "→ read the threads · Shift+↑/↓ pane · Esc back"
 	case m.inspectMenu == inspectMenuAgentEdits:
 		return "→ settings and sessions · edits review|apply · edits keep <n> · edits discard <session> · Shift+↑/↓ pane · Esc back"
 	}

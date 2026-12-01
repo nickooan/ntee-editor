@@ -73,6 +73,10 @@ type agentEditsState struct {
 	// agent edit session may move them to its review: a keystroke meant for
 	// the editor must never land on the review's a/x/r.
 	typingPause time.Duration
+	// threads are the comment threads of edit sessions the editor changed
+	// this run (review_comments.go), by session; a session not here has
+	// its record's. Replaced, never mutated; dropped when it finishes.
+	threads map[string][]store.ReviewThread
 }
 
 // defaultTypingPause is agentEditsState.typingPause outside tests.

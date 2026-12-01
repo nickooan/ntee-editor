@@ -377,8 +377,10 @@ func (tools *editTools) callEditor(ctx context.Context, name string, arguments t
 	if version := extmsg.VersionIn(line); version != "" && absolutePath != "" && (name == toolRead || name == toolReplace || name == toolWrite) {
 		tools.saw(absolutePath, version)
 	}
-	if name == toolWait && (extmsg.IsCommentsReply(line) || strings.HasPrefix(line, "ok waiting")) && strings.Contains(firstLine(line), extmsg.PhraseBackToEditing) {
-		// The user's comments reopened the session: it takes edits again.
+	if name == toolWait && (extmsg.IsCommentsReply(line) || strings.HasPrefix(line, "ok waiting") && strings.Contains(line, extmsg.PhraseBackToEditing)) {
+		// The user talks with this agent about the session: a follow-up edit
+		// (without session) goes back to it — for a ready one, that edit is
+		// what sends it back to editing.
 		tools.sessionReopened(session)
 	}
 	if name == toolWait && extmsg.IsCommentsReply(line) {

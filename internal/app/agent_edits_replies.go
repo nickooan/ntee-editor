@@ -35,24 +35,13 @@ func (m Model) handleAgentEditMessage(msg externalMessageMsg) (tea.Model, tea.Cm
 			return m, nil
 		}
 		source := threadSource{kind: extmsg.SessionEdit, session: id}
-		if queued := queuedThreadIDs(m.threadsOf(source)); len(queued) > 0 {
-			if _, open := record.OpenChangeRequest(); record.Phase() == store.PhaseReady && !open {
-				// The user commented while the agents were still checking, and
-				// the session went ready since: it goes back to them first, so
-				// they can act on the comments, and this wait hears them once
-				// that is saved (handleEditThreadsSaved).
-				waiters := cloneWaiters(m.agentEdits.waiters)
-				waiters[id] = append(slices.Clip(waiters[id]), msg.reply)
-				m.agentEdits.waiters = waiters
-				return m.saveEditThreadsCmd(id, m.threadsOf(source), queued)
-			}
+		if store.QueuedReviewThreads(m.threadsOf(source)) > 0 {
 			// The user commented while this agent was not waiting.
 			return m.deliverEditComments(source, msg.reply)
 		}
-		if _, open := record.OpenChangeRequest(); open {
-			// The comments that reopened it were heard already. (A round
-			// logged before comments existed has no threads; it reads the
-			// same: back to editing, end it again.)
+		if _, open := record.OpenChangeRequest(); open && record.Phase() == store.PhaseEditing {
+			// A round logged by an older editor (a plain change request) that
+			// no edit or end has answered yet: the session is open for edits.
 			sendExternalReply(msg.reply, agentEditCommentsReopenedReply(id))
 			return m, nil
 		}
@@ -285,9 +274,9 @@ func (m Model) handleAgentEditsReopened(msg agentEditsReopenedMsg) (tea.Model, t
 	return m, nil
 }
 
-// agentEditCommentsReopenedReply answers a wait on a session the user's
-// comments reopened, once the agent heard them: it should answer them and
-// end the session again, not wait.
+// agentEditCommentsReopenedReply answers a wait on a session an older
+// editor reopened for the user's questions: it is open for edits, so the
+// agent should end it again, not wait.
 func agentEditCommentsReopenedReply(id string) string {
 	return "waiting — edit session " + id + " is " + extmsg.PhraseBackToEditing + " for the user's comments: answer each: run: " +
 		extmsg.CommentReplyHint(extmsg.SessionEdit, id) + "; stage any follow-ups in it, then end it again: run: ntee --msg --msg-edit-session " + id + " end"

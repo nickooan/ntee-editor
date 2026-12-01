@@ -674,8 +674,9 @@ has the full syntax). While a session is open:
 - **Questions or changes** are comments: select lines (`Ctrl+A`), press
   `Enter`, write, `Enter` again. The agent hears it on its wait, answers
   beside the lines — `⠋ agent thinking…` shows while it works — and stages
-  any follow-ups in the same session; a comment on a session waiting for
-  your decision sends it back to its agents first. `Ctrl+H` lists every
+  any follow-ups in the same session. A comment never takes the decision
+  from you: a session waiting for it stays yours (`a` / `x` still work)
+  until the agent actually stages a change for your comment. `Ctrl+H` lists every
   thread and lets you chat on one; a thread whose lines the agent changes
   shows as outdated.
 - **Keep for later** (from the `Esc` prompt, or **Later** on the ready prompt)

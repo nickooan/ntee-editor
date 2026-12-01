@@ -131,7 +131,7 @@ func (m Model) withThreads(source threadSource, threads []store.ReviewThread) (M
 		}
 		all[source.session] = threads
 		m.agentEdits.threads = all
-		m, save = m.saveEditThreadsCmd(source.session, threads, nil)
+		m, save = m.saveEditThreadsCmd(source.session, threads)
 	}
 	return m.syncReviewThreadNotes(), save
 }
@@ -177,19 +177,14 @@ func (gate *threadSaveGate) run(key string, generation int, save func() error) e
 	return nil
 }
 
-// editThreadsSavedMsg lands an edit session's thread save, and with it the
-// change request its comments asked for (requested).
+// editThreadsSavedMsg lands an edit session's thread save.
 type editThreadsSavedMsg struct {
-	session   string
-	requested bool
-	reopened  []string
-	err       error
+	session string
+	err     error
 }
 
-// saveEditThreadsCmd stores an edit session's threads in its record; with
-// requestChanges, the session is then asked for changes for those threads
-// (it goes back to editing).
-func (m Model) saveEditThreadsCmd(session string, threads []store.ReviewThread, requestChanges []string) (Model, tea.Cmd) {
+// saveEditThreadsCmd stores an edit session's threads in its record.
+func (m Model) saveEditThreadsCmd(session string, threads []store.ReviewThread) (Model, tea.Cmd) {
 	registry := m.agentEdits.registry
 	if registry == nil {
 		return m, nil
@@ -197,47 +192,22 @@ func (m Model) saveEditThreadsCmd(session string, threads []store.ReviewThread, 
 	m.threadSaveGeneration++
 	generation, gate := m.threadSaveGeneration, m.threadSaves
 	return m, func() tea.Msg {
-		saved := editThreadsSavedMsg{session: session, requested: len(requestChanges) > 0}
+		saved := editThreadsSavedMsg{session: session}
 		saved.err = gate.run("edit:"+session, generation, func() error {
 			_, err := registry.SaveThreads(session, threads)
 			return err
 		})
-		if saved.err == nil && saved.requested {
-			_, saved.reopened, saved.err = registry.ReopenForComments(session, requestChanges)
-		}
 		return saved
 	}
 }
 
-// handleEditThreadsSaved surfaces a failed save, and once a change request
-// for comments is in, tells the waiting agents: they hear the comments and
-// that the session is back to editing.
+// handleEditThreadsSaved surfaces a failed save.
 func (m Model) handleEditThreadsSaved(msg editThreadsSavedMsg) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		m.errText = "edit session " + msg.session + ": " + msg.err.Error()
 		return m.refreshAgentEditsPending(), nil
 	}
-	if !msg.requested {
-		return m, nil
-	}
-	m = m.refreshAgentEditsPending()
-	source := threadSource{kind: extmsg.SessionEdit, session: msg.session}
-	waiting := len(m.agentEdits.waiters[msg.session]) > 0
-	m, deliver := m.deliverEditComments(source, nil)
-	m, refresh := m.refreshAgentEditReview(msg.session)
-	if waiting {
-		m.notice = "✎ sent to " + agentNamesOr(msg.reopened) + " — edit session " + msg.session + " is back to editing for your comments"
-	} else {
-		m.notice = "✎ comment queued — no agent is waiting on edit session " + msg.session + " now; it hears on its next wait"
-	}
-	return m, tea.Batch(deliver, refresh)
-}
-
-func agentNamesOr(agents []string) string {
-	if len(agents) == 0 {
-		return "the agent"
-	}
-	return strings.Join(agents, ", ")
+	return m, nil
 }
 
 // writeReviewSessionRecord writes the review session's one history record
@@ -320,34 +290,28 @@ func threadAnchor(thread store.ReviewThread) extmsg.Anchor {
 
 // commentsReply is the reply carrying a session's queued comments and the
 // ids it carries (a long batch leaves some for the next wait); "" when
-// none are queued. backToEditing adds that the edit session reopened for
-// them.
-func (m Model) commentsReply(source threadSource, backToEditing bool) (string, []string) {
+// none are queued. For an edit session it says where the session stands:
+// still the user's to decide, or open for edits.
+func (m Model) commentsReply(source threadSource) (string, []string) {
 	comments := m.commentsFor(m.threadsOf(source))
 	if len(comments) == 0 {
 		return "", nil
 	}
 	reply, delivered := extmsg.CommentsReply(source.kind, source.session, comments)
-	if backToEditing {
+	if source.kind == extmsg.SessionEdit {
 		header, body, _ := strings.Cut(reply, "\n")
-		reply = header + " · edit session " + source.session + " is " + extmsg.PhraseBackToEditing + " for them: stage any follow-ups in it, then end it again: run: ntee --msg --msg-edit-session " + source.session + " end" + "\n" + body
+		if record, ok := m.agentEditsPendingRecord(source.session); ok && record.Phase() == store.PhaseReady {
+			header += " · edit session " + source.session + " " + extmsg.PhraseStillUsers + ": answer first; stage a change only when the user asks for one or you see one is needed after answering — your first edit sends it back to editing; then end it again: run: ntee --msg --msg-edit-session " + source.session + " end"
+		} else {
+			header += " · edit session " + source.session + " is open for edits: stage any follow-ups in it as usual"
+		}
+		reply = header + "\n" + body
 	}
 	ids := make([]string, delivered)
 	for index := range delivered {
 		ids[index] = comments[index].ID
 	}
 	return reply, ids
-}
-
-// queuedThreadIDs are the threads the agent has not heard yet.
-func queuedThreadIDs(threads []store.ReviewThread) []string {
-	var ids []string
-	for _, thread := range threads {
-		if thread.State == store.ThreadQueued {
-			ids = append(ids, thread.ID)
-		}
-	}
-	return ids
 }
 
 // markDelivered moves the delivered threads from queued to delivered.
@@ -370,7 +334,7 @@ func (m Model) deliverReviewSessionComments(reply chan<- string) (Model, tea.Cmd
 	if m.session.kind != extmsg.SessionReview || m.session.id == "" || reply == nil && len(m.session.waiters) == 0 {
 		return m, nil, false
 	}
-	text, ids := m.commentsReply(source, false)
+	text, ids := m.commentsReply(source)
 	if text == "" {
 		return m, nil, false
 	}
@@ -390,18 +354,14 @@ func (m Model) deliverReviewSessionComments(reply chan<- string) (Model, tea.Cmd
 }
 
 // deliverEditComments answers an edit session's waiting agents (or the one
-// wait reply) with its queued comments, saying the session reopened for
-// them when a change request for comments is open.
+// wait reply) with its queued comments. The session stays where it is: a
+// ready one goes back to editing only when an agent stages a change for
+// them (staging).
 func (m Model) deliverEditComments(source threadSource, reply chan<- string) (Model, tea.Cmd) {
 	if reply == nil && len(m.agentEdits.waiters[source.session]) == 0 {
 		return m, nil
 	}
-	if m.agentEdits.registry == nil {
-		return m, nil
-	}
-	record, _ := m.agentEdits.registry.Snapshot(source.session)
-	request, open := record.OpenChangeRequest()
-	text, ids := m.commentsReply(source, open && len(request.ThreadIDs) > 0)
+	text, ids := m.commentsReply(source)
 	if text == "" {
 		return m, nil
 	}

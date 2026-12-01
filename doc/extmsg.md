@@ -88,7 +88,7 @@ Review comments: the user selects lines in a live review and writes to the sessi
 
 Edit session replies are written for people, but the MCP tools and the Claude Code hook act on a few of their parts. This file is the one home of those parts, so the editor writing a reply and a client reading it cannot drift apart.
 
-- The phrases a client branches on: `PhraseUserReviewing`, `PhraseStartNewSession` (the session takes no more edits; staging's `ErrClosedForEdits` carries it, pinned by a test in app), `PhraseFinalising`, `PhraseBackToEditing` and `PhraseSetAside` (what a `wait` answered "waiting" for).
+- The phrases a client branches on: `PhraseStillUsers` (comments on a session the user is deciding; the agent's first edit for them sends it back to editing), `PhraseUserReviewing`, `PhraseStartNewSession` (the session takes no more edits; staging's `ErrClosedForEdits` carries it, pinned by a test in app), `PhraseFinalising`, `PhraseBackToEditing` and `PhraseSetAside` (what a `wait` answered "waiting" for).
 - Builders and their parsers: `WithVersion`/`VersionIn` (`· version <v>`), `ReadSourceDetail`/`StagedSessionIn` (where a read came from), `WithStale`/`StaleIn`, `WithAlsoEditing`/`AlsoEditingIn`, and `StagedReply`/`StagedReplySession` for the `staged` request.
 - The send timeouts shared by `ntee --msg` and the MCP tools: `EditRequestTimeout` (10 s), `EditEndTimeout` (45 s — the editor may apply the files first), `EditSandboxTimeout` (60 s), and `EditorEndWait` (40 s), how long the editor holds an end, kept under the sender's (a test pins it).
 

@@ -59,7 +59,7 @@ func TestAWalkthroughWaitBringsCommentsAndGoesOn(t *testing.T) {
 	}
 }
 
-func TestEditWaitCommentsReopenTheSession(t *testing.T) {
+func TestEditWaitCommentsKeepTheSessionForAFollowUp(t *testing.T) {
 	h := newHarness(t)
 	session := h.sessionTag + "1"
 	h.call(1, toolWrite, map[string]any{"path": "a.go", "content": "x"})
@@ -70,12 +70,12 @@ func TestEditWaitCommentsReopenTheSession(t *testing.T) {
 	h.call(2, toolEnd, nil)
 	h.nextRequest()
 	h.setReply(func(string) string {
-		return commentsReply(extmsg.SessionEdit, session, " · edit session "+session+" is "+extmsg.PhraseBackToEditing+" for them: stage any follow-ups in it, then end it again: run: ntee --msg --msg-edit-session "+session+" end")
+		return commentsReply(extmsg.SessionEdit, session, " · edit session "+session+" "+extmsg.PhraseStillUsers+": answer first; stage a change only when the user asks for one or you see one is needed after answering — your first edit sends it back to editing; then end it again: run: ntee --msg --msg-edit-session "+session+" end")
 	})
 	result := h.call(3, toolWait, nil)
 	h.nextRequest()
-	if text := result.Content[0].Text; result.IsError || !strings.Contains(text, "open for edits again") || !strings.Contains(text, "call edit_end even with no edits") {
-		t.Fatalf("the agent hears the session reopened: %s", text)
+	if text := result.Content[0].Text; result.IsError || !strings.Contains(text, "still the user's to decide") || !strings.Contains(text, "Stage a change only when the user asks for one") || !strings.Contains(text, "With no change, just answer") {
+		t.Fatalf("the agent hears it answers first and edits only when needed: %s", text)
 	}
 	h.setReply(func(string) string { return "ok replaced a.go L1 · edit 2 · 1 file staged" })
 	h.call(4, toolReplace, map[string]any{"path": "a.go", "old_text": "x", "new_text": "y"})

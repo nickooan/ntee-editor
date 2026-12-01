@@ -345,9 +345,10 @@ Edit sessions — stage your file edits in the editor instead of writing them:
                 ok waiting — edit session … is finalising (check it)
                       or back to editing (check again later)     exit 4
                 ok comments — the user's review comments     exit 6
-                      (see "Comments" below; when it says the
-                      session is back to editing, stage any
-                      follow-ups, then end it again)
+                      (see "Comments" below; on a session the user
+                      is deciding: answer first, and stage a change
+                      only when asked or needed — that edit sends it
+                      back to editing — then end it again)
       On the wire: "write --edit-session=<id>" (or replace), one path, then
       the content after a "---" line — a replace's as {"old","new","all"}
       JSON, which this command builds for you.

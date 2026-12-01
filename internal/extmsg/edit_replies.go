@@ -31,7 +31,10 @@ const (
 	// answered "waiting" for.
 	PhraseFinalising    = "is finalising"
 	PhraseBackToEditing = "back to editing"
-	PhraseSetAside      = "aside for later"
+	// PhraseStillUsers: comments on a session the user is about to decide;
+	// the agent's first edit for them sends it back to editing.
+	PhraseStillUsers = "is still the user's to decide"
+	PhraseSetAside   = "aside for later"
 )
 
 const (

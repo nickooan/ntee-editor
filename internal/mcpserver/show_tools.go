@@ -249,7 +249,7 @@ func commentsText(line, waitTool string) string {
 	header, body, _ := strings.Cut(line, "\n")
 	count, _, _ := strings.Cut(strings.TrimPrefix(header, "ok comments — "), " from the user")
 	text := "the user left " + count + " in the editor, on the code they were reviewing:\n" + body + "\n\n" +
-		"Answer each with " + toolCommentReply + " (comment id, text): a few short lines, read in a small box beside the code. " +
+		"Answer each with " + toolCommentReply + " (comment id, text): a few short, clear lines (ideally 1–4, at most 2 KiB), read in a small box beside the code; the user may keep chatting, so stay brief. " +
 		"For a longer explanation, say so in one line and continue in your terminal. " +
 		"If you change the commented lines, answer first saying what you changed and why: the comment then shows as outdated."
 	if strings.Contains(header, extmsg.PhraseBackToEditing) {

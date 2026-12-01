@@ -37,7 +37,7 @@ Showing code (nothing is changed): when the user asks you to show, explain, poin
 - "the user closed the walkthrough": stop sending stops. The first stop may ask the user to start; carry on sending — the stops queue until they do.
 
 User comments: in a walkthrough's review or an edit session's review, the user can select lines and send you a comment. walkthrough_wait or edit_wait then returns the comments: each has an id (c3), the absolute file path, the lines (or a column span on one line) with the code quoted, and the user's text. A reply that says "unread user comment" means one is waiting: call the wait to read it.
-- Answer each with comment_reply (comment id, text): a few short lines, shown beside the code with the earlier messages folded away. For a longer explanation, say so briefly and continue in your terminal.
+- Answer each with comment_reply (comment id, text): a few short, clear lines (ideally 1–4, at most 2 KiB). The user reads it in a small box beside the code (cut with … when long) and chats on with you from the review, so keep each answer to the point — no long text, logs or big code blocks. For a longer explanation, say so in one line and continue in your terminal.
 - To change the code, change it as usual (an edit session: stage it, edit_end, edit_wait; a walkthrough: edit the file and send it again with walkthrough_step). If your change touches the commented lines, answer first with what you changed and why: the comment then shows as outdated.
 - Then wait again. An edit session the comments reopened takes edits again; call edit_end once you are done, even with no edits.`
 
@@ -158,7 +158,7 @@ var showToolDefinitions = []toolDefinition{
 			"type": "object",
 			"properties": map[string]any{
 				"comment": map[string]any{"type": "string", "description": "The comment's id, as the wait named it (c3)."},
-				"text":    map[string]any{"type": "string", "description": "Your answer: a few short lines, light markdown. Max 4 KiB."},
+				"text":    map[string]any{"type": "string", "description": "Your answer: a few short, clear lines (ideally 1–4), light markdown. Max 2 KiB — for more, say so and continue in your terminal."},
 			},
 			"required":             []string{"comment", "text"},
 			"additionalProperties": false,

@@ -516,13 +516,41 @@ func (m Model) threadNoteText(thread store.ReviewThread) string {
 	if earlier := len(thread.Messages) - 1; earlier > 0 {
 		lines = append(lines, "> … "+strconv.Itoa(earlier)+" earlier "+pluralize("message", earlier)+" · Ctrl+H shows them", "──────────")
 	}
-	lines = append(lines, last.Text, "")
+	lines = append(lines, threadBoxText(last.Text), "")
 	if last.Author == store.ThreadAuthorAgent {
 		lines = append(lines, "> from: @agent"+cmp.Or(" "+last.Agent, ""))
 	} else {
 		lines = append(lines, "> from: @you")
 	}
 	return strings.Join(lines, "\n")
+}
+
+// The box beside the code shows at most this much of a message; the rest is
+// in the Ctrl+H pane.
+const (
+	threadBoxMaxLines = 4
+	threadBoxMaxRunes = 280
+)
+
+// threadBoxText cuts a message for the box beside the code: at most
+// threadBoxMaxLines lines and threadBoxMaxRunes runes, ending in "…" and a
+// pointer to the pane when cut.
+func threadBoxText(text string) string {
+	lines := strings.Split(strings.TrimRight(text, "\n"), "\n")
+	cut := len(lines) > threadBoxMaxLines
+	lines = lines[:min(len(lines), threadBoxMaxLines)]
+	kept, runes := lines[:0:0], 0
+	for _, line := range lines {
+		if left := threadBoxMaxRunes - runes; len([]rune(line)) > left {
+			kept, cut = append(kept, string([]rune(line)[:max(0, left)])), true
+			break
+		}
+		kept, runes = append(kept, line), runes+len([]rune(line))
+	}
+	if !cut {
+		return strings.Join(kept, "\n")
+	}
+	return strings.TrimRight(strings.Join(kept, "\n"), " \n") + "…\n> Ctrl+H reads it all"
 }
 
 // syncReviewThreadNotes lays the review's thread notes out from the

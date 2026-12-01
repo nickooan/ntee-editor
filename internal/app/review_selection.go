@@ -141,6 +141,9 @@ type reviewCommentDraft struct {
 	input  multiLineInput
 	thread string
 	anchor reviewCommentAnchor
+	// inPane: the draft is written in the comments pane's conversation
+	// (review_threads_panel.go) instead of the status bar.
+	inPane bool
 }
 
 // The comment bar's caps: a comment is a few lines beside the code — a
@@ -203,6 +206,11 @@ func (m Model) threadOnLine(rel string, line int) string {
 // (after the confirm), Esc to close it keeping the draft.
 func (m Model) handleReviewCommentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	draft := m.review.comment
+	if draft.inPane {
+		if next, handled := m.handlePaneChatKey(msg.String()); handled {
+			return next, nil
+		}
+	}
 	switch key := msg.String(); key {
 	case "esc":
 		draft.open = false
@@ -331,6 +339,11 @@ func (m Model) sendReviewComment() (Model, tea.Cmd) {
 	m.review.lineSelection = reviewLineSelection{}
 	m, save := m.withThreads(source, threads)
 	m = m.activateThreadNote(draft.anchor.rel, id)
+	if draft.inPane {
+		// The chat goes on in the pane: a fresh input, the newest message in
+		// view.
+		m = m.openPaneChat(id)
+	}
 
 	switch source.kind {
 	case extmsg.SessionReview:

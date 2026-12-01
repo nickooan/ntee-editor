@@ -22,7 +22,7 @@ func (m Model) statusRowCount() int {
 	switch {
 	case m.mode == modeQuery:
 		return 2
-	case m.mode == modeReview && m.review.comment.open:
+	case m.mode == modeReview && m.review.comment.open && !m.review.comment.inPane:
 		return 1 + m.reviewCommentBarRows() // the bar's title row, then its text
 	}
 	return 1

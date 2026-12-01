@@ -343,17 +343,31 @@ func TestCtrlHOpensTheCommentsPaneOnTheRight(t *testing.T) {
 	if !m.review.threadsPanel.detail || selectedReviewPath(m) != "apps/web/main.go" {
 		t.Fatalf("Enter opens the conversation and the review lands on it: %s", selectedReviewPath(m))
 	}
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "first question") || !strings.Contains(plain, "Esc back") {
-		t.Fatalf("the whole conversation shows:\n%s", plain)
+	if !m.review.comment.open || !m.review.comment.inPane || m.review.comment.thread != "c1" || m.statusRowCount() != 1 {
+		t.Fatal("the conversation opens with its chat input focused, in the pane, not the status bar")
 	}
-	m = key(m, keyPress(tea.KeyEnter))
-	if !m.review.comment.open || m.review.comment.thread != "c1" {
-		t.Fatal("Enter in a conversation answers it")
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "first question") || !strings.Contains(plain, "Enter send") {
+		t.Fatalf("the whole conversation shows over the input:\n%s", plain)
 	}
-	m = key(m, keyPress(tea.KeyEscape)) // the bar
+	m = runes(m, "and more")
+	m = commentKey(m, keyPress(tea.KeyEnter))
+	if m.choice.kind != choiceSendReviewComment {
+		t.Fatal("sending from the pane asks first too")
+	}
+	m = commentKey(m, keyPress(tea.KeyEnter)) // Send
+	if threads := reviewThreads(m); len(threads[0].Messages) != 2 || threads[0].Messages[1].Text != "and more" {
+		t.Fatalf("the message joins the thread: %+v", threads[0].Messages)
+	}
+	if !m.review.comment.open || !m.review.comment.inPane || m.review.comment.input.text != "" || !m.review.threadsPanel.detail {
+		t.Fatal("the chat goes on: a fresh input in the same conversation")
+	}
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "and more") {
+		t.Fatalf("the newest message is in view:\n%s", plain)
+	}
+	m = runes(m, "draft")
 	m = key(m, keyPress(tea.KeyEscape)) // the conversation
-	if !m.review.threadsPanel.open || m.review.threadsPanel.detail {
-		t.Fatal("Esc goes back to the list")
+	if !m.review.threadsPanel.open || m.review.threadsPanel.detail || m.review.comment.open || m.review.comment.input.text != "draft" {
+		t.Fatal("Esc goes back to the list, keeping the draft")
 	}
 	m = key(m, keyPress(tea.KeyEscape))
 	if m.review.threadsPanel.open || m.mode != modeReview || m.choice.open() {
@@ -462,5 +476,19 @@ func TestTheReceiverHandsARepliesToTheUI(t *testing.T) {
 	}
 	if records, _ := history.LoadExternal(); len(records) != 0 {
 		t.Fatalf("a reply is never recorded: %+v", records)
+	}
+}
+
+func TestTheBoxCutsALongMessage(t *testing.T) {
+	if got := threadBoxText("short\nanswer"); got != "short\nanswer" {
+		t.Fatalf("a short message is kept whole: %q", got)
+	}
+	got := threadBoxText("one\ntwo\nthree\nfour\nfive")
+	if got != "one\ntwo\nthree\nfour…\n> Ctrl+H reads it all" {
+		t.Fatalf("past %d lines it is cut: %q", threadBoxMaxLines, got)
+	}
+	got = threadBoxText(strings.Repeat("x", threadBoxMaxRunes+50))
+	if !strings.HasPrefix(got, strings.Repeat("x", threadBoxMaxRunes)+"…") || !strings.Contains(got, "Ctrl+H") {
+		t.Fatalf("past %d runes it is cut: %q", threadBoxMaxRunes, got)
 	}
 }

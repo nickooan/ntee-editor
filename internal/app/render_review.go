@@ -388,7 +388,7 @@ func padStyledTo(line string, width int, style lipgloss.Style) string {
 // renderReviewStatus is the status row: the search bar while searching,
 // otherwise position in the file set plus key hints.
 func (m Model) renderReviewStatus() string {
-	if m.review.comment.open {
+	if m.review.comment.open && !m.review.comment.inPane {
 		return m.renderReviewCommentBar()
 	}
 	if m.review.search.active {

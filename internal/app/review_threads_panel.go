@@ -16,14 +16,19 @@ import (
 
 // reviewThreadsPanel is the live review's comments pane on the right
 // (Ctrl+H): every thread of the session, and one thread's whole
-// conversation (detail). While it is open it takes the keys; the review
-// beside it follows the picked thread.
+// conversation (detail) with an input to chat on. While it is open it
+// takes the keys; the review beside it follows the picked thread. scroll
+// counts rows back from the conversation's end, so the newest message is
+// in view.
 type reviewThreadsPanel struct {
 	open   bool
 	detail bool
 	index  int
 	scroll int
 }
+
+// paneChatRows is how many rows the pane's chat input shows at most.
+const paneChatRows = 4
 
 // isThreadsPanelKey is the panel's key: Ctrl+H, which a terminal without
 // the enhanced keyboard protocol sends as Backspace — inert in a review
@@ -65,11 +70,10 @@ func reviewThreadsOf(m Model) []store.ReviewThread {
 	return m.threadsOf(source)
 }
 
-// handleThreadsPanelKey drives the open comments pane. In the list ↑/↓
-// pick a thread and the review beside it lands on it, Enter (or →) opens
-// its conversation, Esc closes the pane. In a conversation ↑/↓ and
-// PgUp/PgDn scroll, Enter answers it in the comment bar, Esc goes back to
-// the list.
+// handleThreadsPanelKey drives the open comments pane's list: ↑/↓ pick a
+// thread and the review beside it lands on it, Enter (or →) opens its
+// conversation with the chat input (handlePaneChatKey then takes the
+// keys), Esc closes the pane.
 func (m Model) handleThreadsPanelKey(key string) (tea.Model, tea.Cmd) {
 	threads := reviewThreadsOf(m)
 	panel := m.review.threadsPanel
@@ -81,16 +85,16 @@ func (m Model) handleThreadsPanelKey(key string) (tea.Model, tea.Cmd) {
 		case "ctrl+h":
 			panel = reviewThreadsPanel{}
 		case "up":
-			panel.scroll = max(0, panel.scroll-1)
-		case "down":
 			panel.scroll++
+		case "down":
+			panel.scroll = max(0, panel.scroll-1)
 		case "pgup":
-			panel.scroll = max(0, panel.scroll-max(1, m.reviewRowsHeight()/2))
-		case "pgdown":
 			panel.scroll += max(1, m.reviewRowsHeight()/2)
+		case "pgdown":
+			panel.scroll = max(0, panel.scroll-max(1, m.reviewRowsHeight()/2))
 		case "enter":
 			m.review.threadsPanel = panel
-			return m.openThreadReply(threads[panel.index].ID), nil
+			return m.openPaneChat(threads[panel.index].ID), nil
 		}
 		m.review.threadsPanel = panel
 		return m, nil
@@ -112,13 +116,56 @@ func (m Model) handleThreadsPanelKey(key string) (tea.Model, tea.Cmd) {
 		if len(threads) == 0 {
 			return m, nil
 		}
-		panel.detail, panel.scroll = true, 0
 		m.review.threadsPanel = panel
 		thread := threads[panel.index]
-		m = m.pauseAutoDrive().landOnThread(thread.Rel, thread.ID)
+		m = m.pauseAutoDrive().landOnThread(thread.Rel, thread.ID).openPaneChat(thread.ID)
 		return m, m.reviewLoadSelectedCmd()
 	}
 	return m, nil
+}
+
+// openPaneChat opens a thread's conversation in the pane, its chat input
+// focused (a draft already written for the thread is kept) and the newest
+// message in view.
+func (m Model) openPaneChat(id string) Model {
+	m = m.openThreadReply(id)
+	if !m.review.comment.open {
+		return m
+	}
+	m.review.comment.inPane = true
+	m.review.threadsPanel.detail, m.review.threadsPanel.scroll = true, 0
+	return m
+}
+
+// handlePaneChatKey takes the conversation's own keys while its chat input
+// has focus: Esc back to the list (the draft kept), Ctrl+H closes the pane,
+// PgUp/PgDn scroll, ↑/↓ move in the input and scroll past its first or
+// last line. Everything else — typing, newlines, Enter to send — is the
+// comment bar's (handled false).
+func (m Model) handlePaneChatKey(key string) (Model, bool) {
+	page := max(1, m.reviewRowsHeight()/2)
+	switch key {
+	case "esc":
+		m.review.comment.open = false
+		m.review.threadsPanel.detail, m.review.threadsPanel.scroll = false, 0
+	case "ctrl+h":
+		m.review.comment.open = false
+		m.review.threadsPanel = reviewThreadsPanel{}
+	case "pgup":
+		m.review.threadsPanel.scroll += page
+	case "pgdown":
+		m.review.threadsPanel.scroll = max(0, m.review.threadsPanel.scroll-page)
+	case "up", "down":
+		dy := map[string]int{"up": -1, "down": 1}[key]
+		if moved, ok := m.review.comment.input.movedLine(dy); ok {
+			m.review.comment.input = moved
+			break
+		}
+		m.review.threadsPanel.scroll = max(0, m.review.threadsPanel.scroll-dy)
+	default:
+		return m, false
+	}
+	return m, true
 }
 
 // openThreadReply opens the comment bar as an answer on thread id, keeping
@@ -177,18 +224,32 @@ func (m Model) renderThreadsPanel(width, height int) string {
 	return strings.Join(lines, "\n")
 }
 
-// renderThreadConversation is one thread in full, scrolled: its code, then
-// every message under its author and time.
+// renderThreadConversation is one thread in full — its code, then every
+// message under its author and time — scrolled from its end, over the chat
+// input the user keeps talking in.
 func (m Model) renderThreadConversation(thread store.ReviewThread, width, height int) string {
-	header := append([]string{
+	header := []string{
 		panelStrongStyle.Render(truncateRunes(thread.ID+" · "+shortPath(thread.Rel)+" "+threadLinesLabel(thread), width)),
 		panelDimStyle.Render(truncateRunes(m.threadStatusText(thread), width)),
-	}, wrappedHint("↑/↓ scroll · Enter answer · Esc back", width)...)
+	}
+	var footer []string
+	if draft := m.review.comment; draft.open && draft.inPane && draft.thread == thread.ID {
+		footer = append([]string{panelRuleStyle.Render(strings.Repeat("─", width))},
+			draft.input.rows("› ", "… ", "", paneChatRows, width)...)
+		footer = append(footer, wrappedHint("Enter send · Shift+Enter/Ctrl+J newline · PgUp/PgDn scroll · Esc back", width)...)
+	} else {
+		footer = wrappedHint("Enter answer · PgUp/PgDn scroll · Esc back", width)
+	}
 	body := conversationLines(thread, width)
-	visible := max(1, height-len(header))
+	visible := max(1, height-len(header)-len(footer))
 	scroll := input.Clamp(m.review.threadsPanel.scroll, 0, max(0, len(body)-visible))
-	end := min(len(body), scroll+visible)
-	return strings.Join(append(header, body[scroll:end]...), "\n")
+	end := len(body) - scroll
+	start := max(0, end-visible)
+	lines := append(header, body[start:end]...)
+	for len(lines) < height-len(footer) {
+		lines = append(lines, "")
+	}
+	return strings.Join(append(lines, footer...), "\n")
 }
 
 // conversationLines lays a thread out in full: its quoted code, then each

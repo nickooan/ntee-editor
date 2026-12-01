@@ -13,8 +13,9 @@ const CommandReply = "reply"
 const (
 	// MaxCommentBytes caps one comment the user writes.
 	MaxCommentBytes = 2 << 10
-	// MaxCommentReplyBytes caps one answer an agent sends.
-	MaxCommentReplyBytes = 4 << 10
+	// MaxCommentReplyBytes caps one answer an agent sends: a chat beside
+	// the code, never a long text — more belongs in its terminal.
+	MaxCommentReplyBytes = 2 << 10
 	// maxCommentsReplyBytes keeps a comments reply well under the one-line
 	// reply cap a sender reads (replyLimit); comments past it wait for the
 	// next wait.
@@ -101,7 +102,7 @@ func CommentsReply(kind SessionKind, session string, comments []Comment) (reply 
 		delivered++
 	}
 	header := commentsPrefix + strconv.Itoa(delivered) + " new " + pluralWord(delivered, "comment") + " from the user on " + kindName(kind) + " session " + session +
-		" — answer each in a few short lines: run: " + CommentReplyHint(kind, session) +
+		" — answer each in a few short, clear lines (at most 2 KiB; for more, say so and continue in your terminal): run: " + CommentReplyHint(kind, session) +
 		"; then wait again: run: ntee --msg " + kind.MsgFlag() + " " + session + " wait"
 	if left := len(comments) - delivered; left > 0 {
 		header += " (" + strconv.Itoa(left) + " more on the next wait)"

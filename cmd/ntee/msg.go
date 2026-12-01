@@ -218,7 +218,7 @@ Comments — the user answers you from the review:
         reply   ok reply added to comment c3 …        exit 0
                 ended …                               exit 3  the session is over
                 error …                               exit 1  no such comment, too long, …
-      The answer is at most 4 KiB. On the wire: "reply [--review-session=<id>
+      The answer is at most 2 KiB. On the wire: "reply [--review-session=<id>
       | --edit-session=<id>] <comment id>", then the answer after a "---" line.
 
   The editor runs one session at a time, of any kind: while one is running

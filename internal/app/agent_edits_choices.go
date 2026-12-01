@@ -189,8 +189,6 @@ func (m Model) resolveAgentEditsChoice(kind choiceOverlayKind, chosen int, choic
 			return m.askApplyAgentEdits(id), nil
 		case 1:
 			return m.startAgentEditDiscard(id)
-		case 2:
-			return m.startAgentEditRequestChanges(id)
 		}
 		m = m.exitReview().deferAgentEdits(id)
 		m.notice = "agent edits " + id + " kept for later — reopen them under Ctrl+T › agent edits"
@@ -292,10 +290,10 @@ func (m Model) askLeaveAgentEditReview(id string) Model {
 }
 
 func agentEditLeaveChoice(record store.AgentEditSession) choiceOverlay {
-	choice := choiceOverlay{kind: choiceLeaveAgentEditReview, title: "Edit session " + record.Session + " — what now?", choices: []string{"Apply all", "Discard all", "Request changes", "Keep for later"}}
+	choice := choiceOverlay{kind: choiceLeaveAgentEditReview, title: "Edit session " + record.Session + " — what now?", choices: []string{"Apply all", "Discard all", "Keep for later"}}
 	choice.body = append(choice.body, overlayLine{text: countText(len(record.Files), "file") + " staged — nothing is written yet", style: overlayLineStrong})
 	choice.body = append(choice.body, agentEditFileLines(record)...)
-	choice.body = append(choice.body, overlayLine{text: "request changes: the agent asks you in its terminal", style: overlayLineDim})
+	choice.body = append(choice.body, overlayLine{text: "questions or changes: comment on the lines (Ctrl+A, Enter) — the agent answers beside them", style: overlayLineDim})
 	choice.body = append(choice.body, overlayLine{text: "later: reopen under Ctrl+T › agent edits", style: overlayLineDim})
 	return choice
 }

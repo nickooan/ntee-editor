@@ -60,7 +60,7 @@ type EditResult struct {
 	SessionStart bool           // this edit started the session
 	BaseSession  string         // the pending session whose staged copy the file was built on; "" = the disk
 	Joined       bool           // this edit added its agent to a session other agents started
-	Reopened     bool           // this edit took a finalising session back to editing
+	Reopened     bool           // this edit took a finalising session — or a ready one the user comments on — back to editing
 	Version      string         // the file's staged content after the edit (Version)
 	Notes        []string       // what the agent should know: the file changed since its read, another agent's lines
 	Rebased      []RebaseResult // sessions built on this one's older copy of the file, replayed onto the new one
@@ -241,7 +241,20 @@ func (r *Registry) edit(session, agent, rel, expect string, apply func(current s
 		if stoppedAgents(record) {
 			return EditResult{}, fmt.Errorf("the user stopped waiting for agents in edit session %s — %w", session, ErrClosedForEdits)
 		}
-		return EditResult{}, fmt.Errorf("edit session %s is ready for the user's review — %w", session, ErrClosedForEdits)
+		threadIDs := openThreadIDs(record.Threads)
+		if at < 0 || len(threadIDs) == 0 {
+			return EditResult{}, fmt.Errorf("edit session %s is ready for the user's review — %w", session, ErrClosedForEdits)
+		}
+		// The user is talking with its agents in the review, and one of them
+		// stages a change for it: back to editing, every check due again
+		// once it ends, and the round logged with the comments it was for
+		// (this edit answers it below).
+		reopened = true
+		record.AgentEndedAt, record.ReadyAt = time.Time{}, time.Time{}
+		for index := range agents {
+			agents[index].Check, agents[index].CheckNote, agents[index].CheckedAt = "", "", time.Time{}
+		}
+		record.ChangeRequests = append(slices.Clip(record.WithStoredDefaults().ChangeRequests), store.AgentEditChangeRequest{At: r.now(), ThreadIDs: threadIDs})
 	case store.PhaseFinalising:
 		if at < 0 {
 			return EditResult{}, fmt.Errorf("edit session %s is finalising (its agents are checking it) — it is no longer open to join; edit in your own session, which builds on its staged edits", session)
@@ -542,53 +555,16 @@ func (r *Registry) ForceEnd(session string) (record store.AgentEditSession, wait
 	return record, waitedFor, nil
 }
 
-// RequestChanges is the user asking a ready session's agents for changes:
-// the session goes back to editing — every agent the user did not stop is
-// editing again, the checks are cleared and the sandbox dropped — and the
-// request is logged until one of its agents edits or ends. reopened lists
-// the agents asked.
-func (r *Registry) RequestChanges(session string) (record store.AgentEditSession, reopened []string, err error) {
-	return r.RequestChangesFor(session, nil)
-}
-
-// RequestChangesFor is RequestChanges for the user's comments: the request
-// names the threads that asked (threadIDs), so the agents hear the comments
-// instead of being sent to their terminal.
-func (r *Registry) RequestChangesFor(session string, threadIDs []string) (record store.AgentEditSession, reopened []string, err error) {
-	set, ok := r.pendingSet(session)
-	if !ok {
-		return store.AgentEditSession{}, nil, r.noSession(session)
-	}
-	set.saveMu.Lock()
-	defer set.saveMu.Unlock()
-	if set.applying {
-		return store.AgentEditSession{}, nil, fmt.Errorf("edit session %s is being applied", session)
-	}
-	record = set.snapshot().WithAgents()
-	if phase := record.Phase(); phase != store.PhaseReady {
-		return record, nil, fmt.Errorf("edit session %s is still %s — ask for changes once its agents finish", session, phase)
-	}
-	agents := slices.Clone(record.Agents)
-	for index := range agents {
-		if agents[index].Stopped {
-			continue
+// openThreadIDs are the comment threads still on the code (not outdated):
+// the ones a change made from the review answers.
+func openThreadIDs(threads []store.ReviewThread) []string {
+	var ids []string
+	for _, thread := range threads {
+		if !thread.Outdated {
+			ids = append(ids, thread.ID)
 		}
-		agents[index].EndedAt = time.Time{}
-		agents[index].Check, agents[index].CheckNote, agents[index].CheckedAt = "", "", time.Time{}
-		reopened = append(reopened, agents[index].Agent)
 	}
-	if len(reopened) == 0 {
-		return record, nil, fmt.Errorf("no agent left in edit session %s to ask — the user stopped waiting for all of them; apply or discard it", session)
-	}
-	record.Agents = agents
-	record.AgentEndedAt, record.ReadyAt = time.Time{}, time.Time{}
-	record.ChangeRequests = append(slices.Clip(record.WithStoredDefaults().ChangeRequests), store.AgentEditChangeRequest{At: r.now(), ThreadIDs: append([]string{}, threadIDs...)})
-	if err := r.log.SavePendingAgentEditFiles(record, nil); err != nil {
-		return store.AgentEditSession{}, nil, fmt.Errorf("cannot save the session: %w", err)
-	}
-	set.publish(record)
-	r.DropSandbox(session) // built from edits that are changing again
-	return record, reopened, nil
+	return ids
 }
 
 // SaveThreads stores the session's comment threads in its record, as the

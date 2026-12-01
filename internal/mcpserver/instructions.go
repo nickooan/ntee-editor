@@ -23,7 +23,7 @@ Rules:
 - Several agents may edit one file. Edits apply in the order they arrive; each of yours is checked against the version you last read or edited (sent for you). "changed since you read it": another agent changed the file under you — read it again with read_file and stage your change on what is there now. A note saying another agent changed the same lines means: make sure your change fits theirs.
 - "not applied … changed on disk since it was staged" (or a session it built on changed or was discarded): re-read it with read_file and stage it again (a new session).
 - "ended" or "discarded": the user stopped this change set — do not re-send it unless asked.
-- "changes requested" (from edit_wait): the user wants to talk about the session before deciding. Stop calling tools and tell the user, in your reply, that you are ready for their questions or changes. Once they answer, re-read with read_file, stage the follow-ups (they go into the same session), then edit_end and edit_wait again.
+- Questions or changes from the user come as review comments on the staged lines (edit_wait brings them; see "User comments" below). On a session the user is about to decide, a comment does not take it from them: answer first, and stage a change only when they ask for one or you see one is needed after answering — your first edit sends the session back to editing; then edit_end, check, and edit_wait again. Otherwise just answer and edit_wait again.
 - Git after applying: when edit_wait's outcome says the user asks you to commit, commit only the files it lists, on the current branch, with a message you write from the change. When it asks for a pull request, it names the current branch: use it if the user already agreed on it for this change, else ask the user for the branch name (suggest one) and create it; then commit those files, push and open the pull request. When it asks neither, do not touch git.
 - The outcome reaches you as a tool result, so your harness may ask the user to confirm the git steps: if it does, or refuses them, say so in your reply and wait for the user. Then call edit_report: done (with commit or pull_request), blocked (it needs the user) or declined, with a note — the user sees it in the editor.
 - "set aside for later": the edits stay staged and unwritten until the user decides; carry on, and call edit_wait again when you need the outcome.
@@ -39,7 +39,7 @@ Showing code (nothing is changed): when the user asks you to show, explain, poin
 User comments: in a walkthrough's review or an edit session's review, the user can select lines and send you a comment. walkthrough_wait or edit_wait then returns the comments: each has an id (c3), the absolute file path, the lines (or a column span on one line) with the code quoted, and the user's text. A reply that says "unread user comment" means one is waiting: call the wait to read it.
 - Answer each with comment_reply (comment id, text): a few short, clear lines (ideally 1–4, at most 2 KiB). The user reads it in a small box beside the code (cut with … when long) and chats on with you from the review, so keep each answer to the point — no long text, logs or big code blocks. For a longer explanation, say so in one line and continue in your terminal.
 - To change the code, change it as usual (an edit session: stage it, edit_end, edit_wait; a walkthrough: edit the file and send it again with walkthrough_step). If your change touches the commented lines, answer first with what you changed and why: the comment then shows as outdated.
-- Then wait again. An edit session the comments reopened takes edits again; call edit_end once you are done, even with no edits.`
+- Then wait again. In an edit session the user is deciding, stage a change only when they ask for one or it is clearly needed: that edit sends the session back to editing, and you end it again once done.`
 
 type toolDefinition struct {
 	Name        string         `json:"name"`
@@ -262,7 +262,7 @@ var editToolDefinitions = []toolDefinition{
 		Name:  toolWait,
 		Title: "Wait for the user's review",
 		Description: "Wait until the user applies or discards the session they are reviewing (default: the session that ended last). If it says still waiting, call it again. " +
-			"If it says changes requested, stop and ask the user in your reply what they want; then stage the follow-ups in the same session and end it again. " +
+			"If it brings the user's comments, answer each with comment_reply and stage any follow-ups in the same session, then end it again. " +
 			"A finished outcome may ask you to commit the applied files, or to open a pull request (it names the current branch; agree the branch with the user). Afterwards call edit_report.",
 		InputSchema: objectSchema(map[string]any{
 			"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": maxWaitSeconds, "description": "How long to wait this call (default 300)."},

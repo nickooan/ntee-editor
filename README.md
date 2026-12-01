@@ -38,7 +38,7 @@ then walks you through the diff. **Nothing touches your files until you press `a
 │                        │                                                              │
 │                        │                 ┌ decide ───────────────────────────────────┐│
 │                        │                 │ ◉ AUTO-DRIVE ON ●    ✓ check: go test ok  ││
-│                        │                 │ a apply · x discard · r request changes   ││
+│                        │                 │ a apply · x discard · Enter comment       ││
 │                        │                 └───────────────────────────────────────────┘│
 └────────────────────────┴──────────────────────────────────────────────────────────────┘
  @review > internal/config/config.go                   n/p change · ]/[ note · Esc leave
@@ -84,7 +84,8 @@ which you see before you decide.
 ### 👀 Review like a pull request, locally
 Every agent change opens as a **live, multi-file, multi-repo diff**. It grows as
 the agent types, and auto-drive follows the agent's newest change. Then press
-`a` to apply, `x` to discard or `r` to request changes. You can even say
+`a` to apply or `x` to discard — or select lines and comment, and the agent
+answers beside them and stages its follow-ups. You can even say
 **Apply & commit** or **Apply & new PR** and the agent does the git work.
 
 </td>
@@ -173,7 +174,7 @@ That's all. Ask your agent for a change and watch it show up in ntee.
    go test / npm test …  (in the sandbox)
  edit_check pass|fail ───────▶ check shown in the review            ──▶  a  apply all
                                                                          x  discard all
-                                                                         r  request changes
+                                                                         Enter  comment → agent answers
  edit_wait ◀───────────────── outcome (+ "commit" / "open a PR")   ◀──  Apply & commit / new PR
 ```
 
@@ -242,7 +243,8 @@ ntee --msg help                                                # the full guide
 | `Esc` | step back out, one layer at a time | | **click** / **Ctrl+click** | move cursor / go to definition |
 
 In a review: `n`/`p` next/previous change · `]`/`[` next/previous note ·
-`Shift+↑/↓` file · `{`/`}` repo · ``Ctrl+` `` auto-drive · `a` `x` `r` decide.
+`Shift+↑/↓` file · `{`/`}` repo · ``Ctrl+` `` auto-drive · `a` `x` decide ·
+`Ctrl+A` select · `Enter` comment · `Ctrl+H` comments.
 
 Every chord is **rebindable** from `Ctrl+T` → **keybinds**: press the action,
 press the new key. Bindings are saved to one portable YAML file.
@@ -433,7 +435,7 @@ A dashboard for the editor's own machinery. `Shift+↑/↓` switches the left me
   (**review first**, the default, or **agent applies**), how many finished
   sessions each project keeps (1–100, default 20), and every session, pending
   first. `Enter` on a pending one opens its live review, on a finished one its
-  read-only trace; `a` / `x` apply / discard, `r` requests changes, `f` stops
+  read-only trace; `a` / `x` apply / discard, `f` stops
   waiting for agents still editing or checking ([Agent edit sessions](#agent-edit-sessions)).
 
 The `@inspection >` bar takes:
@@ -628,7 +630,9 @@ replay compares against the same revision.
 | `Ctrl+P` | jump to a file of the review |
 | `Ctrl+G` | search across the review's files |
 | ``Ctrl+` `` | **auto-drive** on/off in a live review (a review session, or an agent's staged edits) |
-| `a` / `x` / `r` | agent edit review: apply all / discard all / request changes |
+| `a` / `x` | agent edit review: apply all / discard all |
+| `Ctrl+A` / `Enter` | in a live review: select lines / comment on them (Shift+Enter or Ctrl+J for a new line) |
+| `Ctrl+H` | in a live review: the comments pane — every thread, and a chat on each |
 | `Esc` | leave the review |
 
 In a live review, **auto-drive** follows the agent: each file it sends or edits
@@ -654,8 +658,8 @@ has the full syntax). While a session is open:
   open the session.
 - Under **review first**, the session's live review opens as soon as the agent
   starts, from the plain edit or query view only and after you pause typing.
-  Elsewhere you get a notice instead. `a` / `x` / `r` stay locked
-  (`a x r unlock when done`) until every agent has ended and reported its
+  Elsewhere you get a notice instead. `a` / `x` stay locked
+  (`a x unlock when done`) until every agent has ended and reported its
   sandbox check.
 - When an agent ends, the session **finalises**: the editor builds a sandbox
   (a copy of every touched repo with the staged files in place), each agent
@@ -667,9 +671,14 @@ has the full syntax). While a session is open:
   Apply & new PR / Cancel**. The editor never runs git itself; the agent hears
   the request with the outcome and does the work (for a PR it agrees the
   branch name with you first).
-- **Request changes** (`r`) sends the session back to its agents: they stop,
-  ask you what you want in their terminal, then stage the follow-ups in the
-  same session.
+- **Questions or changes** are comments: select lines (`Ctrl+A`), press
+  `Enter`, write, `Enter` again. The agent hears it on its wait, answers
+  beside the lines — `⠋ agent thinking…` shows while it works — and stages
+  any follow-ups in the same session. A comment never takes the decision
+  from you: a session waiting for it stays yours (`a` / `x` still work)
+  until the agent actually stages a change for your comment. `Ctrl+H` lists every
+  thread and lets you chat on one; a thread whose lines the agent changes
+  shows as outdated.
 - **Keep for later** (from the `Esc` prompt, or **Later** on the ready prompt)
   leaves everything staged; reopen it from `Ctrl+T` → agent edits.
 - A file that changed on disk after it was staged is never overwritten; it is

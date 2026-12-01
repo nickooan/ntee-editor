@@ -252,9 +252,12 @@ func commentsText(line, waitTool string) string {
 		"Answer each with " + toolCommentReply + " (comment id, text): a few short, clear lines (ideally 1–4, at most 2 KiB), read in a small box beside the code; the user may keep chatting, so stay brief. " +
 		"For a longer explanation, say so in one line and continue in your terminal. " +
 		"If you change the commented lines, answer first saying what you changed and why: the comment then shows as outdated."
-	if strings.Contains(header, extmsg.PhraseBackToEditing) {
-		text += "\nThe edit session is open for edits again: stage any follow-ups with " + toolReplace + "/" + toolWrite + " (read_file first), then call " + toolEnd + " even with no edits, then " + waitTool + "."
-	} else {
+	switch {
+	case strings.Contains(header, extmsg.PhraseStillUsers):
+		text += "\nThe edit session is still the user's to decide (they may apply or discard it). Answer first. Stage a change only when the user asks for one, or you see one is needed after answering: your first " + toolReplace + "/" + toolWrite + " (read_file first) sends the session back to editing — then call " + toolEnd + ", check it again, and " + waitTool + ". With no change, just answer and call " + waitTool + " again."
+	case strings.Contains(header, "is open for edits"):
+		text += "\nThe edit session is open for edits: stage any follow-ups as usual, then " + toolEnd + " and " + waitTool + "."
+	default:
 		text += "\nThen call " + waitTool + " again."
 	}
 	if more := strings.Index(header, " more on the next wait"); more >= 0 {

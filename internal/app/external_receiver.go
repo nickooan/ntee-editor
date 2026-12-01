@@ -292,7 +292,7 @@ func sessionWaitingReply(session string, kind extmsg.SessionKind) string {
 // outcome starting with "error " or "ended ", a change request, or the
 // user's comments (several lines) is already a reply.
 func replyFromOutcome(outcome string) string {
-	if extmsg.IsErrorReply(outcome) || extmsg.IsEndedReply(outcome) || extmsg.IsChangesRequestedReply(outcome) || extmsg.IsCommentsReply(outcome) {
+	if extmsg.IsErrorReply(outcome) || extmsg.IsEndedReply(outcome) || extmsg.IsCommentsReply(outcome) {
 		return outcome
 	}
 	return extmsg.OkReply(outcome)

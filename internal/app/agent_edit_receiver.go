@@ -371,7 +371,7 @@ func agentEditStatusText(record store.AgentEditSession) string {
 		state = "ended — waiting for the user to apply or discard"
 	}
 	if request, open := record.OpenChangeRequest(); open {
-		state += " · the user requested changes at " + request.At.Local().Format("15:04:05") + " — ask them in your terminal"
+		state += " · back to editing for the user's comments since " + request.At.Local().Format("15:04:05") + " — answer them, stage any follow-ups, then end it again"
 	}
 	fmt.Fprintf(&builder, "edit session %s · %s staged · %s\n", record.Session, countText(len(record.Files), "file"), state)
 	if agents := record.WithAgents().Agents; len(agents) > 1 || len(agents) == 1 && agents[0].Agent != "" {

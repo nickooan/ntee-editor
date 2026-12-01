@@ -198,15 +198,13 @@ func (m Model) handleAgentEditDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 	return m, nil
 }
 
-// agentEditSessionAction is a · x · f · r on a pending session.
+// agentEditSessionAction is a · x · f on a pending session.
 func (m Model) agentEditSessionAction(key, id string) (tea.Model, tea.Cmd) {
 	switch key {
 	case "a":
 		return m.askApplyAgentEdits(id), nil
 	case "f":
 		return m.askForceEndAgentEdits(id), nil
-	case "r":
-		return m.startAgentEditRequestChanges(id)
 	}
 	return m.askDiscardAgentEdits(id), nil
 }

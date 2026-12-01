@@ -56,7 +56,7 @@ func TestAgentEditDecisionPanelFloatsOverTheCode(t *testing.T) {
 	if !ok || top != height-panel.height()-1 {
 		t.Fatalf("the panel floats at the bottom while the cursor is near the top: top=%d ok=%v", top, ok)
 	}
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "apply all") || !strings.Contains(plain, "request changes") {
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "apply all") || !strings.Contains(plain, "comment") {
 		t.Fatalf("the panel names the decision keys:\n%s", plain)
 	}
 	if status := ansi.Strip(m.renderStatusLine()); strings.Contains(status, "a apply all to disk") {

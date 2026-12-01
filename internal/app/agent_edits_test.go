@@ -39,7 +39,7 @@ func settleAgentEdits(m Model, cmd tea.Cmd) Model {
 		msg := queue[0]
 		queue = queue[1:]
 		switch msg.(type) {
-		case agentEditsFinishedMsg, agentEditsForceEndedMsg, agentEditsFinishedListMsg, agentEditDetailLoadedMsg, agentEditReviewPreparedMsg, agentEditReviewRefreshedMsg, agentEditsChangesRequestedMsg, reviewPreparedMsg, reviewLoadedMsg, externalSettingsMsg, externalHistoryLoadedMsg:
+		case agentEditsFinishedMsg, agentEditsForceEndedMsg, agentEditsFinishedListMsg, agentEditDetailLoadedMsg, agentEditReviewPreparedMsg, agentEditReviewRefreshedMsg, reviewPreparedMsg, reviewLoadedMsg, externalSettingsMsg, externalHistoryLoadedMsg:
 			var next tea.Cmd
 			m, next = deliver(m, msg)
 			queue = append(queue, execCmds(next)...)
@@ -465,7 +465,7 @@ func TestAgentEditReviewKeysTakeEitherCase(t *testing.T) {
 func TestAgentEditReviewEscKeepsForLaterAndTellsTheAgent(t *testing.T) {
 	m, root, waitReply := stagedReview(t)
 	m = key(m, keyPress(tea.KeyEscape))
-	if m.choice.kind != choiceLeaveAgentEditReview || strings.Join(m.choice.choices, "|") != "Apply all|Discard all|Request changes|Keep for later" {
+	if m.choice.kind != choiceLeaveAgentEditReview || strings.Join(m.choice.choices, "|") != "Apply all|Discard all|Keep for later" {
 		t.Fatalf("Esc asks what to do: %+v", m.choice)
 	}
 	if m.mode != modeReview {

@@ -31,7 +31,7 @@ func (m Model) renderInspectAgentEdits(width, height int) string {
 			{"Enter on a session", panelCommandStyle, "its details: stages, changes and agents, and its review"},
 			{"a · x on a pending session", panelCommandStyle, "apply · discard it (apply waits for every agent in it to end)"},
 			{"f on a session agents still edit", panelCommandStyle, "stop waiting for them: review and apply what is staged"},
-			{"r on a ready session", panelCommandStyle, "request changes: its agents ask you in their terminal, then edit it again"},
+			{"comments in its review", panelCommandStyle, "questions or changes: its agents answer beside the lines and edit it again"},
 			{"edits review|apply · edits keep <n>", panelCommandStyle, "the same switches from the @inspection > bar"},
 		},
 	}
@@ -161,7 +161,7 @@ func agentEditPendingState(record store.AgentEditSession) string {
 		state = "ready to review"
 	}
 	if _, open := record.OpenChangeRequest(); open {
-		state = "changes requested — " + state
+		state = "back to its agents for comments — " + state
 	}
 	return state
 }

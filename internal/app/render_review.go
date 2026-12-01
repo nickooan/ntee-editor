@@ -201,7 +201,7 @@ func (m Model) agentEditDecisionPanel() (floatPanel, bool) {
 	if id == "" || m.review.agentEditsTrace {
 		return floatPanel{}, false
 	}
-	decide := []floatPanelRow{{key: "a", label: "apply all"}, {key: "x", label: "discard all"}, {key: "r", label: "request changes"}, {key: "Esc", label: "leave…"}}
+	decide := []floatPanelRow{{key: "a", label: "apply all"}, {key: "x", label: "discard all"}, {key: "Enter", label: "comment"}, {key: "Esc", label: "leave…"}}
 	panel := floatPanel{title: " decide ", titleStyle: floatPanelTitleStyle, rows: decide}
 	record, ok := m.agentEditsPendingRecord(id)
 	if !ok {
@@ -213,7 +213,7 @@ func (m Model) agentEditDecisionPanel() (floatPanel, bool) {
 		return floatPanel{
 			title:      " " + spinner + " agents working ",
 			titleStyle: lineNoteSessionTitleStyle,
-			rows:       []floatPanelRow{{label: who}, {label: "a x r unlock when done"}, {key: "Esc", label: "back to " + strings.TrimPrefix(m.reviewLeaveTarget(), "the ")}},
+			rows:       []floatPanelRow{{label: who}, {label: "a x unlock when done"}, {key: "Esc", label: "back to " + strings.TrimPrefix(m.reviewLeaveTarget(), "the ")}},
 		}
 	}
 	switch {
@@ -472,7 +472,7 @@ func (m Model) renderReviewStatus() string {
 
 // agentEditDecisionHint is a staged review's choice, shown first once its
 // agents finished.
-const agentEditDecisionHint = " a apply all to disk · x discard all · r request changes · Esc decide "
+const agentEditDecisionHint = " a apply all to disk · x discard all · Enter comment · Esc decide "
 
 // agentEditReviewHint is the staged review's lead hint: the decision, or —
 // while the agents still edit or check the session, and the decision keys

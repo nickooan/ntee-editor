@@ -39,8 +39,8 @@ func openFirstSessionDetail(t *testing.T, m Model) Model {
 }
 
 // appliedSharedSession is sharedSession's S taken all the way: both agents
-// end and check, the user asks for changes, agent-a edits again, both end
-// and check again, and S is applied with a commit asked.
+// end and check, the user comments, agent-a edits for it (back to
+// editing), both end and check again, and S is applied with a commit asked.
 func appliedSharedSession(t *testing.T) Model {
 	t.Helper()
 	m, _, receiver := sharedSession(t)
@@ -56,7 +56,7 @@ func appliedSharedSession(t *testing.T) Model {
 		must(t, err)
 	}
 	endAndCheck(store.CheckFailed, "lint: 2 warnings\nthe rest")
-	_, _, err := registry.RequestChanges("S")
+	_, err := registry.SaveThreads("S", []store.ReviewThread{{ID: "c1"}})
 	must(t, err)
 	receiver.Handle(agentReplace("S", "agent-a", "main.go", extmsg.ReplacePayload{Old: "println(1)", New: "println(1); println(3)"}))
 	endAndCheck(store.CheckSkipped, "")
@@ -86,7 +86,7 @@ func TestASessionsDetailsShowItsStagesChangesAndAgents(t *testing.T) {
 		"✔ applied", "✓ editing", "✓ checking", "✓ ready", "in all",
 		"2 files  3 edits  +5 −4  2 applied",
 		"you reviewed it, then decided",
-		"✓ asked", "answered by agent-a",
+		"✓ ", "for c1", "answered by agent-a",
 		"commit asked",
 		"agents  ·  2 agents · who did what",
 		"2 edits in 1 file  +4 −3", "✓ check passed — go test ./... ok",

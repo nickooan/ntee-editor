@@ -39,14 +39,10 @@ func (m Model) handleAgentEditMessage(msg externalMessageMsg) (tea.Model, tea.Cm
 			// The user commented while this agent was not waiting.
 			return m.deliverEditComments(source, msg.reply)
 		}
-		if request, open := record.OpenChangeRequest(); open {
-			if len(request.ThreadIDs) > 0 {
-				// The comments that reopened it were heard already.
-				sendExternalReply(msg.reply, agentEditCommentsReopenedReply(id))
-				return m, nil
-			}
-			// The user asked while this agent was not waiting.
-			sendExternalReply(msg.reply, agentEditChangesRequestedReply(id))
+		if _, open := record.OpenChangeRequest(); open && record.Phase() == store.PhaseEditing {
+			// A round logged by an older editor (a plain change request) that
+			// no edit or end has answered yet: the session is open for edits.
+			sendExternalReply(msg.reply, agentEditCommentsReopenedReply(id))
 			return m, nil
 		}
 		waiters := cloneWaiters(m.agentEdits.waiters)
@@ -278,17 +274,9 @@ func (m Model) handleAgentEditsReopened(msg agentEditsReopenedMsg) (tea.Model, t
 	return m, nil
 }
 
-// agentEditChangesRequestedReply is what a waiting agent hears when the
-// user asks for changes.
-func agentEditChangesRequestedReply(id string) string {
-	return extmsg.ChangesRequestedReply("the user has questions or changes for edit session " + id +
-		": stop and tell them to switch to this terminal, then ask what they want; do not wait again yet. " +
-		"The session is open for edits again: stage the follow-ups in it, then end it")
-}
-
-// agentEditCommentsReopenedReply answers a wait on a session the user's
-// comments reopened, once the agent heard them: it should answer them and
-// end the session again, not wait.
+// agentEditCommentsReopenedReply answers a wait on a session an older
+// editor reopened for the user's questions: it is open for edits, so the
+// agent should end it again, not wait.
 func agentEditCommentsReopenedReply(id string) string {
 	return "waiting — edit session " + id + " is " + extmsg.PhraseBackToEditing + " for the user's comments: answer each: run: " +
 		extmsg.CommentReplyHint(extmsg.SessionEdit, id) + "; stage any follow-ups in it, then end it again: run: ntee --msg --msg-edit-session " + id + " end"

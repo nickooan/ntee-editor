@@ -317,13 +317,8 @@ func (m Model) sendReviewComment() (Model, tea.Cmd) {
 		}
 		return m, tea.Batch(save, deliver)
 	case extmsg.SessionEdit:
-		if record, ok := m.agentEditsPendingRecord(source.session); ok && record.Phase() == store.PhaseReady {
-			// The session goes back to editing for the comments; the agents
-			// hear them once that is saved (handleEditThreadsSaved).
-			m, request := m.saveEditThreadsCmd(source.session, m.threadsOf(source), []string{id})
-			m.notice = "💬 comment " + id + " — asking the agent…"
-			return m, tea.Batch(save, request)
-		}
+		// The session stays the user's: it goes back to editing only when
+		// an agent stages a change for the comment.
 		waiting := len(m.agentEdits.waiters[source.session]) > 0
 		m, deliver := m.deliverEditComments(source, nil)
 		if waiting {

@@ -89,15 +89,6 @@ const agentEditsTickInterval = 150 * time.Millisecond
 // agentEditsTickMsg advances the header label's animation.
 type agentEditsTickMsg struct{}
 
-// agentEditsChangesRequestedMsg lands the user's request for changes, saved
-// off the UI goroutine: reopened are the agents asked.
-type agentEditsChangesRequestedMsg struct {
-	session  string
-	record   store.AgentEditSession
-	reopened []string
-	err      error
-}
-
 // agentEditsFinishedMsg lands a session that was applied or discarded off
 // the UI goroutine. reply is an agent-applies end waiting for the outcome.
 type agentEditsFinishedMsg struct {
@@ -658,40 +649,4 @@ func (m Model) deferAgentEdits(id string) Model {
 	delete(waiters, id)
 	m.agentEdits.waiters = waiters
 	return m
-}
-
-// startAgentEditRequestChanges asks a ready session's agents for changes:
-// the session goes back to editing (saved off the UI goroutine) and the
-// waiting agents are told to ask the user in their terminal.
-func (m Model) startAgentEditRequestChanges(id string) (Model, tea.Cmd) {
-	if m.agentEdits.applying[id] {
-		m.errText = "edit session " + id + " is being applied"
-		return m, nil
-	}
-	registry := m.agentEdits.registry
-	return m, func() tea.Msg {
-		record, reopened, err := registry.RequestChanges(id)
-		return agentEditsChangesRequestedMsg{session: id, record: record, reopened: reopened, err: err}
-	}
-}
-
-// handleAgentEditsChangesRequested tells the waiting agents the user wants
-// to talk; the live review stays up, locked again while they work.
-func (m Model) handleAgentEditsChangesRequested(msg agentEditsChangesRequestedMsg) (tea.Model, tea.Cmd) {
-	m = m.refreshAgentEditsPending()
-	if msg.err != nil {
-		m.errText = msg.err.Error()
-		return m, nil
-	}
-	waiting := len(m.agentEdits.waiters[msg.session]) > 0
-	m = m.answerAgentEditWaiters(msg.session, agentEditChangesRequestedReply(msg.session))
-	if m.agentEdits.choiceSession == msg.session && m.choice.open() {
-		m.choice = choiceOverlay{}
-	}
-	if waiting {
-		m.notice = "✎ asked " + staging.AgentNames(msg.reopened) + " for changes to edit session " + msg.session + " — switch to the agent's terminal"
-	} else {
-		m.notice = "✎ changes requested for edit session " + msg.session + " — no agent is waiting now; it hears on its next wait"
-	}
-	return m.refreshAgentEditReview(msg.session)
 }

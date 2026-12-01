@@ -542,19 +542,13 @@ func (r *Registry) ForceEnd(session string) (record store.AgentEditSession, wait
 	return record, waitedFor, nil
 }
 
-// RequestChanges is the user asking a ready session's agents for changes:
-// the session goes back to editing — every agent the user did not stop is
-// editing again, the checks are cleared and the sandbox dropped — and the
-// request is logged until one of its agents edits or ends. reopened lists
-// the agents asked.
-func (r *Registry) RequestChanges(session string) (record store.AgentEditSession, reopened []string, err error) {
-	return r.RequestChangesFor(session, nil)
-}
-
-// RequestChangesFor is RequestChanges for the user's comments: the request
-// names the threads that asked (threadIDs), so the agents hear the comments
-// instead of being sent to their terminal.
-func (r *Registry) RequestChangesFor(session string, threadIDs []string) (record store.AgentEditSession, reopened []string, err error) {
+// ReopenForComments sends a ready session back to its agents for the
+// user's review comments (threadIDs): the session goes back to editing —
+// every agent the user did not stop is editing again, the checks are
+// cleared and the sandbox dropped — and the round is logged in
+// ChangeRequests until one of its agents edits or ends. reopened lists the
+// agents asked.
+func (r *Registry) ReopenForComments(session string, threadIDs []string) (record store.AgentEditSession, reopened []string, err error) {
 	set, ok := r.pendingSet(session)
 	if !ok {
 		return store.AgentEditSession{}, nil, r.noSession(session)
@@ -566,7 +560,7 @@ func (r *Registry) RequestChangesFor(session string, threadIDs []string) (record
 	}
 	record = set.snapshot().WithAgents()
 	if phase := record.Phase(); phase != store.PhaseReady {
-		return record, nil, fmt.Errorf("edit session %s is still %s — ask for changes once its agents finish", session, phase)
+		return record, nil, fmt.Errorf("edit session %s is still %s — its agents hear the comments on their next wait", session, phase)
 	}
 	agents := slices.Clone(record.Agents)
 	for index := range agents {

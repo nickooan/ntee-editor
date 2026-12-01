@@ -160,19 +160,19 @@ func readySession(t *testing.T, registry *Registry, files ...string) {
 	}
 }
 
-func TestRequestChangesReopensAReadySessionForItsAgents(t *testing.T) {
+func TestCommentsSendAReadySessionBackToItsAgents(t *testing.T) {
 	registry, _, log := newTestRegistry(t)
-	if _, _, err := registry.RequestChanges("S"); err == nil || !strings.Contains(err.Error(), "no edit session S") {
+	if _, _, err := registry.ReopenForComments("S", []string{"c1"}); err == nil || !strings.Contains(err.Error(), "no edit session S") {
 		t.Fatalf("an unknown session is refused: %v", err)
 	}
 	_, err := registry.Write("S", "agent-a", "a.go", "a\n")
 	must(t, err)
-	if _, _, err := registry.RequestChanges("S"); err == nil || !strings.Contains(err.Error(), "edit session S is still editing") {
+	if _, _, err := registry.ReopenForComments("S", []string{"c1"}); err == nil || !strings.Contains(err.Error(), "edit session S is still editing") {
 		t.Fatalf("a session still being edited is refused: %v", err)
 	}
 	_, _, err = registry.MarkAgentEnded("S", "agent-a")
 	must(t, err)
-	if _, _, err := registry.RequestChanges("S"); err == nil || !strings.Contains(err.Error(), "still finalising") {
+	if _, _, err := registry.ReopenForComments("S", []string{"c1"}); err == nil || !strings.Contains(err.Error(), "still finalising") {
 		t.Fatalf("a finalising session is refused: %v", err)
 	}
 	_, err = registry.Write("S", "agent-b", "b.go", "b\n")
@@ -182,7 +182,7 @@ func TestRequestChangesReopensAReadySessionForItsAgents(t *testing.T) {
 	registry, _, log = newTestRegistry(t)
 	readySession(t, registry)
 
-	record, reopened, err := registry.RequestChanges("S")
+	record, reopened, err := registry.ReopenForComments("S", []string{"c1"})
 	must(t, err)
 	if strings.Join(reopened, ",") != "agent-a,agent-b" || record.Phase() != store.PhaseEditing || !record.ReadyAt.IsZero() || len(record.EditingAgents()) != 2 {
 		t.Fatalf("every agent is editing again: %v %+v", reopened, record)
@@ -190,8 +190,8 @@ func TestRequestChangesReopensAReadySessionForItsAgents(t *testing.T) {
 	if record.Agents[0].Check != "" || record.Agents[1].CheckNote != "" {
 		t.Fatalf("the checks are cleared: %+v", record.Agents)
 	}
-	if request, open := record.OpenChangeRequest(); !open || request.At.IsZero() || len(record.ChangeRequests) != 1 {
-		t.Fatalf("the request is logged and open: %+v", record.ChangeRequests)
+	if request, open := record.OpenChangeRequest(); !open || request.At.IsZero() || len(record.ChangeRequests) != 1 || strings.Join(request.ThreadIDs, ",") != "c1" {
+		t.Fatalf("the round is logged, open, with its comments: %+v", record.ChangeRequests)
 	}
 	if pending, _ := log.LoadPendingAgentEdits(); len(pending) != 1 || len(pending[0].ChangeRequests) != 1 {
 		t.Fatalf("the request is saved: %+v", pending)
@@ -212,7 +212,7 @@ func TestRequestChangesReopensAReadySessionForItsAgents(t *testing.T) {
 func TestAnEndAnswersAChangeRequest(t *testing.T) {
 	registry, _, _ := newTestRegistry(t)
 	readySession(t, registry)
-	_, _, err := registry.RequestChanges("S")
+	_, _, err := registry.ReopenForComments("S", []string{"c1"})
 	must(t, err)
 	record, allEnded, err := registry.MarkAgentEnded("S", "agent-a")
 	must(t, err)
@@ -224,13 +224,13 @@ func TestAnEndAnswersAChangeRequest(t *testing.T) {
 	}
 }
 
-func TestRequestChangesNeedsAnAgentTheUserDidNotStop(t *testing.T) {
+func TestCommentsNeedAnAgentTheUserDidNotStop(t *testing.T) {
 	registry, _, _ := newTestRegistry(t)
 	_, err := registry.Write("S", "agent-a", "a.go", "a\n")
 	must(t, err)
 	_, _, err = registry.ForceEnd("S")
 	must(t, err)
-	if _, _, err := registry.RequestChanges("S"); err == nil || !strings.Contains(err.Error(), "no agent left in edit session S to ask") {
+	if _, _, err := registry.ReopenForComments("S", []string{"c1"}); err == nil || !strings.Contains(err.Error(), "no agent left in edit session S to ask") {
 		t.Fatalf("with every agent stopped there is no one to ask: %v", err)
 	}
 	record, _ := registry.Snapshot("S")
@@ -239,13 +239,13 @@ func TestRequestChangesNeedsAnAgentTheUserDidNotStop(t *testing.T) {
 	}
 }
 
-func TestRequestChangesDropsTheSandbox(t *testing.T) {
+func TestReopeningForCommentsDropsTheSandbox(t *testing.T) {
 	registry, _, boxes, _ := sandboxWorkspace(t)
 	readySession(t, registry, "repoA/a.go", "repoB/b.go")
 	if _, err := registry.Sandbox("S", false, nil); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := registry.RequestChanges("S")
+	_, _, err := registry.ReopenForComments("S", []string{"c1"})
 	must(t, err)
 	if entries, _ := os.ReadDir(boxes); slices.ContainsFunc(entries, func(entry os.DirEntry) bool { return entry.Name() == "S" }) {
 		t.Fatalf("the sandbox is dropped: %v", entries)

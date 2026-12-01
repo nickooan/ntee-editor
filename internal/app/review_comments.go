@@ -203,7 +203,7 @@ func (m Model) saveEditThreadsCmd(session string, threads []store.ReviewThread, 
 			return err
 		})
 		if saved.err == nil && saved.requested {
-			_, saved.reopened, saved.err = registry.RequestChangesFor(session, requestChanges)
+			_, saved.reopened, saved.err = registry.ReopenForComments(session, requestChanges)
 		}
 		return saved
 	}
@@ -337,6 +337,17 @@ func (m Model) commentsReply(source threadSource, backToEditing bool) (string, [
 		ids[index] = comments[index].ID
 	}
 	return reply, ids
+}
+
+// queuedThreadIDs are the threads the agent has not heard yet.
+func queuedThreadIDs(threads []store.ReviewThread) []string {
+	var ids []string
+	for _, thread := range threads {
+		if thread.State == store.ThreadQueued {
+			ids = append(ids, thread.ID)
+		}
+	}
+	return ids
 }
 
 // markDelivered moves the delivered threads from queued to delivered.

@@ -1224,9 +1224,6 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case editThreadsSavedMsg:
 		return withThreadsTick(m.handleEditThreadsSaved(msg))
 
-	case agentEditsChangesRequestedMsg:
-		return withAgentEditsTick(m.handleAgentEditsChangesRequested(msg))
-
 	case agentEditsTickMsg:
 		return m.handleAgentEditsTick()
 

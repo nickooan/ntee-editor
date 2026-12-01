@@ -128,7 +128,7 @@ func TestTheReviewOfASessionStillEditedSaysApplyingWaits(t *testing.T) {
 	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "editing · agent-a, agent-b") || !strings.Contains(plain, "back to editor") || strings.Contains(plain, "apply all") {
 		t.Fatalf("the floating panel says the agents work:\n%s", plain)
 	}
-	for _, press := range []rune{'a', 'x', 'r'} {
+	for _, press := range []rune{'a', 'x'} {
 		locked := key(m, typeRune(press))
 		if locked.choice.open() || !strings.Contains(locked.errText, "agents are still working on edit session S") {
 			t.Fatalf("%q is locked while agents work: choice=%v err=%q", press, locked.choice.open(), locked.errText)

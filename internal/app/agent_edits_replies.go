@@ -35,18 +35,25 @@ func (m Model) handleAgentEditMessage(msg externalMessageMsg) (tea.Model, tea.Cm
 			return m, nil
 		}
 		source := threadSource{kind: extmsg.SessionEdit, session: id}
-		if store.QueuedReviewThreads(m.threadsOf(source)) > 0 {
+		if queued := queuedThreadIDs(m.threadsOf(source)); len(queued) > 0 {
+			if _, open := record.OpenChangeRequest(); record.Phase() == store.PhaseReady && !open {
+				// The user commented while the agents were still checking, and
+				// the session went ready since: it goes back to them first, so
+				// they can act on the comments, and this wait hears them once
+				// that is saved (handleEditThreadsSaved).
+				waiters := cloneWaiters(m.agentEdits.waiters)
+				waiters[id] = append(slices.Clip(waiters[id]), msg.reply)
+				m.agentEdits.waiters = waiters
+				return m.saveEditThreadsCmd(id, m.threadsOf(source), queued)
+			}
 			// The user commented while this agent was not waiting.
 			return m.deliverEditComments(source, msg.reply)
 		}
-		if request, open := record.OpenChangeRequest(); open {
-			if len(request.ThreadIDs) > 0 {
-				// The comments that reopened it were heard already.
-				sendExternalReply(msg.reply, agentEditCommentsReopenedReply(id))
-				return m, nil
-			}
-			// The user asked while this agent was not waiting.
-			sendExternalReply(msg.reply, agentEditChangesRequestedReply(id))
+		if _, open := record.OpenChangeRequest(); open {
+			// The comments that reopened it were heard already. (A round
+			// logged before comments existed has no threads; it reads the
+			// same: back to editing, end it again.)
+			sendExternalReply(msg.reply, agentEditCommentsReopenedReply(id))
 			return m, nil
 		}
 		waiters := cloneWaiters(m.agentEdits.waiters)
@@ -276,14 +283,6 @@ func (m Model) handleAgentEditsReopened(msg agentEditsReopenedMsg) (tea.Model, t
 		m.notice = "✎ edit session " + msg.session + " is back to editing — " + staging.AgentLabel(msg.agent) + " is fixing it"
 	}
 	return m, nil
-}
-
-// agentEditChangesRequestedReply is what a waiting agent hears when the
-// user asks for changes.
-func agentEditChangesRequestedReply(id string) string {
-	return extmsg.ChangesRequestedReply("the user has questions or changes for edit session " + id +
-		": stop and tell them to switch to this terminal, then ask what they want; do not wait again yet. " +
-		"The session is open for edits again: stage the follow-ups in it, then end it")
 }
 
 // agentEditCommentsReopenedReply answers a wait on a session the user's

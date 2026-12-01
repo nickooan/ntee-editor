@@ -337,7 +337,7 @@ func (m Model) handleAgentEditReviewKey(key string) (Model, tea.Cmd, bool) {
 	}
 	id := m.review.agentEdits
 	switch key {
-	case "a", "A", "shift+a", "x", "X", "shift+x", "r", "R", "shift+r":
+	case "a", "A", "shift+a", "x", "X", "shift+x":
 		if m.agentEditReviewLocked() {
 			m.errText = "agents are still working on edit session " + id + " — decide once they finish (Ctrl+T › agent edits: x discards, f stops waiting)"
 			return m, nil, true
@@ -348,9 +348,6 @@ func (m Model) handleAgentEditReviewKey(key string) (Model, tea.Cmd, bool) {
 		return m.askApplyAgentEdits(id), nil, true
 	case "x", "X", "shift+x":
 		return m.askDiscardAgentEdits(id), nil, true
-	case "r", "R", "shift+r":
-		next, cmd := m.startAgentEditRequestChanges(id)
-		return next, cmd, true
 	case "esc":
 		if m.agentEditReviewLocked() {
 			m = m.exitReview()

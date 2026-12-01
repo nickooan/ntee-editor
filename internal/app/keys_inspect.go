@@ -227,7 +227,7 @@ func (m Model) inspectHint() string {
 	case m.agentEditsPicker.editingKeep:
 		return "type a number · Enter save · Esc cancel"
 	case m.agentEditsPicker.detail != nil && m.agentEditsPicker.detail.pending:
-		return "Enter review · a apply · x discard · f stop waiting · r request changes · Esc back to the sessions"
+		return "Enter review · a apply · x discard · f stop waiting · Esc back to the sessions"
 	case m.agentEditsPicker.detail != nil:
 		return "Enter trace the changes · Esc back to the sessions"
 	case m.agentEditsPicker.focused:

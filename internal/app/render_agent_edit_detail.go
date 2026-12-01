@@ -31,7 +31,7 @@ func (m Model) renderAgentEditDetail(detail agentEditDetailState, width, height 
 	if detail.pending {
 		panel.legend = append(panel.legend,
 			panelLegendEntry{"a · x", panelCommandStyle, "apply · discard the session"},
-			panelLegendEntry{"f · r", panelCommandStyle, "stop waiting for its agents · request changes"},
+			panelLegendEntry{"f", panelCommandStyle, "stop waiting for its agents"},
 		)
 	}
 	switch {
@@ -62,7 +62,7 @@ func (m Model) renderAgentEditDetail(detail agentEditDetailState, width, height 
 		panel.rows = append(panel.rows, panelRow{label: "policy", pieces: []string{panelDimStyle.Render(decided)}})
 	}
 	if len(record.ChangeRequests) > 0 {
-		panel.rows = append(panel.rows, panelRow{label: "changes asked", pieces: agentEditRequestLines(record.ChangeRequests), stacked: true})
+		panel.rows = append(panel.rows, panelRow{label: "reopened", pieces: agentEditRequestLines(record.ChangeRequests), stacked: true})
 	}
 	if git := agentEditGitPieces(record); len(git) > 0 {
 		panel.rows = append(panel.rows, panelRow{label: "git", pieces: git, stacked: true})
@@ -214,18 +214,28 @@ func lineCountPieces(added, removed int) string {
 	return panelGoodStyle.Render(fmt.Sprintf("+%d", added)) + panelDimStyle.Render(" ") + panelBadStyle.Render(fmt.Sprintf("−%d", removed))
 }
 
-// agentEditRequestLines lists the user's change requests, oldest first.
+// agentEditRequestLines lists the times the user's comments sent the session
+// back to its agents, oldest first.
 func agentEditRequestLines(requests []store.AgentEditChangeRequest) []string {
 	lines := make([]string, len(requests))
 	for index, request := range requests {
 		if request.AnsweredAt.IsZero() {
-			lines[index] = panelCurrentStyle.Render("● asked "+agentEditTime(request.At)) + panelDimStyle.Render("  waiting for an agent to answer")
+			lines[index] = panelCurrentStyle.Render("● "+agentEditTime(request.At)+reopenedFor(request)) + panelDimStyle.Render("  waiting for an agent to answer")
 			continue
 		}
-		lines[index] = panelGoodStyle.Render("✓ ") + panelLabelStyle.Render("asked "+agentEditTime(request.At)) +
+		lines[index] = panelGoodStyle.Render("✓ ") + panelLabelStyle.Render(agentEditTime(request.At)+reopenedFor(request)) +
 			panelDimStyle.Render(fmt.Sprintf("  answered by %s %s later", cmp.Or(request.AnsweredBy, "an unnamed agent"), agentEditDuration(request.AnsweredAt.Sub(request.At))))
 	}
 	return lines
+}
+
+// reopenedFor names the comments a round was for ("" for a round logged
+// before comments existed).
+func reopenedFor(request store.AgentEditChangeRequest) string {
+	if len(request.ThreadIDs) == 0 {
+		return ""
+	}
+	return " for " + strings.Join(request.ThreadIDs, ", ")
 }
 
 // agentEditGitPieces is the git work asked with the apply, and the agent's

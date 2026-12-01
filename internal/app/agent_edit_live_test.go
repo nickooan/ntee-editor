@@ -75,7 +75,7 @@ func TestTheLiveReviewOpensOnlyForAFreeUserWhoReviewsFirst(t *testing.T) {
 func TestTheLiveReviewUnlocksWhereTheUserIsOnceAgentsFinish(t *testing.T) {
 	m, _, receiver, _, _ := agentEditsModel(t, store.AgentEditPolicyReview)
 	m = stageLive(t, m, receiver, "write --edit-session=e1\nmain.go\n---\nreplaced\n", true, store.AgentEditPolicyReview)
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "agents working") || !strings.Contains(plain, "editing · unnamed") || !strings.Contains(plain, "a x r unlock when done") {
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "agents working") || !strings.Contains(plain, "editing · unnamed") || !strings.Contains(plain, "a x unlock when done") {
 		t.Fatalf("the floating panel says the agent works:\n%s", plain)
 	}
 	m, reply := endLive(t, m, receiver)
@@ -85,7 +85,7 @@ func TestTheLiveReviewUnlocksWhereTheUserIsOnceAgentsFinish(t *testing.T) {
 	if m.choice.open() || m.mode != modeReview || m.review.agentEdits != "e1" || m.agentEditReviewLocked() {
 		t.Fatalf("no prompt: the review stays and unlocks: choice=%v mode=%v locked=%v", m.choice.open(), m.mode, m.agentEditReviewLocked())
 	}
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "apply all") || !strings.Contains(plain, "request changes") || strings.Contains(plain, "unlock when done") {
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "apply all") || !strings.Contains(plain, "comment") || strings.Contains(plain, "request changes") || strings.Contains(plain, "unlock when done") {
 		t.Fatalf("the floating panel offers the decision:\n%s", plain)
 	}
 }
@@ -103,53 +103,12 @@ func TestTheReviewComesBackWhenAgentsFinishWhileTheUserIsAway(t *testing.T) {
 	}
 }
 
-func TestRequestChangesAsksTheWaitingAgentAndKeepsTheReviewLive(t *testing.T) {
-	m, root, waitReply := stagedReview(t)
-	next, cmd := m.Update(typeRune('r'))
-	m = settleAgentEdits(next.(Model), cmd)
-	outcome := gotReply(t, waitReply)
-	if !extmsg.IsChangesRequestedReply(outcome) || !strings.Contains(outcome, "switch to this terminal") {
-		t.Fatalf("the waiting agent is told to ask the user: %q", outcome)
-	}
-	if m.mode != modeReview || !m.agentEditReviewLocked() || !strings.Contains(m.notice, "switch to the agent's terminal") {
-		t.Fatalf("the review stays, locked while the agent works: mode=%v locked=%v notice=%q", m.mode, m.agentEditReviewLocked(), m.notice)
-	}
-	record, _ := m.agentEdits.registry.Snapshot("e1")
-	if _, open := record.OpenChangeRequest(); !open || record.Phase() != store.PhaseEditing {
-		t.Fatalf("the session is open for edits, the request logged: %+v", record.ChangeRequests)
-	}
-	if diskContent(t, root, "main.go") != "package main\n\nfunc main() {\n}\n" {
-		t.Fatal("nothing is written")
-	}
-
-	// An agent that was not waiting hears it on its next wait.
-	m, lateWait := sendAgentEditControl(t, m, m.agentEditsTestReceiver(t), extmsg.CommandWait, "e1", store.ExternalSettings{})
-	if !extmsg.IsChangesRequestedReply(gotReply(t, lateWait)) {
-		t.Fatal("a later wait is answered at once while the request is open")
-	}
-	if len(m.agentEdits.waiters["e1"]) != 0 {
-		t.Fatal("and is not held")
-	}
-}
-
 // agentEditsTestReceiver is a receiver over the model's registry, for the
 // control messages sendAgentEditControl hands the UI (wait needs none of
 // its state).
 func (m Model) agentEditsTestReceiver(t *testing.T) *ExternalReceiver {
 	t.Helper()
 	return NewExternalReceiver(m.workspaceRoot, store.NewMemoryExternalSettings(store.ExternalSettings{Enabled: true}), store.NewMemoryExternalHistory()).WithAgentEdits(m.agentEdits.registry)
-}
-
-func TestRequestChangesFromTheLeaveChoice(t *testing.T) {
-	m, _, waitReply := stagedReview(t)
-	m = key(m, keyPress(tea.KeyEscape))
-	m = key(m, keyPress(tea.KeyRight))
-	m = key(m, keyPress(tea.KeyRight))
-	next, cmd := m.Update(keyPress(tea.KeyEnter)) // Request changes
-	m = settleAgentEdits(next.(Model), cmd)
-	if !extmsg.IsChangesRequestedReply(gotReply(t, waitReply)) || m.mode != modeReview {
-		t.Fatal("Request changes on the Esc prompt asks the agent and keeps the review")
-	}
 }
 
 func TestTheHeaderLabelAnimatesAndOpensTheWorkingSession(t *testing.T) {
@@ -237,27 +196,6 @@ func TestUnsavedWorkInAFileGettingStagedStaysEditable(t *testing.T) {
 	}
 }
 
-func TestThePanelRequestsChangesOnAReadySession(t *testing.T) {
-	m, _, waitReply := stagedReview(t)
-	m = m.exitReview()
-	next, cmd := m.Update(ctrlKey('t'))
-	m = settleAgentEdits(next.(Model), cmd)
-	for m.inspectMenu != inspectMenuAgentEdits {
-		m = key(m, shiftKey(tea.KeyDown))
-	}
-	m = key(m, keyPress(tea.KeyRight))
-	m = key(m, keyPress(tea.KeyDown))
-	m = key(m, keyPress(tea.KeyDown)) // rows: policy, keep, e1
-	next, cmd = m.Update(typeRune('r'))
-	m = settleAgentEdits(next.(Model), cmd)
-	if !extmsg.IsChangesRequestedReply(gotReply(t, waitReply)) {
-		t.Fatal("r on a ready row asks its agents")
-	}
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "changes requested") {
-		t.Fatalf("the row says changes were requested:\n%s", plain)
-	}
-}
-
 func TestTheReviewWaitsForTheUserToStopTyping(t *testing.T) {
 	m, _, receiver, _, _ := agentEditsModel(t, store.AgentEditPolicyReview)
 	m.agentEdits.typingPause = time.Hour
@@ -269,13 +207,6 @@ func TestTheReviewWaitsForTheUserToStopTyping(t *testing.T) {
 	m, _ = endLive(t, m, receiver)
 	if m.mode == modeReview || m.choice.kind != choiceAgentEditsReady {
 		t.Fatalf("the end asks instead of moving them: mode=%v choice=%v", m.mode, m.choice.kind)
-	}
-}
-
-func TestAChangeRequestReachesTheSenderAsItsOwnReply(t *testing.T) {
-	line := replyFromOutcome(agentEditChangesRequestedReply("e1"))
-	if !strings.HasPrefix(line, "ok changes requested — ") || strings.HasPrefix(line, "ok ok") || !extmsg.IsChangesRequestedReply(line) {
-		t.Fatalf("the wire reply is not wrapped twice: %q", line)
 	}
 }
 
@@ -313,4 +244,21 @@ func mustSnapshotOf(t *testing.T, m Model, session string) store.AgentEditSessio
 		t.Fatalf("no session %s", session)
 	}
 	return record
+}
+
+func TestRequestChangesIsGoneCommentsTakeItsPlace(t *testing.T) {
+	m, _, waitReply := stagedReview(t)
+	m = key(m, typeRune('r'))
+	select {
+	case outcome := <-waitReply:
+		t.Fatalf("r asks the agent nothing any more: %q", outcome)
+	default:
+	}
+	if record, _ := m.agentEdits.registry.Snapshot("e1"); record.Phase() != store.PhaseReady {
+		t.Fatal("the session stays the user's")
+	}
+	m = key(m, keyPress(tea.KeyEscape))
+	if strings.Join(m.choice.choices, "|") != "Apply all|Discard all|Keep for later" || !strings.Contains(ansi.Strip(m.View().Content), "comment on the lines") {
+		t.Fatalf("the leave prompt points to comments instead: %+v", m.choice.choices)
+	}
 }

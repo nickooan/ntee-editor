@@ -22,7 +22,7 @@ func settleComments(m Model, cmd tea.Cmd) Model {
 		queue = queue[1:]
 		switch msg.(type) {
 		case editThreadsSavedMsg, externalStatusSavedMsg, reviewPreparedMsg, reviewLoadedMsg, reviewFileResolvedMsg,
-			agentEditReviewPreparedMsg, agentEditReviewRefreshedMsg, agentEditsChangesRequestedMsg:
+			agentEditReviewPreparedMsg, agentEditReviewRefreshedMsg:
 			var next tea.Cmd
 			m, next = deliver(m, msg)
 			queue = append(queue, execCmds(next)...)
@@ -303,7 +303,7 @@ func TestACommentOnAReadyEditSessionReopensItForTheAgent(t *testing.T) {
 	}
 
 	m, late := sendAgentEditControl(t, m, m.agentEditsTestReceiver(t), extmsg.CommandWait, "e1", store.ExternalSettings{})
-	if reply := gotReply(t, late); !strings.Contains(reply, "back to editing for the user's comments") || extmsg.IsChangesRequestedReply(reply) {
+	if reply := gotReply(t, late); !strings.Contains(reply, "back to editing for the user's comments") || strings.Contains(reply, "terminal") {
 		t.Fatalf("a later wait is told to answer and end, not to send the user to the terminal: %q", reply)
 	}
 
@@ -528,5 +528,41 @@ func TestThreadDraftsEndWithTheirSession(t *testing.T) {
 
 	if m = m.withThreadDraft("c7", multiLineInput{text: "x"}).releaseEditThreads("e1", []store.ReviewThread{{ID: "c7"}}); len(m.threadDrafts) != 0 {
 		t.Fatal("a finished edit session releases its drafts too")
+	}
+}
+
+func TestACommentSentWhileTheAgentChecksReopensTheSessionOnceReady(t *testing.T) {
+	m, _, receiver, registry, settings := agentEditsModel(t, store.AgentEditPolicyReview)
+	receiver.Handle("replace --edit-session=e1 --agent=a1\nmain.go\n---\n" + extmsg.EncodeReplace(extmsg.ReplacePayload{Old: "func main() {\n}", New: "func main() {\n\tprintln(1)\n}"}))
+	m = settleAgentEdits(deliver(m, agentEditsChangedMsg{session: "e1", started: true, policy: store.AgentEditPolicyReview}))
+	if _, _, err := registry.MarkAgentEnded("e1", "a1"); err != nil {
+		t.Fatal(err)
+	}
+	m = m.refreshAgentEditsPending()
+	if record, _ := registry.Snapshot("e1"); record.Phase() != store.PhaseFinalising || !m.reviewTakesComments() {
+		t.Fatal("the agent is checking, and the live review takes comments")
+	}
+	m = writeComment(t, m, "rename it?")
+	if threads := reviewThreads(m); len(threads) != 1 || threads[0].State != store.ThreadQueued {
+		t.Fatalf("no agent waits: the comment queues: %+v", threads)
+	}
+
+	// The check comes in: the session is the user's, the comment unheard.
+	if _, _, err := registry.RecordCheck("e1", "a1", store.CheckPassed, "ok"); err != nil {
+		t.Fatal(err)
+	}
+	current, _ := settings.LoadExternalSettings()
+	checked := make(chan string, 1)
+	m = settleAgentEdits(deliver(m, externalMessageMsg{record: sessionRecord("check", "e1", "", ""), sessionKind: extmsg.SessionEdit, reply: checked, agentEdits: agentEditSettings{policy: current.AgentEditPolicy}}))
+	<-checked
+
+	reply := make(chan string, 1)
+	m = settleComments(deliver(m, externalMessageMsg{record: sessionRecord(extmsg.CommandWait, "e1", "", ""), sessionKind: extmsg.SessionEdit, reply: reply}))
+	if outcome := gotReply(t, reply); !extmsg.IsCommentsReply(outcome) || !strings.Contains(outcome, "is back to editing for them") || !strings.Contains(outcome, "  | rename it?") {
+		t.Fatalf("the wait hears the comment with the session back to editing: %s", outcome)
+	}
+	record, _ := registry.Snapshot("e1")
+	if request, open := record.OpenChangeRequest(); !open || record.Phase() != store.PhaseEditing || strings.Join(request.ThreadIDs, ",") != "c1" {
+		t.Fatalf("the session went back to its agent for c1, so it can act on it: %+v", record.ChangeRequests)
 	}
 }

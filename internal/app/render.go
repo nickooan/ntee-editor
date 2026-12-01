@@ -46,7 +46,7 @@ func (m Model) renderFramePieces() framePieces {
 	sidebarWidth := m.sidebarWidth()
 	// Panes tile the full width — a spare column would show as a stripe of
 	// terminal-default background against the themed panes.
-	mainWidth := max(3, m.width-sidebarWidth)
+	mainWidth := m.mainPaneWidth()
 
 	sidebarBody := renderSidebarList(m.sidebarListForMode(sidebarWidth-4), sidebarWidth-4, bodyHeight-2)
 
@@ -100,10 +100,16 @@ func (m Model) renderFramePieces() framePieces {
 		mainBody = m.renderTabStrip(mainWidth-4) + "\n" + divider + "\n" + mainBody
 	}
 	// lipgloss v2 semantics: a pane's width and height include its border.
+	// A review's comments pane sits on the right, like the tree on the left.
+	asideWidth, asideBody := m.threadsPanelWidth(), ""
+	if asideWidth > 0 {
+		asideBody = m.renderThreadsPanel(asideWidth-4, bodyHeight-2)
+	}
 	return framePieces{
 		header: header, status: status,
 		sidebarBody: sidebarBody, mainBody: mainBody,
 		sidebarWidth: sidebarWidth, mainWidth: mainWidth, bodyHeight: bodyHeight,
+		asideBody: asideBody, asideWidth: asideWidth,
 	}
 }
 

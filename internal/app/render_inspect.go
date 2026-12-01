@@ -31,8 +31,6 @@ func (m Model) renderInspectMain(width, height int) string {
 		return m.renderInspectExternal(width, height)
 	case inspectMenuAgentEdits:
 		return m.renderInspectAgentEdits(width, height)
-	case inspectMenuComments:
-		return m.renderInspectComments(width, height)
 	default:
 		return m.renderInspectDB(width, height)
 	}

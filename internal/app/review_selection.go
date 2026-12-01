@@ -371,6 +371,8 @@ func (m Model) handleReviewCommentingKey(key string) (Model, bool) {
 		return m, false
 	}
 	switch {
+	case isThreadsPanelKey(key):
+		return m.openThreadsPanel(), true
 	case m.keys.Matches(keymap.ExpandSelection, key):
 		return m.pauseAutoDrive().expandReviewSelection(), true
 	case key == "enter":

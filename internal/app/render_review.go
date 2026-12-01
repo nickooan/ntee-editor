@@ -273,7 +273,7 @@ func (m Model) reviewPanelShown() bool {
 	if !ok {
 		return false
 	}
-	_, _, _, shown := m.reviewPanelPlacement(file, max(3, m.width-m.sidebarWidth())-4, m.reviewRowsHeight())
+	_, _, _, shown := m.reviewPanelPlacement(file, m.mainPaneWidth()-4, m.reviewRowsHeight())
 	return shown
 }
 
@@ -290,15 +290,27 @@ func (m Model) withReviewPanel(file reviewFile, body string, width, height int) 
 	return strings.Join(spliceFloatPanel(rows, panel, top, left), "\n")
 }
 
+// threadBoxTitle is a comment thread's box title with its state.
+func threadBoxTitle(note reviewNote, state string) string {
+	return " comment " + note.threadTitle + " · " + state + " "
+}
+
 // reviewNoteLabels are the borders of a review file's active note box: it
 // can't be closed (Esc leaves the review), and Shift+↑/↓ walk files, so only
 // the wheel scrolls it. The title counts the file's notes and dims a note
 // written against an earlier content of the file.
-func reviewNoteLabels(file reviewFile, note reviewNote) noteBoxLabels {
+func (m Model) reviewNoteLabels(file reviewFile, note reviewNote) noteBoxLabels {
 	labels := noteBoxLabels{scrollHints: [2]string{"wheel", "wheel"}}
 	if note.thread != "" {
-		// A comment thread: orange like a session step, dimmed once outdated.
-		labels.title = " comment " + note.threadTitle + " · " + note.threadState + " "
+		// A comment thread: orange like a session step, dimmed once outdated,
+		// its state live (the spinner while the agent works on it).
+		state := note.threadState
+		for _, thread := range reviewThreadsOf(m) {
+			if thread.ID == note.thread {
+				state = m.threadStatusText(thread)
+			}
+		}
+		labels.title = threadBoxTitle(note, state)
 		labels.highlighted, labels.dimmed = !note.outdated, note.outdated
 		return labels
 	}
@@ -331,7 +343,13 @@ func (m Model) reviewNoteBox(file reviewFile, width, height int) (lineNoteBox, b
 	}
 	start := fileViewportTop(m.review.position.row, m.review.position.scrollY, height, len(rows))
 	gutterWidth := diffGutterWidth(file.document, height)
-	return note.overlay.geometry(file.noteRow(note)-start, m.review.position.row-start, gutterWidth, max(1, width-gutterWidth-3), height)
+	// The box keeps the cursor clear, and the whole selection while there
+	// is one.
+	clearFrom, clearTo := m.review.position.row, m.review.position.row
+	if m.review.lineSelection.active {
+		clearFrom, clearTo = m.review.lineSelection.rows(m.review.position.row)
+	}
+	return note.overlay.geometryClearOf(file.noteRow(note)-start, clearFrom-start, clearTo-start, gutterWidth, max(1, width-gutterWidth-3), height)
 }
 
 // withReviewNote splices the file's note box onto the rendered body.
@@ -345,7 +363,7 @@ func (m Model) withReviewNote(file reviewFile, body string, width, height int) s
 		rows = append(rows, "")
 	}
 	note, _ := file.activeReviewNote()
-	return strings.Join(spliceNoteBox(rows, box, renderLineNoteBox(box, reviewNoteLabels(file, note))), "\n")
+	return strings.Join(spliceNoteBox(rows, box, renderLineNoteBox(box, m.reviewNoteLabels(file, note))), "\n")
 }
 
 func (m Model) reviewBaseLabel() string {
@@ -379,6 +397,9 @@ func (m Model) renderReviewStatus() string {
 	// Notices and errors come right after the prompt: a review's status line
 	// is long, and its end is what a narrow window cuts.
 	line := withNotice(m, promptStyle.Render("@review"))
+	if thread, thinking := m.thinkingThread(); thinking {
+		line += statusTextStyle.Render("  ") + agentEditDecisionStyle.Render(" "+m.threadsSpinner()+" agent thinking on "+thread.ID+" ")
+	}
 	// The session itself is named in the header (headerSessionBadge). A
 	// staged review's decision leads here: it is what the user is here for,
 	// and the end of a long status line is the first thing a narrow window
@@ -427,12 +448,15 @@ func (m Model) renderReviewStatus() string {
 	}
 	commentHint := ""
 	switch {
+	case m.review.threadsPanel.open:
+		// The pane takes the keys and names them itself.
+		commentHint = "comments pane: Esc closes · "
 	case m.reviewTakesComments() && m.review.lineSelection.lineMode:
 		commentHint = "Enter comment · Shift+↑/↓ extend · Esc clear · "
 	case m.reviewTakesComments() && m.review.lineSelection.active:
 		commentHint = "Enter comment · " + m.keys.Label(keymap.ExpandSelection) + " line · Esc clear · "
 	case m.reviewTakesComments():
-		commentHint = "Enter comment · " + m.keys.Label(keymap.ExpandSelection) + " select · "
+		commentHint = "Enter comment · " + m.keys.Label(keymap.ExpandSelection) + " select · Ctrl+H comments · "
 	}
 	navigationHints := commentHint + "↑/↓ move · Shift+↑/↓ file · " + repoHint + "n/p change · " + noteHint + m.actionHints(
 		hintFor("find", keymap.Find), hintFor("files", keymap.GotoFile), hintFor("grep", keymap.Grep))

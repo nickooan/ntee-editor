@@ -207,7 +207,7 @@ Comments — the user answers you from the review:
       A one-line anchor may carry columns: #L15C5-C10 (and a "selected:"
       line). A follow-up on a thread also quotes "your last answer".
       Answer each with reply: a few short lines, shown in a box beside the
-      code (the user sees older messages under Ctrl+T › comments). For a
+      code (the user sees older messages in the review's Ctrl+H pane). For a
       long explanation, say so briefly and continue in your terminal. To
       change the code, do it as usual (resend the file in a review session;
       stage, end and wait in an edit session). When your change touches the

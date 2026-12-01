@@ -295,7 +295,7 @@ func (m Model) rowViewClickTarget(x, y int, position rowCursor, span rowSpan, gu
 	}
 
 	sidebar := m.sidebarWidth()
-	mainWidth := max(3, m.width-sidebar)
+	mainWidth := m.mainPaneWidth()
 	paneCol := x - (sidebar + 1)
 	if paneCol < 0 || paneCol >= mainWidth-2 {
 		return 0, 0, false

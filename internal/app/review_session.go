@@ -256,7 +256,7 @@ func (m Model) reviewNoteHit(x, y int) (lineNoteBox, bool) {
 		return lineNoteBox{}, false
 	}
 	height := m.reviewRowsHeight()
-	box, ok := m.reviewNoteBox(file, max(3, m.width-m.sidebarWidth())-4, height)
+	box, ok := m.reviewNoteBox(file, m.mainPaneWidth()-4, height)
 	if !ok {
 		return box, false
 	}

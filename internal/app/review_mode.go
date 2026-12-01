@@ -149,9 +149,12 @@ type reviewState struct {
 	// over the selected file's rows, and the comment bar.
 	lineSelection reviewLineSelection
 	comment       reviewCommentDraft
-	// inspectReturnMode is where the dashboard returned to before Ctrl+T
-	// opened it over this review (enterInspectOverReview).
-	inspectReturnMode mode
+	// threadsPanel is the comments pane on the right (Ctrl+H,
+	// review_threads_panel.go); threadsTicking and threadsFrame drive its
+	// "agent thinking" spinner while an agent works on a comment.
+	threadsPanel   reviewThreadsPanel
+	threadsTicking bool
+	threadsFrame   int
 }
 
 const (
@@ -839,11 +842,6 @@ func (m Model) reviewFuzzyCandidates() []string {
 // else changed underneath, so this is a pure state drop.
 func (m Model) exitReview() Model {
 	m.mode = m.review.previousMode
-	if m.mode == modeInspect && m.inspectPrevMode == modeReview {
-		// Ctrl+T was pressed over this review, which came from the
-		// dashboard: the dashboard returns where it was first opened from.
-		m.inspectPrevMode = m.review.inspectReturnMode
-	}
 	m.review = reviewState{gen: m.review.gen}
 	return m
 }

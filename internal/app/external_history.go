@@ -161,10 +161,6 @@ func (m Model) replayExternalRecord() (tea.Model, tea.Cmd) {
 	if !ok {
 		return m, nil
 	}
-	if m.inspectPrevMode == modeReview {
-		m.errText = "leave the current review first — a replay would replace it"
-		return m, nil
-	}
 	return m.handleExternalMessage(externalMessageMsg{record: record, replay: true})
 }
 

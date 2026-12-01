@@ -25,6 +25,9 @@ type ReviewThread struct {
 	Code       []string          `json:"code"`     // the commented rows as the review showed them; a removed row starts with "-"
 	Selected   string            `json:"selected"` // a column span's text, "" for whole lines
 	State      ReviewThreadState `json:"state"`
+	// DeliveredAt is when the agent last heard the thread (zero = never):
+	// the editor shows the agent at work on it for a while after.
+	DeliveredAt time.Time `json:"deliveredAt"`
 	// Outdated: the agent changed the commented lines since; the thread
 	// collapses but keeps its conversation.
 	Outdated bool                  `json:"outdated"`

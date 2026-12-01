@@ -15,7 +15,6 @@ import (
 
 	"github.com/nickooan/ntee-editor/internal/diff"
 	"github.com/nickooan/ntee-editor/internal/extmsg"
-	"github.com/nickooan/ntee-editor/internal/keymap"
 	"github.com/nickooan/ntee-editor/internal/store"
 )
 
@@ -142,7 +141,7 @@ func (m Model) withThreads(source threadSource, threads []store.ReviewThread) (M
 // threads on it back.
 func withThreadNotes(model tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
 	m, ok := model.(Model)
-	if !ok || m.mode != modeReview && m.inspectPrevMode != modeReview {
+	if !ok || m.mode != modeReview {
 		return model, cmd
 	}
 	return m.syncReviewThreadNotes(), cmd
@@ -343,9 +342,10 @@ func (m Model) commentsReply(source threadSource, backToEditing bool) (string, [
 // markDelivered moves the delivered threads from queued to delivered.
 func markDelivered(threads []store.ReviewThread, ids []string) []store.ReviewThread {
 	threads = slices.Clone(threads)
+	now := time.Now()
 	for index := range threads {
 		if threads[index].State == store.ThreadQueued && slices.Contains(ids, threads[index].ID) {
-			threads[index].State = store.ThreadDelivered
+			threads[index].State, threads[index].DeliveredAt = store.ThreadDelivered, now
 		}
 	}
 	return threads
@@ -439,7 +439,7 @@ func (m Model) receiveCommentReply(msg externalMessageMsg) (tea.Model, tea.Cmd) 
 		if file, ok := m.selectedReviewFile(); !ok || file.workspaceRel != thread.Rel {
 			m = m.markReviewUnseen(thread.Rel)
 		}
-		m.notice = "💬 agent replied on " + where + " — " + m.keys.Label(keymap.Inspect) + " › comments shows the thread"
+		m.notice = "💬 agent replied on " + where + " — Ctrl+H shows the thread"
 	default:
 		m.notice = "💬 agent replied on comment " + id + " (" + where + ")"
 	}
@@ -514,7 +514,7 @@ func (m Model) threadNoteText(thread store.ReviewThread) string {
 	}
 	var lines []string
 	if earlier := len(thread.Messages) - 1; earlier > 0 {
-		lines = append(lines, "> … "+strconv.Itoa(earlier)+" earlier "+pluralize("message", earlier)+" · "+m.keys.Label(keymap.Inspect)+" › comments", "──────────")
+		lines = append(lines, "> … "+strconv.Itoa(earlier)+" earlier "+pluralize("message", earlier)+" · Ctrl+H shows them", "──────────")
 	}
 	lines = append(lines, last.Text, "")
 	if last.Author == store.ThreadAuthorAgent {
@@ -587,7 +587,7 @@ func (m Model) threadNotes(file reviewFile, threads []store.ReviewThread) (notes
 		}
 		// The box is as wide as its text needs: a short comment would cut its
 		// title (reviewNoteLabels), so the title counts too.
-		note.overlay.naturalWidth = max(note.overlay.naturalWidth, ansi.StringWidth(reviewNoteLabels(file, note).title)+2)
+		note.overlay.naturalWidth = max(note.overlay.naturalWidth, ansi.StringWidth(threadBoxTitle(note, "⠋ agent thinking…"))+2)
 		wanted = append(wanted, note)
 	}
 	if !changed && len(wanted) == len(existing) {

@@ -436,7 +436,6 @@ type Model struct {
 	// goroutines and threadSaves (shared by every Model copy) drops one
 	// older than the last written, threadSaveGeneration numbering them;
 	// lastThreadNumber keeps thread ids rising for the whole run.
-	commentsPicker       commentsPickerState // Ctrl+T › comments
 	threadSaves          *threadSaveGate
 	threadSaveGeneration int
 	lastThreadNumber     int
@@ -1150,7 +1149,10 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleReviewMotionTick(msg)
 
 	case externalMessageMsg:
-		return m.handleExternalMessage(msg)
+		return withThreadsTick(m.handleExternalMessage(msg))
+
+	case threadsTickMsg:
+		return m.handleThreadsTick(msg)
 
 	case externalStatusSavedMsg:
 		if msg.err != nil {
@@ -1216,7 +1218,7 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return withReviewMotionTick(withThreadNotes(m.handleAgentEditReviewRefreshed(msg)))
 
 	case editThreadsSavedMsg:
-		return m.handleEditThreadsSaved(msg)
+		return withThreadsTick(m.handleEditThreadsSaved(msg))
 
 	case agentEditsChangesRequestedMsg:
 		return withAgentEditsTick(m.handleAgentEditsChangesRequested(msg))
@@ -1292,7 +1294,7 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// pauses auto-drive), which starts the switch's flash animation.
 		switch m.topOverlay() {
 		case overlayChoice:
-			return withReviewMotionTick(m.handleChoiceKey(k))
+			return withThreadsTick(withReviewMotionTick(m.handleChoiceKey(k)))
 		case overlayMessage:
 			if k == "enter" || k == "esc" {
 				m.messageOverlay = ""
@@ -1312,7 +1314,7 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Ctrl+P / Ctrl+G to the reviewed files).
 		switch m.mode {
 		case modeReview:
-			return withReviewMotionTick(m.handleReviewKey(msg))
+			return withThreadsTick(withReviewMotionTick(m.handleReviewKey(msg)))
 		case modeExternalHistory:
 			return m.handleExternalHistoryKey(msg)
 		}

@@ -149,15 +149,10 @@ func TestInspectMenuSelection(t *testing.T) {
 	if m.inspectMenu != inspectMenuAgentEdits {
 		t.Fatalf("Shift+Down should select agent edits, got %d", m.inspectMenu)
 	}
-	m = key(m, shiftKey(tea.KeyDown))
-	if m.inspectMenu != inspectMenuComments {
-		t.Fatalf("Shift+Down should select comments, got %d", m.inspectMenu)
-	}
 	m = key(m, shiftKey(tea.KeyDown)) // clamped
-	if m.inspectMenu != inspectMenuComments {
+	if m.inspectMenu != inspectMenuAgentEdits {
 		t.Fatalf("selection should clamp at the last item, got %d", m.inspectMenu)
 	}
-	m = key(m, shiftKey(tea.KeyUp))
 	m = key(m, shiftKey(tea.KeyUp))
 	m = key(m, shiftKey(tea.KeyUp))
 	m = key(m, shiftKey(tea.KeyUp))

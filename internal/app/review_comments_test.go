@@ -136,7 +136,7 @@ func TestACommentReachesTheWaitingAgentAndItsAnswerJoinsTheThread(t *testing.T) 
 		t.Fatal("the review goes on, the bar and selection cleared")
 	}
 	plain := ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "comment c1 · L3 · delivered") || !strings.Contains(plain, "from: @you") {
+	if !strings.Contains(plain, "comment c1 · L3 · ⠋ agent thinking…") || !strings.Contains(plain, "from: @you") {
 		t.Fatalf("the thread's box shows on its line:\n%s", plain)
 	}
 	records, _ := history.LoadExternal()
@@ -324,26 +324,94 @@ func TestACommentOnAReadyEditSessionReopensItForTheAgent(t *testing.T) {
 	}
 }
 
-func TestCtrlTOverAReviewShowsTheConversation(t *testing.T) {
+func TestCtrlHOpensTheCommentsPaneOnTheRight(t *testing.T) {
 	m, _, _ := startedReviewSession(t)
 	m = keySettled(m, shiftKey(tea.KeyUp))
 	m = writeComment(t, m, "first question")
-	m = key(m, ctrlKey('t'))
-	if m.mode != modeInspect || m.inspectMenu != inspectMenuComments || !m.commentsPicker.focused {
-		t.Fatalf("Ctrl+T opens on the comments: mode=%v menu=%d", m.mode, m.inspectMenu)
+	m = keySettled(m, shiftKey(tea.KeyDown)) // new.go
+	widthBefore := m.mainPaneWidth()
+
+	m = key(m, ctrlKey('h'))
+	if !m.review.threadsPanel.open || m.mainPaneWidth() >= widthBefore {
+		t.Fatalf("Ctrl+H opens the pane, the review narrows: open=%v width %d → %d", m.review.threadsPanel.open, widthBefore, m.mainPaneWidth())
 	}
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "conversation · c1") || !strings.Contains(plain, "first question") || !strings.Contains(plain, "@you") {
+	plain := ansi.Strip(m.View().Content)
+	if !strings.Contains(plain, "comments · 1") || !strings.Contains(plain, "c1 · main.go L3") {
+		t.Fatalf("the pane lists the threads:\n%s", plain)
+	}
+	m = keySettled(m, keyPress(tea.KeyEnter))
+	if !m.review.threadsPanel.detail || selectedReviewPath(m) != "apps/web/main.go" {
+		t.Fatalf("Enter opens the conversation and the review lands on it: %s", selectedReviewPath(m))
+	}
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "first question") || !strings.Contains(plain, "Esc back") {
 		t.Fatalf("the whole conversation shows:\n%s", plain)
 	}
 	m = key(m, keyPress(tea.KeyEnter))
-	if m.mode != modeReview || m.review.session != "r1" || selectedReviewPath(m) != "apps/web/main.go" {
-		t.Fatalf("Enter goes back to the review on the thread: mode=%v", m.mode)
+	if !m.review.comment.open || m.review.comment.thread != "c1" {
+		t.Fatal("Enter in a conversation answers it")
 	}
-	m = key(m, ctrlKey('t'))
-	m = key(m, keyPress(tea.KeyEscape)) // the picker
-	m = key(m, keyPress(tea.KeyEscape)) // the dashboard
-	if m.mode != modeReview || !m.reviewSessionRunning() || len(m.review.files) != 2 {
-		t.Fatalf("Esc returns to the same review: mode=%v files=%d", m.mode, len(m.review.files))
+	m = key(m, keyPress(tea.KeyEscape)) // the bar
+	m = key(m, keyPress(tea.KeyEscape)) // the conversation
+	if !m.review.threadsPanel.open || m.review.threadsPanel.detail {
+		t.Fatal("Esc goes back to the list")
+	}
+	m = key(m, keyPress(tea.KeyEscape))
+	if m.review.threadsPanel.open || m.mode != modeReview || m.choice.open() {
+		t.Fatalf("Esc in the list closes the pane, back to the review: mode=%v choice=%v", m.mode, m.choice.open())
+	}
+	m = key(m, keyPress(tea.KeyBackspace))
+	if !m.review.threadsPanel.open {
+		t.Fatal("Backspace — Ctrl+H on a legacy terminal — opens it too")
+	}
+}
+
+func TestTheAgentShowsAtWorkOnADeliveredComment(t *testing.T) {
+	m, _, _ := startedReviewSession(t)
+	m, wait := sendReviewSession(m, sessionRecord(extmsg.CommandWait, "r1", "", ""))
+	m = keySettled(m, shiftKey(tea.KeyUp))
+	next, cmd := m.Update(keyPress(tea.KeyEnter))
+	m = next.(Model)
+	m = runes(m, "why?")
+	m = key(m, keyPress(tea.KeyEnter))
+	next, cmd = m.Update(keyPress(tea.KeyEnter)) // Send
+	m = next.(Model)
+	gotReply(t, wait)
+	if !m.review.threadsTicking || cmd == nil {
+		t.Fatal("the spinner starts once the agent heard the comment")
+	}
+	plain := ansi.Strip(m.View().Content)
+	if !strings.Contains(plain, "agent thinking on c1") || !strings.Contains(plain, "agent thinking…") {
+		t.Fatalf("the status line and the box show the agent at work:\n%s", plain)
+	}
+	frame := m.review.threadsFrame
+	next, _ = m.Update(threadsTickMsg{gen: m.review.gen})
+	if m = next.(Model); m.review.threadsFrame != frame+1 || !m.review.threadsTicking {
+		t.Fatal("a tick advances the spinner while the agent works")
+	}
+
+	m, _ = sendReviewSession(m, sessionRecord(extmsg.CommandWait, "r1", "", ""))
+	next, _ = m.Update(threadsTickMsg{gen: m.review.gen})
+	if m = next.(Model); m.review.threadsTicking {
+		t.Fatal("an agent back in wait without answering stops the spinner")
+	}
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "agent read it") {
+		t.Fatalf("the box says the agent read it:\n%s", plain)
+	}
+}
+
+func TestTheNoteBoxFlipsUpOverASelectionBelowIt(t *testing.T) {
+	note := newLineNote("a.go", 0, "one\ntwo", 0, 4)
+	box, _ := note.geometryClearOf(10, 10, 10, 3, 80, 40)
+	if box.top != 11 {
+		t.Fatalf("with only the cursor on its row the box sits below: %d", box.top)
+	}
+	box, _ = note.geometryClearOf(10, 10, 25, 3, 80, 40)
+	if box.top+box.height() > 10 {
+		t.Fatalf("a selection running on below flips the box up: top %d height %d", box.top, box.height())
+	}
+	box, _ = note.geometryClearOf(2, 2, 30, 3, 80, 40)
+	if box.top <= 30 {
+		t.Fatalf("no room above: the box goes past the selection: %d", box.top)
 	}
 }
 

@@ -61,16 +61,6 @@ func (m Model) enterAgentEditReview(record store.AgentEditSession, trace bool) (
 // enterAgentEditReviewOver is enterAgentEditReview from the session details
 // page: the review opens over it, so leaving the review comes back to it.
 func (m Model) enterAgentEditReviewOver(record store.AgentEditSession, trace bool) (Model, tea.Cmd) {
-	if m.mode == modeInspect && m.inspectPrevMode == modeReview {
-		// The dashboard is over a review: the same live review is simply
-		// returned to, anything else would replace it.
-		if !trace && m.review.agentEdits == record.Session && !m.review.agentEditsTrace {
-			m.mode = modeReview
-			return m, nil
-		}
-		m.errText = "leave the current review first — this would replace it"
-		return m, nil
-	}
 	if !m.canEnterAgentEditReview(record) {
 		return m, nil
 	}

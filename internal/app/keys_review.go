@@ -14,6 +14,9 @@ func (m Model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.review.comment.open {
 		return m.handleReviewCommentKey(msg)
 	}
+	if m.review.threadsPanel.open {
+		return m.handleThreadsPanelKey(msg.String())
+	}
 	if m.review.search.active {
 		return m.handleReviewSearchKey(msg)
 	}
@@ -25,10 +28,6 @@ func (m Model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	// key moved away from.
 	m.review.lineSelection = reviewLineSelection{}
 	switch {
-	case m.keys.Matches(keymap.Inspect, k):
-		// The dashboard opens over the review, which stays as it is: Esc
-		// comes back to it, and Ctrl+T › comments shows its threads.
-		return m.enterInspectOverReview()
 	case m.keys.Matches(keymap.Find, k):
 		if file, ok := m.selectedReviewFile(); ok && len(file.document.rows) > 0 {
 			m.review.search = documentSearch{active: true}

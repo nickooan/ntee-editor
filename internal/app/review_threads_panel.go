@@ -1,6 +1,7 @@
 package app
 
 import (
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -125,20 +126,63 @@ func (m Model) handleThreadsPanelKey(key string) (tea.Model, tea.Cmd) {
 }
 
 // openPaneChat opens a thread's conversation in the pane, its chat input
-// focused (a draft already written for the thread is kept) and the newest
-// message in view.
+// focused with the draft kept for the thread, and the newest message in
+// view.
 func (m Model) openPaneChat(id string) Model {
+	m.review.comment = reviewCommentDraft{}
 	m = m.openThreadReply(id)
 	if !m.review.comment.open {
 		return m
 	}
 	m.review.comment.inPane = true
+	m.review.comment.input = m.threadDrafts[id]
 	m.review.threadsPanel.detail, m.review.threadsPanel.scroll = true, 0
 	return m
 }
 
+// keepPaneDraft leaves a conversation: what was typed stays with the thread
+// until it is sent or the session ends.
+func (m Model) keepPaneDraft() Model {
+	draft := m.review.comment
+	m.review.comment = reviewCommentDraft{}
+	// Only for a live session's thread: an ended one's drafts are gone.
+	if _, _, live := m.findThread(draft.thread, extmsg.SessionNone, ""); draft.inPane && draft.thread != "" && live {
+		m = m.withThreadDraft(draft.thread, draft.input)
+	}
+	return m
+}
+
+// withThreadDraft keeps (or, empty, forgets) a thread's unsent text. The
+// map is replaced, never mutated: Model copies share it.
+func (m Model) withThreadDraft(id string, draft multiLineInput) Model {
+	if _, had := m.threadDrafts[id]; !had && draft.text == "" {
+		return m
+	}
+	drafts := maps.Clone(m.threadDrafts)
+	if drafts == nil {
+		drafts = map[string]multiLineInput{}
+	}
+	if draft.text == "" {
+		delete(drafts, id)
+	} else {
+		drafts[id] = draft
+	}
+	m.threadDrafts = drafts
+	return m
+}
+
+// releaseThreadDrafts forgets the unsent drafts of a session's threads:
+// the session is over. Drafts are never saved anywhere.
+func (m Model) releaseThreadDrafts(threads []store.ReviewThread) Model {
+	for _, thread := range threads {
+		m = m.withThreadDraft(thread.ID, multiLineInput{})
+	}
+	return m
+}
+
 // handlePaneChatKey takes the conversation's own keys while its chat input
-// has focus: Esc back to the list (the draft kept), Ctrl+H closes the pane,
+// has focus: Esc back to the list and Ctrl+H out of the pane, both keeping
+// the thread's draft (keepPaneDraft),
 // PgUp/PgDn scroll, ↑/↓ move in the input and scroll past its first or
 // last line. Everything else — typing, newlines, Enter to send — is the
 // comment bar's (handled false).
@@ -146,10 +190,10 @@ func (m Model) handlePaneChatKey(key string) (Model, bool) {
 	page := max(1, m.reviewRowsHeight()/2)
 	switch key {
 	case "esc":
-		m.review.comment.open = false
+		m = m.keepPaneDraft()
 		m.review.threadsPanel.detail, m.review.threadsPanel.scroll = false, 0
 	case "ctrl+h":
-		m.review.comment.open = false
+		m = m.keepPaneDraft()
 		m.review.threadsPanel = reviewThreadsPanel{}
 	case "pgup":
 		m.review.threadsPanel.scroll += page

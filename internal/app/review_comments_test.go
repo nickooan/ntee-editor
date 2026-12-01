@@ -39,7 +39,7 @@ func commentKey(m Model, msg tea.KeyPressMsg) Model {
 var shiftEnter = tea.KeyPressMsg{Code: tea.KeyEnter, Mod: tea.ModShift}
 
 // writeComment opens the bar on what is selected, types text (a "\n" as
-// Shift+Enter) and sends it through the confirm.
+// Shift+Enter) and sends it with Enter — no confirm.
 func writeComment(t *testing.T, m Model, text string) Model {
 	t.Helper()
 	m = commentKey(m, keyPress(tea.KeyEnter))
@@ -53,10 +53,10 @@ func writeComment(t *testing.T, m Model, text string) Model {
 		m = runes(m, line)
 	}
 	m = commentKey(m, keyPress(tea.KeyEnter))
-	if m.choice.kind != choiceSendReviewComment || m.choice.choices[0] != "Send" {
-		t.Fatalf("Enter asks before sending: %+v", m.choice)
+	if m.choice.open() || m.review.comment.open {
+		t.Fatalf("Enter sends at once, closing the bar: choice=%+v", m.choice)
 	}
-	return commentKey(m, keyPress(tea.KeyEnter)) // Send
+	return m
 }
 
 func reviewThreads(m Model) []store.ReviewThread {
@@ -319,7 +319,7 @@ func TestACommentOnAReadyEditSessionReopensItForTheAgent(t *testing.T) {
 	if last, _ := record.Threads[0].LastMessage(); last.Agent != "a1" || last.Text != "renamed it" || record.Threads[0].State != store.ThreadReplied {
 		t.Fatalf("the record keeps the answer and who sent it: %+v", record.Threads[0])
 	}
-	if m = m.releaseEditThreads("e1"); m.agentEdits.threads["e1"] != nil {
+	if m = m.releaseEditThreads("e1", nil); m.agentEdits.threads["e1"] != nil {
 		t.Fatal("a finished session's threads are released")
 	}
 }
@@ -350,11 +350,7 @@ func TestCtrlHOpensTheCommentsPaneOnTheRight(t *testing.T) {
 		t.Fatalf("the whole conversation shows over the input:\n%s", plain)
 	}
 	m = runes(m, "and more")
-	m = commentKey(m, keyPress(tea.KeyEnter))
-	if m.choice.kind != choiceSendReviewComment {
-		t.Fatal("sending from the pane asks first too")
-	}
-	m = commentKey(m, keyPress(tea.KeyEnter)) // Send
+	m = commentKey(m, keyPress(tea.KeyEnter)) // sent at once
 	if threads := reviewThreads(m); len(threads[0].Messages) != 2 || threads[0].Messages[1].Text != "and more" {
 		t.Fatalf("the message joins the thread: %+v", threads[0].Messages)
 	}
@@ -366,9 +362,25 @@ func TestCtrlHOpensTheCommentsPaneOnTheRight(t *testing.T) {
 	}
 	m = runes(m, "draft")
 	m = key(m, keyPress(tea.KeyEscape)) // the conversation
-	if !m.review.threadsPanel.open || m.review.threadsPanel.detail || m.review.comment.open || m.review.comment.input.text != "draft" {
-		t.Fatal("Esc goes back to the list, keeping the draft")
+	if !m.review.threadsPanel.open || m.review.threadsPanel.detail || m.review.comment.open || m.threadDrafts["c1"].text != "draft" {
+		t.Fatal("Esc goes back to the list, the thread keeping its draft")
 	}
+	m = key(m, keyPress(tea.KeyEscape)) // the pane
+	m = commentKey(m, keyPress(tea.KeyEnter))
+	if !m.review.comment.open || m.review.comment.inPane || m.review.comment.input.text != "" || m.statusRowCount() != 2 {
+		t.Fatalf("Enter on the thread's line in the review opens an empty bar at the bottom: %+v", m.review.comment)
+	}
+	m = runes(m, "gone")
+	m = key(m, keyPress(tea.KeyEscape)) // the bar
+	if m.review.comment.open || m.review.comment.input.text != "" {
+		t.Fatal("Esc in the review's bar throws its text away")
+	}
+	m = key(m, ctrlKey('h'))
+	m = keySettled(m, keyPress(tea.KeyEnter))
+	if m.review.comment.input.text != "draft" || !m.review.comment.inPane {
+		t.Fatalf("back in the conversation, its draft is there: %+v", m.review.comment)
+	}
+	m = key(m, keyPress(tea.KeyEscape))
 	m = key(m, keyPress(tea.KeyEscape))
 	if m.review.threadsPanel.open || m.mode != modeReview || m.choice.open() {
 		t.Fatalf("Esc in the list closes the pane, back to the review: mode=%v choice=%v", m.mode, m.choice.open())
@@ -383,11 +395,9 @@ func TestTheAgentShowsAtWorkOnADeliveredComment(t *testing.T) {
 	m, _, _ := startedReviewSession(t)
 	m, wait := sendReviewSession(m, sessionRecord(extmsg.CommandWait, "r1", "", ""))
 	m = keySettled(m, shiftKey(tea.KeyUp))
-	next, cmd := m.Update(keyPress(tea.KeyEnter))
-	m = next.(Model)
-	m = runes(m, "why?")
 	m = key(m, keyPress(tea.KeyEnter))
-	next, cmd = m.Update(keyPress(tea.KeyEnter)) // Send
+	m = runes(m, "why?")
+	next, cmd := m.Update(keyPress(tea.KeyEnter)) // sent at once
 	m = next.(Model)
 	gotReply(t, wait)
 	if !m.review.threadsTicking || cmd == nil {
@@ -446,8 +456,8 @@ func TestTheCommentBarCapsItsText(t *testing.T) {
 		t.Fatalf("the bar shows at most %d rows of text: %d", commentBarMaxRows, rows)
 	}
 	m = commentKey(m, keyPress(tea.KeyEscape))
-	if m.review.comment.open || m.review.comment.input.lineCount() != maxCommentLines {
-		t.Fatal("Esc closes the bar, keeping the draft")
+	if m.review.comment.open || m.review.comment.input.text != "" {
+		t.Fatal("Esc closes the bar, throwing the text away")
 	}
 }
 
@@ -490,5 +500,33 @@ func TestTheBoxCutsALongMessage(t *testing.T) {
 	got = threadBoxText(strings.Repeat("x", threadBoxMaxRunes+50))
 	if !strings.HasPrefix(got, strings.Repeat("x", threadBoxMaxRunes)+"…") || !strings.Contains(got, "Ctrl+H") {
 		t.Fatalf("past %d runes it is cut: %q", threadBoxMaxRunes, got)
+	}
+}
+
+func TestThreadDraftsEndWithTheirSession(t *testing.T) {
+	m, _, history := startedReviewSession(t)
+	m = keySettled(m, shiftKey(tea.KeyUp))
+	m = writeComment(t, m, "question")
+	m = key(m, ctrlKey('h'))
+	m = keySettled(m, keyPress(tea.KeyEnter))
+	m = runes(m, "unsent")
+	m = key(m, ctrlKey('h')) // out of the pane, the draft kept
+	if m.threadDrafts["c1"].text != "unsent" {
+		t.Fatalf("the thread keeps its draft while the session runs: %+v", m.threadDrafts)
+	}
+	m, save := m.quitReviewSession()
+	m = settleComments(m, save)
+	if len(m.threadDrafts) != 0 {
+		t.Fatalf("the session's end releases its drafts: %+v", m.threadDrafts)
+	}
+	records, _ := history.LoadExternal()
+	for _, message := range records[0].Threads[0].Messages {
+		if strings.Contains(message.Text, "unsent") {
+			t.Fatal("a draft never reaches the history")
+		}
+	}
+
+	if m = m.withThreadDraft("c7", multiLineInput{text: "x"}).releaseEditThreads("e1", []store.ReviewThread{{ID: "c7"}}); len(m.threadDrafts) != 0 {
+		t.Fatal("a finished edit session releases its drafts too")
 	}
 }

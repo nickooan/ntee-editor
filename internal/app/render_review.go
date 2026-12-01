@@ -525,7 +525,7 @@ func (m Model) renderReviewCommentBar() string {
 		target = "reply on " + draft.thread + " · " + target
 	}
 	title := withNotice(m, promptStyle.Render("@comment")+statusTextStyle.Render(" "+target)) +
-		statusTextStyle.Render("   ") + hintStyle.Render("Enter send… · Shift+Enter/Ctrl+J newline · Esc close (keeps the draft)")
+		statusTextStyle.Render("   ") + hintStyle.Render("Enter send · Shift+Enter/Ctrl+J newline · Esc discard")
 	rows := draft.input.rows("› ", "… ", "", commentBarMaxRows, max(10, m.width))
 	return title + "\n" + strings.Join(rows, "\n")
 }

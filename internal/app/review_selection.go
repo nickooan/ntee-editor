@@ -133,9 +133,10 @@ func (m Model) reviewCommentAnchorAt() (reviewCommentAnchor, bool) {
 	return anchor, true
 }
 
-// reviewCommentDraft is the comment bar: the text being written, the
-// anchor it is on, and the thread it answers ("" = a new one). Esc closes
-// the bar but keeps the draft for the same anchor.
+// reviewCommentDraft is the comment being written: its text, the anchor it
+// is on, and the thread it answers ("" = a new one). In the review's bar
+// Esc throws it away; a conversation in the comments pane keeps its own
+// draft per thread (Model.threadDrafts).
 type reviewCommentDraft struct {
 	open   bool
 	input  multiLineInput
@@ -165,13 +166,9 @@ func (m Model) openReviewComment() Model {
 	if !m.review.lineSelection.active {
 		thread = m.threadOnLine(anchor.rel, anchor.line)
 	}
-	draft := m.review.comment
-	sameDraft := draft.thread == thread && draft.anchor.rel == anchor.rel && draft.anchor.line == anchor.line &&
-		draft.anchor.lineTo == anchor.lineTo && draft.anchor.columnFrom == anchor.columnFrom
-	if !sameDraft {
-		draft = reviewCommentDraft{thread: thread}
-	}
-	draft.anchor, draft.open = anchor, true
+	// The bar at the bottom starts empty: a draft kept for the thread in
+	// the comments pane stays there.
+	draft := reviewCommentDraft{thread: thread, anchor: anchor, open: true}
 	if thread != "" {
 		// The thread keeps its own anchor.
 		if source, ok := m.reviewThreadSource(); ok {
@@ -203,7 +200,7 @@ func (m Model) threadOnLine(rel string, line int) string {
 
 // handleReviewCommentKey drives the open comment bar: text editing with
 // newlines (Shift+Enter or Ctrl+J), ↑/↓ between its lines, Enter to send
-// (after the confirm), Esc to close it keeping the draft.
+// at once, Esc to throw the draft away.
 func (m Model) handleReviewCommentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	draft := m.review.comment
 	if draft.inPane {
@@ -213,16 +210,14 @@ func (m Model) handleReviewCommentKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) 
 	}
 	switch key := msg.String(); key {
 	case "esc":
-		draft.open = false
-		m.review.comment = draft
+		m.review.comment = reviewCommentDraft{}
 		return m, nil
 	case "enter":
 		if strings.TrimSpace(draft.input.text) == "" {
 			m.errText = "write the comment first — Esc closes the bar"
 			return m, nil
 		}
-		m.choice = m.sendReviewCommentChoice()
-		return m, nil
+		return m.sendReviewComment()
 	case "up", "down":
 		dy := map[string]int{"up": -1, "down": 1}[key]
 		if moved, ok := draft.input.movedLine(dy); ok {
@@ -265,43 +260,8 @@ func commentTooLong(text string) string {
 	return ""
 }
 
-// sendReviewCommentChoice asks before a comment goes to the agent.
-func (m Model) sendReviewCommentChoice() choiceOverlay {
-	draft := m.review.comment
-	source, _ := m.reviewThreadSource()
-	target := draft.anchor.rel + " " + draft.anchor.linesLabel()
-	if draft.thread != "" {
-		target = "comment " + draft.thread + " · " + target
-	}
-	body := []overlayLine{{text: target, style: overlayLineStrong}}
-	lines := strings.Split(strings.TrimSpace(draft.input.text), "\n")
-	for index, line := range lines {
-		if index == 3 {
-			body = append(body, overlayLine{text: "… " + strconv.Itoa(len(lines)-index) + " more lines", style: overlayLineDim})
-			break
-		}
-		body = append(body, overlayLine{text: line, style: overlayLinePlain})
-	}
-	waiting := false
-	switch source.kind {
-	case extmsg.SessionReview:
-		waiting = len(m.session.waiters) > 0
-	case extmsg.SessionEdit:
-		waiting = len(m.agentEdits.waiters[source.session]) > 0
-	}
-	if waiting {
-		body = append(body, overlayLine{text: "the agent is waiting — it reads this now", style: overlayLineHighlight})
-	} else {
-		body = append(body, overlayLine{text: "the agent reads this on its next wait", style: overlayLineHighlight})
-	}
-	if record, ok := m.agentEditsPendingRecord(source.session); ok && source.kind == extmsg.SessionEdit && record.Phase() == store.PhaseReady {
-		body = append(body, overlayLine{text: "edit session " + source.session + " goes back to editing for the agent's follow-ups", style: overlayLineDim})
-	}
-	return choiceOverlay{kind: choiceSendReviewComment, title: "Send to the agent?", body: body, choices: []string{"Send", "Cancel"}}
-}
-
-// sendReviewComment adds the draft to its thread (or starts one), clears
-// the bar, and gets it to the agent: at once to a waiting agent, else on
+// sendReviewComment adds the draft to its thread (or starts one) — Enter
+// sends at once, no confirm — clears the input, and gets it to the agent: at once to a waiting agent, else on
 // its next wait. A ready edit session is asked for changes for it.
 func (m Model) sendReviewComment() (Model, tea.Cmd) {
 	source, ok := m.reviewThreadSource()
@@ -337,6 +297,7 @@ func (m Model) sendReviewComment() (Model, tea.Cmd) {
 	}
 	m.review.comment = reviewCommentDraft{}
 	m.review.lineSelection = reviewLineSelection{}
+	m = m.withThreadDraft(id, multiLineInput{})
 	m, save := m.withThreads(source, threads)
 	m = m.activateThreadNote(draft.anchor.rel, id)
 	if draft.inPane {

@@ -439,6 +439,10 @@ type Model struct {
 	threadSaves          *threadSaveGate
 	threadSaveGeneration int
 	lastThreadNumber     int
+	// threadDrafts are the unsent texts of the comments pane's
+	// conversations, by thread id: in memory only, released with their
+	// session (releaseThreadDrafts). Replaced, never mutated.
+	threadDrafts map[string]multiLineInput
 
 	// Repo-wide content search overlay (Ctrl+G).
 	grep grepState
@@ -1175,7 +1179,7 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case agentEditsFinishedMsg:
 		next, cmd := m.handleAgentEditsFinished(msg)
 		if msg.err == nil {
-			next = next.(Model).releaseEditThreads(msg.session)
+			next = next.(Model).releaseEditThreads(msg.session, msg.record.Threads)
 		}
 		return withAgentEditsTick(next, cmd)
 

@@ -841,6 +841,9 @@ func (m Model) reviewFuzzyCandidates() []string {
 // exitReview leaves review mode for the mode it was entered from. Nothing
 // else changed underneath, so this is a pure state drop.
 func (m Model) exitReview() Model {
+	// A conversation left open keeps its draft for when the user is back
+	// (an edit session kept for later); the session's end releases it.
+	m = m.keepPaneDraft()
 	m.mode = m.review.previousMode
 	m.review = reviewState{gen: m.review.gen}
 	return m

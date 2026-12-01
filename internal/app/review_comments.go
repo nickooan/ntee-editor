@@ -761,9 +761,12 @@ func (m Model) carryReviewThreads(rel string, carry []int) (Model, tea.Cmd) {
 	return m.withThreads(source, threads)
 }
 
-// releaseEditThreads forgets a finished edit session's threads: its record
-// keeps them.
-func (m Model) releaseEditThreads(session string) Model {
+// releaseEditThreads forgets a finished edit session's threads — its record
+// keeps them — and the unsent drafts of those (finished is the record as it
+// finished), which nothing keeps.
+func (m Model) releaseEditThreads(session string, finished []store.ReviewThread) Model {
+	m = m.releaseThreadDrafts(finished)
+	m = m.releaseThreadDrafts(m.threadsOf(threadSource{kind: extmsg.SessionEdit, session: session}))
 	if _, ok := m.agentEdits.threads[session]; !ok {
 		return m
 	}

@@ -446,6 +446,7 @@ func (m Model) endSession(reason string, finished bool) Model {
 	if m.lineNote.session == ended.id {
 		m = m.dismissLineNote()
 	}
+	m = m.releaseThreadDrafts(m.session.threads)
 	m.session = externalSession{}
 	return m.rememberEndedSession(ended)
 }

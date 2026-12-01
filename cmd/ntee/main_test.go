@@ -265,6 +265,9 @@ func TestDeliverRequestExitCodes(t *testing.T) {
 			return "ok waiting — the user hasn't answered yet"
 		case strings.HasPrefix(text, "changes"):
 			return extmsg.ChangesRequestedReply("the user has questions or changes for edit session e1")
+		case strings.HasPrefix(text, "comments"):
+			reply, _ := extmsg.CommentsReply(extmsg.SessionReview, "rev1", []extmsg.Comment{{ID: "c1", Path: "/w/a.go", Anchor: extmsg.Anchor{Line: 3}, Text: "why?"}})
+			return reply
 		}
 		return "error nope"
 	})
@@ -284,6 +287,7 @@ func TestDeliverRequestExitCodes(t *testing.T) {
 		{"ended\n", msgSession{id: "walk1", kind: extmsg.SessionNote}, exitSessionEnded, "ended session walk1"},
 		{"waiting\n", msgSession{id: "walk1", kind: extmsg.SessionNote}, exitSessionWaiting, "ok waiting"},
 		{"changes\n", msgSession{id: "e1", kind: extmsg.SessionEdit}, exitChangesRequested, "ok changes requested"},
+		{"comments\n", msgSession{id: "rev1", kind: extmsg.SessionReview}, exitComments, "comment c1 on /w/a.go#L3 (line 3)\n  user:\n  | why?"},
 		{"bad\n", msgSession{}, 1, "error nope"},
 		{"slow\n", msgSession{id: "walk1", kind: extmsg.SessionNote}, exitSessionWaiting, "--msg-session walk1 wait"},
 		{"slow\n", msgSession{id: "diff1", kind: extmsg.SessionDiff}, exitSessionWaiting, "--msg-diff-session diff1 wait"},
@@ -340,6 +344,28 @@ func TestHelpTellsAgentsToMergeNearbyNotes(t *testing.T) {
 	} {
 		if !strings.Contains(msgHelp, want) {
 			t.Errorf("--msg help is missing %q", want)
+		}
+	}
+}
+
+func TestReplyChecksItsCommentID(t *testing.T) {
+	for _, c := range []struct {
+		paths   []string
+		session msgSession
+		base    string
+		wantErr string
+	}{
+		{[]string{"c3"}, msgSession{}, "", ""},
+		{[]string{"c3"}, msgSession{id: "e1", kind: extmsg.SessionEdit}, "", ""},
+		{[]string{"c3"}, msgSession{id: "r1", kind: extmsg.SessionReview}, "", ""},
+		{[]string{"a.go"}, msgSession{}, "", "one comment id"},
+		{nil, msgSession{}, "", "one comment id"},
+		{[]string{"c3"}, msgSession{id: "t1", kind: extmsg.SessionNote}, "", "goes with --msg-review-session or --msg-edit-session"},
+		{[]string{"c3"}, msgSession{}, "main", "--msg-base"},
+	} {
+		err := checkSessionCommand(extmsg.CommandReply, c.paths, c.session, c.base)
+		if c.wantErr == "" && err != nil || c.wantErr != "" && (err == nil || !strings.Contains(err.Error(), c.wantErr)) {
+			t.Errorf("%v %+v %q: %v, want %q", c.paths, c.session, c.base, err, c.wantErr)
 		}
 	}
 }

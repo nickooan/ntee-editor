@@ -103,6 +103,15 @@ func (box lineNoteBox) height() int { return box.bodyRows + 2 }
 // keeps the cursor clear, the box steps just below (or above) the cursor.
 // ok=false when the pane is too narrow.
 func (note lineNoteOverlay) geometry(anchorRow, cursorRow, gutterWidth, contentWidth, height int) (lineNoteBox, bool) {
+	return note.geometryClearOf(anchorRow, cursorRow, cursorRow, gutterWidth, contentWidth, height)
+}
+
+// geometryClearOf is geometry keeping rows clearFrom..clearTo clear — the
+// cursor, or a review's whole selection. When no place leaves them all
+// clear, the box takes the place that covers the fewest, preferring the
+// side of its row where less of them lies: it flips up over a selection
+// that runs on below, instead of falling back to the bottom.
+func (note lineNoteOverlay) geometryClearOf(anchorRow, clearFrom, clearTo, gutterWidth, contentWidth, height int) (lineNoteBox, bool) {
 	available := contentWidth - 2*lineNoteMargin
 	if available < 12 || height < 4 {
 		return lineNoteBox{}, false
@@ -118,29 +127,35 @@ func (note lineNoteOverlay) geometry(anchorRow, cursorRow, gutterWidth, contentW
 	box.bodyRows = min(len(box.lines), max(3, min(lineNoteMaxBodyRows, height/3)))
 	box.scroll = input.Clamp(note.scroll, 0, len(box.lines)-box.bodyRows)
 
-	belowTop, aboveTop := anchorRow+1, anchorRow-box.height()
-	fitsBelow := belowTop+box.height() <= height
-	fitsAbove := aboveTop >= 0
-	covers := func(top int) bool { return cursorRow >= top && cursorRow < top+box.height() }
+	boxHeight := box.height()
+	belowTop, aboveTop := anchorRow+1, anchorRow-boxHeight
+	fits := func(top int) bool { return top >= 0 && top+boxHeight <= height }
+	covered := func(top int) int {
+		return max(0, min(top+boxHeight-1, clearTo)-max(top, clearFrom)+1)
+	}
 
+	// Under the note's row unless only above fits.
 	box.top = belowTop
-	if !fitsBelow && anchorRow > height-belowTop {
+	if !fits(belowTop) && anchorRow > height-belowTop {
 		box.top = aboveTop
 	}
-	switch {
-	case box.top == belowTop && covers(belowTop) && fitsAbove && !covers(aboveTop):
-		box.top = aboveTop
-	case box.top == aboveTop && covers(aboveTop) && fitsBelow && !covers(belowTop):
-		box.top = belowTop
+	if covered(box.top) == 0 {
+		return box, true
 	}
-	if covers(box.top) {
-		switch {
-		case cursorRow+1+box.height() <= height:
-			box.top = cursorRow + 1
-		case cursorRow-box.height() >= 0:
-			box.top = cursorRow - box.height()
+	// Candidates in order of preference: the other side of the row, then
+	// just past the clear rows. A selection running on below the row sends
+	// the box up first, over the row or over the selection.
+	candidates := []int{aboveTop, belowTop, clearTo + 1, clearFrom - boxHeight}
+	if clearTo > clearFrom && clearTo > anchorRow {
+		candidates = []int{aboveTop, clearFrom - boxHeight, belowTop, clearTo + 1}
+	}
+	best, bestCovered := box.top, covered(box.top)
+	for _, top := range candidates {
+		if fits(top) && covered(top) < bestCovered {
+			best, bestCovered = top, covered(top)
 		}
 	}
+	box.top = best
 	return box, true
 }
 

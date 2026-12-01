@@ -33,6 +33,8 @@ type externalMessageMsg struct {
 	// sessionAutoStart is the user's choice, read when the message arrived:
 	// a new session starts without asking.
 	sessionAutoStart bool
+	// agent is the sending agent's id (--agent=), "" when unnamed.
+	agent string
 }
 
 // externalReplyWait bounds how long a sender waits for the UI's outcome
@@ -164,7 +166,8 @@ func (r *ExternalReceiver) Handle(text string) string {
 			}
 		case extmsg.CommandReport:
 			return r.handleGitReport(message)
-		case extmsg.CommandWait:
+		case extmsg.CommandWait, extmsg.CommandReply:
+			// The UI holds the session's comment threads and waiters.
 		default:
 			return r.handleAgentEdit(message, settings)
 		}
@@ -179,7 +182,7 @@ func (r *ExternalReceiver) Handle(text string) string {
 	}
 	// A review session's note may go without a line: it then sits at the
 	// file's first change.
-	if message.LineNote != "" && message.SessionKind != extmsg.SessionReview && message.SessionKind != extmsg.SessionEdit {
+	if message.LineNote != "" && message.SessionKind != extmsg.SessionReview && message.SessionKind != extmsg.SessionEdit && message.Command != extmsg.CommandReply {
 		if _, line := splitLineAnchor(paths[0]); line == 0 {
 			return extmsg.ErrorReply("a note needs a line: " + message.Paths[0] + "#L<n>")
 		}
@@ -206,7 +209,7 @@ func (r *ExternalReceiver) Handle(text string) string {
 	historyWarning := ""
 	// A session's end/wait is no request to replay, and a review session is
 	// saved whole by the editor once it is over.
-	control := message.Command == extmsg.CommandEnd || message.Command == extmsg.CommandWait
+	control := message.Command == extmsg.CommandEnd || message.Command == extmsg.CommandWait || message.Command == extmsg.CommandReply
 	recorded := false
 	if !control && message.SessionKind != extmsg.SessionReview {
 		if err := r.history.AppendExternal(record, settings.HistoryLimit); err != nil {
@@ -217,7 +220,7 @@ func (r *ExternalReceiver) Handle(text string) string {
 	}
 
 	reply := make(chan string, 1)
-	queued := externalMessageMsg{record: record, sessionKind: message.SessionKind, reply: reply, sessionAutoStart: settings.SessionAutoStart}
+	queued := externalMessageMsg{record: record, sessionKind: message.SessionKind, reply: reply, sessionAutoStart: settings.SessionAutoStart, agent: message.Agent}
 	if isEditEnd {
 		queued.agentEdits = agentEditSettings{policy: settings.AgentEditPolicy, keep: settings.AgentEditKeep}
 	}
@@ -286,10 +289,10 @@ func sessionWaitingReply(session string, kind extmsg.SessionKind) string {
 }
 
 // replyFromOutcome turns the UI's outcome into the sender's reply line: an
-// outcome starting with "error " or "ended ", or a change request, is
-// already a reply.
+// outcome starting with "error " or "ended ", a change request, or the
+// user's comments (several lines) is already a reply.
 func replyFromOutcome(outcome string) string {
-	if extmsg.IsErrorReply(outcome) || extmsg.IsEndedReply(outcome) || extmsg.IsChangesRequestedReply(outcome) {
+	if extmsg.IsErrorReply(outcome) || extmsg.IsEndedReply(outcome) || extmsg.IsChangesRequestedReply(outcome) || extmsg.IsCommentsReply(outcome) {
 		return outcome
 	}
 	return extmsg.OkReply(outcome)

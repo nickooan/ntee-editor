@@ -183,6 +183,7 @@ const (
 	ExternalIgnored    ExternalStatus = "ignored"    // the user declined it
 	ExternalSuperseded ExternalStatus = "superseded" // a newer request replaced it unanswered
 	ExternalFailed     ExternalStatus = "error"      // it could not be carried out
+	ExternalRunning    ExternalStatus = "running"    // a review session still going: written early for its comment threads
 )
 
 // ExternalRecord is one received external message. Key orders records by
@@ -202,6 +203,9 @@ type ExternalRecord struct {
 	// PathNotes are per-file notes, one per Paths entry ("" = none): a review
 	// session's files each carry the agent's note.
 	PathNotes []string `json:"pathNotes"`
+	// Threads are a review session's comment threads with its agent; stored
+	// as [] for none.
+	Threads []ReviewThread `json:"threads"`
 }
 
 // ExternalDefaultBase is the stored base of a request that named no revision.
@@ -222,6 +226,7 @@ func (record ExternalRecord) withDefaults() ExternalRecord {
 		copy(notes, record.PathNotes)
 		record.PathNotes = notes
 	}
+	record.Threads = withThreadDefaults(record.Threads)
 	return record
 }
 
@@ -245,6 +250,11 @@ type ExternalHistoryStore interface {
 	// LoadExternal returns the saved records, newest first.
 	LoadExternal() ([]ExternalRecord, error)
 	UpdateExternalStatus(key string, status ExternalStatus, note string) error
+	// SaveExternalRecord writes record under its key, in place when it is
+	// there (an overwrite never evicts), else as an append under limit. A
+	// record already older than every one the cap keeps is not written: the
+	// cap dropped it.
+	SaveExternalRecord(record ExternalRecord, limit int) error
 	// TrimExternal deletes the oldest records beyond limit at once (a
 	// lowered limit; appends trim through the cap by themselves).
 	TrimExternal(limit int) error
@@ -369,6 +379,29 @@ func (h *ExternalHistory) UpdateExternalStatus(key string, status ExternalStatus
 	})
 }
 
+func (h *ExternalHistory) SaveExternalRecord(record ExternalRecord, limit int) error {
+	data, err := json.Marshal(record.withDefaults())
+	if err != nil {
+		return err
+	}
+	limit = h.rememberLimit(limit)
+	return h.withDB(limit, func(db *nteedb.DB) error {
+		if _, found, err := db.Get(record.Key); err != nil {
+			return err
+		} else if !found {
+			keys, err := db.PrefixScan(externalRecordPrefix)
+			if err != nil {
+				return err
+			}
+			// ntee-db refuses a key the cap would evict at once.
+			if len(keys) >= limit && record.Key < keys[0] {
+				return nil
+			}
+		}
+		return db.PutIndexed(record.Key, data, nteedb.IndexValues{externalHistoryIndex: externalHistoryValue})
+	})
+}
+
 func (h *ExternalHistory) TrimExternal(limit int) error {
 	limit = h.rememberLimit(limit)
 	return h.withDB(limit, func(db *nteedb.DB) error {
@@ -422,6 +455,25 @@ func (m *MemoryExternalHistory) UpdateExternalStatus(key string, status External
 		record.Status, record.Note = status, note
 		m.records[key] = record
 	}
+	return nil
+}
+
+func (m *MemoryExternalHistory) SaveExternalRecord(record ExternalRecord, limit int) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if _, found := m.records[record.Key]; !found && len(m.records) >= ClampExternalHistoryLimit(limit) {
+		oldest := ""
+		for key := range m.records {
+			if oldest == "" || key < oldest {
+				oldest = key
+			}
+		}
+		if record.Key < oldest {
+			return nil
+		}
+	}
+	m.records[record.Key] = record.withDefaults()
+	m.trimLocked(limit)
 	return nil
 }
 

@@ -20,7 +20,7 @@ func (m Model) renderDiff(width, height int) string {
 	if m.diffLoading {
 		return baseStyle.Render("computing diff…")
 	}
-	body := renderDiffDocument(m.liveDiffDocument(), m.diffPosition, diffSearchOverlay{}, nil, diffMotionFrame{}, width, height, m.tabWidthFor(m.openRel))
+	body := renderDiffDocument(m.liveDiffDocument(), m.diffPosition, diffSearchOverlay{}, diffRowMarks{}, diffMotionFrame{}, width, height, m.tabWidthFor(m.openRel))
 	if !m.lineNoteVisibleInDiff() {
 		return body
 	}
@@ -43,10 +43,11 @@ type diffSearchOverlay struct {
 // Gutter numbers are the new side's line numbers — they advance only past
 // ctx/add rows; del rows show a blank red gutter. Only the visible window of
 // rows is rendered, and ctx/add rows use the document's highlight cache.
-// noteRows marks rows holding a note not on screen (review mode): a ◆ takes
-// the +/- marker column. motion draws a frame of a review file's change
-// animation (see drawDiffMotionRows); the zero value draws the rows as is.
-func renderDiffDocument(document diffDocument, position rowCursor, search diffSearchOverlay, noteRows map[int]bool, motion diffMotionFrame, width, height, tabWidth int) string {
+// marks carries review mode's extras: rows holding a note or comment not on
+// screen (a ◆ takes the +/- marker column) and the comment selection.
+// motion draws a frame of a review file's change animation (see
+// drawDiffMotionRows); the zero value draws the rows as is.
+func renderDiffDocument(document diffDocument, position rowCursor, search diffSearchOverlay, marks diffRowMarks, motion diffMotionFrame, width, height, tabWidth int) string {
 	total := len(document.rows)
 	if total == 0 {
 		return ""
@@ -58,7 +59,7 @@ func renderDiffDocument(document diffDocument, position rowCursor, search diffSe
 	contentWidth := max(1, width-gutterWidth-3)
 	start := fileViewportTop(position.row, position.scrollY, height, total)
 	draw := func(i, glow int) string {
-		return renderDiffRow(document, i, position, search, noteRows[i], motion, glow, gutterWidth, contentWidth, tabWidth)
+		return renderDiffRow(document, i, position, search, marks, motion, glow, gutterWidth, contentWidth, tabWidth)
 	}
 	if motion.active() {
 		return strings.Join(drawDiffMotionRows(document, position, motion, start, gutterWidth, contentWidth, height, tabWidth, draw), "\n")
@@ -148,9 +149,10 @@ const (
 
 // renderDiffRow draws row i of a diff document. glow > 0 lights the row's
 // background for the motion frame, fading to its resting color.
-func renderDiffRow(document diffDocument, i int, position rowCursor, search diffSearchOverlay, noted bool, motion diffMotionFrame, glow, gutterWidth, contentWidth, tabWidth int) string {
+func renderDiffRow(document diffDocument, i int, position rowCursor, search diffSearchOverlay, marks diffRowMarks, motion diffMotionFrame, glow, gutterWidth, contentWidth, tabWidth int) string {
 	row := document.rows[i]
 	text := document.rowText(i)
+	noteMark := marks.notes[i]
 
 	// The +/- marker sits in the spacer column after the number ("117+│ "),
 	// keeping the gutter exactly gutterWidth+3 columns like renderFile.
@@ -158,24 +160,34 @@ func renderDiffRow(document diffDocument, i int, position rowCursor, search diff
 	switch row.kind {
 	case diffAdd:
 		mark := renderStyledRun(diffMarkAddStyle, "+")
-		if noted {
-			mark = renderStyledRun(diffNoteMarkAddStyle, "◆")
+		if noteMark != diffNoteMarkNone {
+			mark = renderStyledRun(noteMarkStyle(noteMark).Background(colDiffAddBg), "◆")
 		}
 		number = renderStyledRun(diffGutterAddStyle, pad(strconv.Itoa(row.bufLine+1), gutterWidth)) + mark + renderStyledRun(diffGutterAddStyle, "│ ")
 	case diffDel:
 		mark := renderStyledRun(diffMarkDelStyle, "-")
-		if noted {
-			mark = renderStyledRun(diffNoteMarkDelStyle, "◆")
+		if noteMark != diffNoteMarkNone {
+			mark = renderStyledRun(noteMarkStyle(noteMark).Background(colDiffDelBg), "◆")
 		}
 		number = renderStyledRun(diffGutterDelStyle, pad("", gutterWidth)) + mark + renderStyledRun(diffGutterDelStyle, "│ ")
 	default:
-		if noted {
-			number = renderStyledRun(gutterStyle, pad(strconv.Itoa(row.bufLine+1), gutterWidth)) + renderStyledRun(diffNoteMarkStyle, "◆") + renderStyledRun(gutterStyle, "│ ")
+		if noteMark != diffNoteMarkNone {
+			number = renderStyledRun(gutterStyle, pad(strconv.Itoa(row.bufLine+1), gutterWidth)) + renderStyledRun(noteMarkStyle(noteMark), "◆") + renderStyledRun(gutterStyle, "│ ")
 		} else {
 			number = renderStyledRun(gutterStyle, pad(strconv.Itoa(row.bufLine+1), gutterWidth)+" │ ")
 		}
 	}
 
+	if selection := marks.selection; selection.covers(i) {
+		if i == position.row {
+			span := selRange{0, len([]rune(text))}
+			if !selection.lineMode {
+				span = selRange{selection.columnFrom, selection.columnTo}
+			}
+			return number + renderEditLine(text, nil, position.column, contentWidth, &span, tabWidth)
+		}
+		return number + renderSelectedLine(text, contentWidth, tabWidth)
+	}
 	if matches := search.byLine[i]; len(matches) > 0 {
 		return number + renderSearchLine(text, document.rowHighlights(i), matches, nil, search.focused, 0, contentWidth, tabWidth)
 	}
@@ -197,6 +209,37 @@ func renderDiffRow(document diffDocument, i int, position rowCursor, search diff
 		return number + plainWindowStyled(text, 0, contentWidth, style, tabWidth)
 	}
 	return number + renderHighlightedLine(document.highlights, row.bufLine, text, contentWidth, background, style, tabWidth)
+}
+
+// diffRowMarks are review mode's marks over a diff: the gutter ◆ of notes
+// and comments not on screen, and the rows a comment selection covers.
+type diffRowMarks struct {
+	notes     map[int]diffNoteMark
+	selection diffRowSelection
+}
+
+// diffRowSelection is a selection over diff rows: whole rows from..to in
+// line mode, else a column span (end exclusive) on the one row.
+type diffRowSelection struct {
+	active, lineMode     bool
+	from, to             int
+	columnFrom, columnTo int
+}
+
+func (selection diffRowSelection) covers(row int) bool {
+	return selection.active && row >= selection.from && row <= selection.to
+}
+
+// noteMarkStyle colors a gutter ◆: aqua for an agent's note, orange for a
+// comment thread, gray for an outdated one.
+func noteMarkStyle(mark diffNoteMark) lipgloss.Style {
+	switch mark {
+	case diffNoteMarkComment:
+		return diffCommentMarkStyle
+	case diffNoteMarkOutdated:
+		return diffOutdatedMarkStyle
+	}
+	return diffNoteMarkStyle
 }
 
 // diffGutterWidth is the line-number column width of a diff document drawn

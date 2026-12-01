@@ -46,7 +46,7 @@ func (m Model) renderFramePieces() framePieces {
 	sidebarWidth := m.sidebarWidth()
 	// Panes tile the full width — a spare column would show as a stripe of
 	// terminal-default background against the themed panes.
-	mainWidth := max(3, m.width-sidebarWidth)
+	mainWidth := m.mainPaneWidth()
 
 	sidebarBody := renderSidebarList(m.sidebarListForMode(sidebarWidth-4), sidebarWidth-4, bodyHeight-2)
 
@@ -100,10 +100,16 @@ func (m Model) renderFramePieces() framePieces {
 		mainBody = m.renderTabStrip(mainWidth-4) + "\n" + divider + "\n" + mainBody
 	}
 	// lipgloss v2 semantics: a pane's width and height include its border.
+	// A review's comments pane sits on the right, like the tree on the left.
+	asideWidth, asideBody := m.threadsPanelWidth(), ""
+	if asideWidth > 0 {
+		asideBody = m.renderThreadsPanel(asideWidth-4, bodyHeight-2)
+	}
 	return framePieces{
 		header: header, status: status,
 		sidebarBody: sidebarBody, mainBody: mainBody,
 		sidebarWidth: sidebarWidth, mainWidth: mainWidth, bodyHeight: bodyHeight,
+		asideBody: asideBody, asideWidth: asideWidth,
 	}
 }
 
@@ -1504,10 +1510,10 @@ var (
 	// slot the diagnostics gutter uses for its ● badge.
 	diffMarkAddStyle = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Background(colDiffAddBg)
 	// A review note's line, in the +/- column.
-	diffNoteMarkStyle    = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBg)
-	diffNoteMarkAddStyle = diffNoteMarkStyle.Background(colDiffAddBg)
-	diffNoteMarkDelStyle = diffNoteMarkStyle.Background(colDiffDelBg)
-	diffMarkDelStyle     = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colDiffDelBg)
+	diffNoteMarkStyle     = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBg)
+	diffCommentMarkStyle  = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBg)
+	diffOutdatedMarkStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	diffMarkDelStyle      = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colDiffDelBg)
 
 	// Blame mode gutter: author pops in aqua, the date recedes into the gutter
 	// gray, and uncommitted lines dim the whole annotation to a faint

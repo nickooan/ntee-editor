@@ -34,7 +34,12 @@ Showing code (nothing is changed): when the user asks you to show, explain, poin
 - Several places — "walk me through", "explain how X works", a tour of a change: a walkthrough. Read the code first (read_file, Grep), plan the stops in the order a reader should take them, then send each with walkthrough_step (file, line, note); the editor follows you from stop to stop (auto-drive) and the user can browse back. Call walkthrough_end after the last stop. If the user should finish before you go on, call walkthrough_wait (again while it says still waiting).
 - Notes are read in a small box beside the code (8 lines shown, about 100 columns): write a few short, friendly lines — what this code does and why it matters here — one point per stop. Light markdown works: **bold**, ` + "`code`" + `, - bullets. No long paragraphs, logs or big code blocks; more to say goes into another stop.
 - Line numbers are those read_file shows. A walkthrough shows each file's diff against HEAD (unchanged code reads as plain context); pass base on the first stop to compare against another revision.
-- "the user closed the walkthrough": stop sending stops. The first stop may ask the user to start; carry on sending — the stops queue until they do.`
+- "the user closed the walkthrough": stop sending stops. The first stop may ask the user to start; carry on sending — the stops queue until they do.
+
+User comments: in a walkthrough's review or an edit session's review, the user can select lines and send you a comment. walkthrough_wait or edit_wait then returns the comments: each has an id (c3), the absolute file path, the lines (or a column span on one line) with the code quoted, and the user's text. A reply that says "unread user comment" means one is waiting: call the wait to read it.
+- Answer each with comment_reply (comment id, text): a few short, clear lines (ideally 1–4, at most 2 KiB). The user reads it in a small box beside the code (cut with … when long) and chats on with you from the review, so keep each answer to the point — no long text, logs or big code blocks. For a longer explanation, say so in one line and continue in your terminal.
+- To change the code, change it as usual (an edit session: stage it, edit_end, edit_wait; a walkthrough: edit the file and send it again with walkthrough_step). If your change touches the commented lines, answer first with what you changed and why: the comment then shows as outdated.
+- Then wait again. An edit session the comments reopened takes edits again; call edit_end once you are done, even with no edits.`
 
 type toolDefinition struct {
 	Name        string         `json:"name"`
@@ -143,6 +148,21 @@ var showToolDefinitions = []toolDefinition{
 			"additionalProperties": false,
 		},
 		Annotations: map[string]any{"readOnlyHint": true},
+	},
+	{
+		Name:  toolCommentReply,
+		Title: "Answer the user's comment",
+		Description: "Answer a comment the user left in the editor's review (walkthrough_wait or edit_wait brings them, each with an id such as c3). " +
+			"The answer shows beside the commented code: keep it to a few short lines, and point the user to your terminal for more.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"comment": map[string]any{"type": "string", "description": "The comment's id, as the wait named it (c3)."},
+				"text":    map[string]any{"type": "string", "description": "Your answer: a few short, clear lines (ideally 1–4), light markdown. Max 2 KiB — for more, say so and continue in your terminal."},
+			},
+			"required":             []string{"comment", "text"},
+			"additionalProperties": false,
+		},
 	},
 }
 

@@ -432,6 +432,18 @@ type Model struct {
 	session       externalSession
 	endedSessions []endedSession
 
+	// Review comment threads (review_comments.go): saves run on tea.Cmd
+	// goroutines and threadSaves (shared by every Model copy) drops one
+	// older than the last written, threadSaveGeneration numbering them;
+	// lastThreadNumber keeps thread ids rising for the whole run.
+	threadSaves          *threadSaveGate
+	threadSaveGeneration int
+	lastThreadNumber     int
+	// threadDrafts are the unsent texts of the comments pane's
+	// conversations, by thread id: in memory only, released with their
+	// session (releaseThreadDrafts). Replaced, never mutated.
+	threadDrafts map[string]multiLineInput
+
 	// Repo-wide content search overlay (Ctrl+G).
 	grep grepState
 }
@@ -473,6 +485,7 @@ func New(cfg config.Config, db store.Backend, root, notice string, reg lsp.Regis
 		reg = lsp.NewNoopRegistry()
 	}
 	m := Model{
+		threadSaves:     &threadSaveGate{},
 		cfg:             cfg,
 		lsp:             reg,
 		root:            root,
@@ -1128,19 +1141,22 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handlePreviewReady(msg)
 
 	case reviewPreparedMsg:
-		return m.handleReviewPrepared(msg)
+		return withThreadNotes(m.handleReviewPrepared(msg))
 
 	case reviewLoadedMsg:
-		return withReviewMotionTick(m.handleReviewLoaded(msg))
+		return withReviewMotionTick(withThreadNotes(m.handleReviewLoaded(msg)))
 
 	case reviewFileResolvedMsg:
-		return withReviewMotionTick(m.handleReviewFileResolved(msg))
+		return withReviewMotionTick(withThreadNotes(m.handleReviewFileResolved(msg)))
 
 	case reviewMotionTickMsg:
 		return m.handleReviewMotionTick(msg)
 
 	case externalMessageMsg:
-		return m.handleExternalMessage(msg)
+		return withThreadsTick(m.handleExternalMessage(msg))
+
+	case threadsTickMsg:
+		return m.handleThreadsTick(msg)
 
 	case externalStatusSavedMsg:
 		if msg.err != nil {
@@ -1161,7 +1177,11 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return withAgentEditsTick(m.handleAgentEditsChanged(msg))
 
 	case agentEditsFinishedMsg:
-		return withAgentEditsTick(m.handleAgentEditsFinished(msg))
+		next, cmd := m.handleAgentEditsFinished(msg)
+		if msg.err == nil {
+			next = next.(Model).releaseEditThreads(msg.session, msg.record.Threads)
+		}
+		return withAgentEditsTick(next, cmd)
 
 	case agentEditsForceEndedMsg:
 		return withAgentEditsTick(m.handleAgentEditsForceEnded(msg))
@@ -1196,10 +1216,13 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		return m.handleAgentEditsReported(msg)
 
 	case agentEditReviewPreparedMsg:
-		return m.handleAgentEditReviewPrepared(msg)
+		return withThreadNotes(m.handleAgentEditReviewPrepared(msg))
 
 	case agentEditReviewRefreshedMsg:
-		return withReviewMotionTick(m.handleAgentEditReviewRefreshed(msg))
+		return withReviewMotionTick(withThreadNotes(m.handleAgentEditReviewRefreshed(msg)))
+
+	case editThreadsSavedMsg:
+		return withThreadsTick(m.handleEditThreadsSaved(msg))
 
 	case agentEditsChangesRequestedMsg:
 		return withAgentEditsTick(m.handleAgentEditsChangesRequested(msg))
@@ -1275,7 +1298,7 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// pauses auto-drive), which starts the switch's flash animation.
 		switch m.topOverlay() {
 		case overlayChoice:
-			return withReviewMotionTick(m.handleChoiceKey(k))
+			return withThreadsTick(withReviewMotionTick(m.handleChoiceKey(k)))
 		case overlayMessage:
 			if k == "enter" || k == "esc" {
 				m.messageOverlay = ""
@@ -1295,7 +1318,7 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		// Ctrl+P / Ctrl+G to the reviewed files).
 		switch m.mode {
 		case modeReview:
-			return withReviewMotionTick(m.handleReviewKey(msg))
+			return withThreadsTick(withReviewMotionTick(m.handleReviewKey(msg)))
 		case modeExternalHistory:
 			return m.handleExternalHistoryKey(msg)
 		}
@@ -1402,7 +1425,10 @@ func (m Model) handlePaste(text string) (tea.Model, tea.Cmd) {
 			m = m.landPreviewSearch(m.preview.search.typed(pasteLine(text), m.previewMatchesFor, m.preview.position.row))
 		}
 	case modeReview:
-		if m.review.search.active {
+		switch {
+		case m.review.comment.open:
+			m = m.pasteReviewComment(text)
+		case m.review.search.active:
 			m = m.landReviewSearch(m.review.search.typed(pasteLine(text), m.reviewMatchesFor, m.review.position.row))
 		}
 	}

@@ -14,6 +14,10 @@ type framePieces struct {
 	sidebarBody, mainBody   string
 	sidebarWidth, mainWidth int
 	bodyHeight              int
+	// asideBody is a third pane on the right (a review's comments), shown
+	// when asideWidth > 0.
+	asideBody  string
+	asideWidth int
 }
 
 // paneChrome is paneStyle's border and background, cut from lipgloss's own
@@ -124,12 +128,19 @@ func composeFrame(pieces framePieces) string {
 	chrome := currentPaneChrome()
 	sidebar := newFramePane(pieces.sidebarBody, pieces.sidebarWidth, pieces.bodyHeight)
 	main := newFramePane(pieces.mainBody, pieces.mainWidth, pieces.bodyHeight)
+	panes := []framePane{sidebar, main}
+	if pieces.asideWidth > 0 {
+		panes = append(panes, newFramePane(pieces.asideBody, pieces.asideWidth, pieces.bodyHeight))
+	}
 	headerRows, headerWidths := joinedRows(pieces.header)
 	statusRows, statusWidths := joinedRows(pieces.status)
 
-	bodyWidth := sidebar.paneWidth() + main.paneWidth()
+	bodyWidth, bodyRows := 0, 0
+	for _, pane := range panes {
+		bodyWidth += pane.paneWidth()
+		bodyRows = max(bodyRows, pane.rowCount())
+	}
 	frameWidth := max(bodyWidth, maxOf(headerWidths), maxOf(statusWidths))
-	bodyRows := max(sidebar.rowCount(), main.rowCount())
 
 	var builder strings.Builder
 	builder.Grow((len(headerRows) + bodyRows + len(statusRows)) * (frameWidth + 64))
@@ -139,7 +150,7 @@ func composeFrame(pieces framePieces) string {
 		builder.WriteByte('\n')
 	}
 	for row := range bodyRows {
-		for _, pane := range [2]framePane{sidebar, main} {
+		for _, pane := range panes {
 			if row < pane.rowCount() {
 				pane.writeRow(&builder, chrome, row)
 			} else {

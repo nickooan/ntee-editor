@@ -55,7 +55,7 @@ func TestParseEditSession(t *testing.T) {
 		{text: "end --edit-session=e1 --agent=mcp-1\n", want: Message{Command: "end", Args: []string{}, Session: "e1", SessionKind: SessionEdit, Agent: "mcp-1"}},
 		{text: "write --agent=a1 --edit-session=e1\na.go\n---\nx", want: Message{Command: "write", Args: []string{}, Paths: []string{"a.go"}, Session: "e1", SessionKind: SessionEdit, Agent: "a1", Payload: "x", HasPayload: true}},
 		{text: "write --edit-session=e1 --agent=bad/id\na.go\n---\nx", wantErr: "bad agent id"},
-		{text: "read --agent=a1\na.go\n", wantErr: "--agent= goes with an edit session's write, replace, end, status or check"},
+		{text: "read --agent=a1\na.go\n", wantErr: "--agent= goes with an edit session's write, replace, end, status, check or reply"},
 		{text: "show --edit-session=e1 --agent=a1\na.go\n", wantErr: "--agent= goes with"},
 		{text: "write\na.go\n---\nx", wantErr: "write needs --edit-session=<id>"},
 		{text: "write --review-session=r1\na.go\n---\nx", wantErr: "write needs --edit-session=<id>"},

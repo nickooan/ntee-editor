@@ -144,7 +144,7 @@ func TestDiffMotionExpandsInsertedRowsAndCollapsesRemovedOnes(t *testing.T) {
 	}
 	position := rowCursor{row: 0}
 	render := func(progress float64) string {
-		return ansi.Strip(renderDiffDocument(document, position, diffSearchOverlay{}, nil, diffMotionFrame{rows: motion, progress: progress}, 60, 14, 4))
+		return ansi.Strip(renderDiffDocument(document, position, diffSearchOverlay{}, diffRowMarks{}, diffMotionFrame{rows: motion, progress: progress}, 60, 14, 4))
 	}
 	start := render(0)
 	if strings.Count(start, "│ n") != 1 || !strings.Contains(start, "n1") || strings.Count(start, "gone") != 2 || strings.Count(start, "×") != 2 {
@@ -154,8 +154,8 @@ func TestDiffMotionExpandsInsertedRowsAndCollapsesRemovedOnes(t *testing.T) {
 	if count := strings.Count(middle, "│ n"); count < 2 || count > 3 || strings.Count(middle, "gone") != 1 {
 		t.Fatalf("mid-way the block has grown and the removed rows shrunk:\n%s", middle)
 	}
-	static := renderDiffDocument(document, position, diffSearchOverlay{}, nil, diffMotionFrame{}, 60, 14, 4)
-	if done := renderDiffDocument(document, position, diffSearchOverlay{}, nil, diffMotionFrame{rows: motion, progress: 1}, 60, 14, 4); done != static {
+	static := renderDiffDocument(document, position, diffSearchOverlay{}, diffRowMarks{}, diffMotionFrame{}, 60, 14, 4)
+	if done := renderDiffDocument(document, position, diffSearchOverlay{}, diffRowMarks{}, diffMotionFrame{rows: motion, progress: 1}, 60, 14, 4); done != static {
 		t.Fatalf("the last frame is the settled page:\n%s\n---\n%s", ansi.Strip(done), ansi.Strip(static))
 	}
 	if lines := strings.Split(start, "\n"); len(lines) != 14 {

@@ -387,6 +387,7 @@ func (m Model) grepSelectedFile() (grepFile, grepHit, bool) {
 
 func (m Model) handleGrepKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	var cmd tea.Cmd
+	query := multiLineInput{text: m.grep.query, cursor: m.grep.cursor}
 	switch msg.String() {
 	case "esc":
 		m = m.closeGrep()
@@ -394,29 +395,19 @@ func (m Model) handleGrepKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		// Inside a multi-line query the arrow moves the cursor; from the first
 		// line it falls through to the result list (single-line queries keep
 		// their old behavior).
-		if next, ok := m.grepMoveCursorLine(-1); ok {
-			m = next
+		if moved, ok := query.movedLine(-1); ok {
+			m.grep.cursor = moved.cursor
 			break
 		}
 		m.grep.index = max(0, m.grep.index-1)
 		m, cmd = m.refreshGrepPreview()
 	case "down":
-		if next, ok := m.grepMoveCursorLine(1); ok {
-			m = next
+		if moved, ok := query.movedLine(1); ok {
+			m.grep.cursor = moved.cursor
 			break
 		}
 		m.grep.index = min(max(0, len(m.grep.results)-1), m.grep.index+1)
 		m, cmd = m.refreshGrepPreview()
-	case "left":
-		m.grep.cursor = input.MoveCursor(m.grep.query, m.grep.cursor, -1)
-	case "right":
-		m.grep.cursor = input.MoveCursor(m.grep.query, m.grep.cursor, 1)
-	case "home":
-		line, _ := grepLineCol(m.grep.query, m.grep.cursor)
-		m.grep.cursor = grepOffsetAt(m.grep.query, line, 0)
-	case "end":
-		line, _ := grepLineCol(m.grep.query, m.grep.cursor)
-		m.grep.cursor = grepOffsetAt(m.grep.query, line, -1)
 	case "enter":
 		_, hit, ok := m.grepSelectedFile()
 		target := m.grep.target
@@ -434,88 +425,22 @@ func (m Model) handleGrepKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			m.edit.cx = 0
 			m = m.anchorCursorLine()
 		}
-	case "backspace":
-		if q, at, ok := input.RemoveBeforeCursor(m.grep.query, m.grep.cursor); ok {
-			m.grep.query, m.grep.cursor = q, at
-			m, cmd = m.queueGrepSearch()
-		}
-	case "delete":
-		if runes := []rune(m.grep.query); m.grep.cursor < len(runes) {
-			m.grep.query = string(runes[:m.grep.cursor]) + string(runes[m.grep.cursor+1:])
-			m, cmd = m.queueGrepSearch()
-		}
-	case "space":
-		m = m.grepInsert(" ")
-		m, cmd = m.queueGrepSearch()
-	case "ctrl+j":
-		m = m.grepInsert("\n")
-		m, cmd = m.queueGrepSearch()
 	default:
-		if t := keyText(msg); t != "" {
-			m = m.grepInsert(t)
+		edited, changed, _ := query.editKey(msg)
+		m.grep.query, m.grep.cursor = edited.text, edited.cursor
+		if changed {
 			m, cmd = m.queueGrepSearch()
 		}
 	}
 	return m, cmd
 }
 
-// grepPaste lands a bracketed paste (tea.PasteMsg) into the query. Terminals
-// send newlines as CR; normalize to \n so the query matches the snapshot's
-// CRLF-normalized content.
+// grepPaste lands a bracketed paste (tea.PasteMsg) into the query, newlines
+// kept, so the query matches the snapshot's CRLF-normalized content.
 func (m Model) grepPaste(text string) (Model, tea.Cmd) {
-	s := strings.ReplaceAll(text, "\r\n", "\n")
-	m = m.grepInsert(strings.ReplaceAll(s, "\r", "\n"))
+	query := multiLineInput{text: m.grep.query, cursor: m.grep.cursor}.inserted(pastedText(text))
+	m.grep.query, m.grep.cursor = query.text, query.cursor
 	return m.queueGrepSearch()
-}
-
-func (m Model) grepInsert(s string) Model {
-	m.grep.query, m.grep.cursor = input.InsertAtCursor(m.grep.query, m.grep.cursor, s)
-	return m
-}
-
-// grepLineCol converts the query cursor's rune offset into (line, column).
-func grepLineCol(query string, cursor int) (line, col int) {
-	at := input.Clamp(cursor, 0, len([]rune(query)))
-	for _, r := range []rune(query)[:at] {
-		if r == '\n' {
-			line++
-			col = 0
-			continue
-		}
-		col++
-	}
-	return line, col
-}
-
-// grepOffsetAt returns the rune offset of (line, col) in the query, clamping
-// col to the line's length like the editor's vertical move; col < 0 means the
-// line's end.
-func grepOffsetAt(query string, line, col int) int {
-	lines := strings.Split(query, "\n")
-	line = input.Clamp(line, 0, len(lines)-1)
-	off := 0
-	for i := 0; i < line; i++ {
-		off += len([]rune(lines[i])) + 1 // +1 for the newline
-	}
-	n := len([]rune(lines[line]))
-	if col < 0 || col > n {
-		col = n
-	}
-	return off + col
-}
-
-// grepMoveCursorLine moves the query cursor one line up or down, keeping the
-// column clamped to the target line (editor semantics). Reports false when the
-// cursor is already on the boundary line, so the caller can fall through to
-// result-list navigation.
-func (m Model) grepMoveCursorLine(dy int) (Model, bool) {
-	line, col := grepLineCol(m.grep.query, m.grep.cursor)
-	target := line + dy
-	if target < 0 || target > strings.Count(m.grep.query, "\n") {
-		return m, false
-	}
-	m.grep.cursor = grepOffsetAt(m.grep.query, target, col)
-	return m, true
 }
 
 // grepPreviewMsg delivers the selected hit's whole-file tokenize, computed off

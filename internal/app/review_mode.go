@@ -50,6 +50,9 @@ type reviewFile struct {
 	// the box shows the active one.
 	notes      []reviewNote
 	activeNote int
+	// revealOutdated: the user stepped onto the active note, so even an
+	// outdated thread shows its box.
+	revealOutdated bool
 	// contentHash identifies the loaded content (0 = none): notes shown with
 	// another one are earlier notes.
 	contentHash uint64
@@ -69,6 +72,10 @@ type reviewFile struct {
 	// auto-drive lands on the file.
 	changeRow int
 	hasChange bool
+	// lineCarry maps the previous load's lines to this one's (newLineCarry),
+	// computed on the load goroutine for a reloaded file with comment
+	// threads; handleReviewLoaded moves or outdates them with it.
+	lineCarry []int
 }
 
 // reviewRequest is one file asked for review: its workspace path, the line
@@ -137,6 +144,17 @@ type reviewState struct {
 	// (with its disk reads) at a time instead of one per edit.
 	agentEditsRefreshing bool
 	agentEditsRefreshDue bool
+
+	// A live review's comments (review_selection.go): the Ctrl+A selection
+	// over the selected file's rows, and the comment bar.
+	lineSelection reviewLineSelection
+	comment       reviewCommentDraft
+	// threadsPanel is the comments pane on the right (Ctrl+H,
+	// review_threads_panel.go); threadsTicking and threadsFrame drive its
+	// "agent thinking" spinner while an agent works on a comment.
+	threadsPanel   reviewThreadsPanel
+	threadsTicking bool
+	threadsFrame   int
 }
 
 const (
@@ -441,6 +459,7 @@ func (m Model) reviewLoadSelectedCmd() tea.Cmd {
 // batch, since an agent may commit while a review session runs.
 func (m Model) reviewLoadCmd(start, end, nextStart int) tea.Cmd {
 	gen, base, workspaceRoot := m.review.gen, m.review.base, m.workspaceRoot
+	threadRels := m.threadRels()
 	var pending []reviewFile
 	for _, file := range m.review.files[start:end] {
 		if !file.loaded() || file.reloading {
@@ -466,6 +485,9 @@ func (m Model) reviewLoadCmd(start, end, nextStart int) tea.Cmd {
 				}
 				if reloading {
 					fresh.motion = compareReviewDocuments(previous, fresh.document)
+					if threadRels[fresh.workspaceRel] {
+						fresh.lineCarry = newLineCarry(previous.lines, fresh.document.lines)
+					}
 				}
 				pending[i] = fresh
 			})
@@ -618,6 +640,7 @@ func (m Model) handleReviewLoaded(msg reviewLoadedMsg) (tea.Model, tea.Cmd) {
 	}
 	files := append([]reviewFile(nil), m.review.files...)
 	followLanded := false
+	carries := map[string][]int{}
 	for _, file := range msg.files {
 		index, ok := m.review.fileByPath[file.workspaceRel]
 		if !ok || files[index].loadGen != file.loadGen || (files[index].loaded() && !files[index].reloading) {
@@ -631,6 +654,10 @@ func (m Model) handleReviewLoaded(msg reviewLoadedMsg) (tea.Model, tea.Cmd) {
 		file.reloading = false
 		motion := file.motion
 		file.motion = nil
+		if file.lineCarry != nil {
+			carries[file.workspaceRel] = file.lineCarry
+			file.lineCarry = nil
+		}
 		if motion != nil {
 			file.changeRow, file.hasChange = motion.firstChangedRow()
 		} else {
@@ -649,10 +676,16 @@ func (m Model) handleReviewLoaded(msg reviewLoadedMsg) (tea.Model, tea.Cmd) {
 	if followLanded {
 		m = m.landFollowPending()
 	}
-	if msg.nextStart < 0 {
-		return m, nil
+	var saves []tea.Cmd
+	for rel, carry := range carries {
+		var save tea.Cmd
+		m, save = m.carryReviewThreads(rel, carry)
+		saves = append(saves, save)
 	}
-	return m, m.reviewLoadBatchCmd(msg.nextStart)
+	if msg.nextStart < 0 {
+		return m, tea.Batch(saves...)
+	}
+	return m, tea.Batch(append(saves, m.reviewLoadBatchCmd(msg.nextStart))...)
 }
 
 // landFollowPending moves the view onto the arrival it was waiting to
@@ -701,6 +734,7 @@ func (m Model) selectReviewFile(index int) (Model, tea.Cmd) {
 	}
 	m.review.selection = listSelection{}.moved(index, len(m.review.files))
 	m.review.search = documentSearch{}
+	m.review.lineSelection = reviewLineSelection{}
 	file := m.review.files[m.review.selection.index]
 	m = m.unfoldReviewAncestors(file.workspaceRel)
 	m.review.position = rowCursor{}.anchoredAt(file.landingRow(), m.reviewSpanFor(file))
@@ -807,6 +841,9 @@ func (m Model) reviewFuzzyCandidates() []string {
 // exitReview leaves review mode for the mode it was entered from. Nothing
 // else changed underneath, so this is a pure state drop.
 func (m Model) exitReview() Model {
+	// A conversation left open keeps its draft for when the user is back
+	// (an edit session kept for later); the session's end releases it.
+	m = m.keepPaneDraft()
 	m.mode = m.review.previousMode
 	m.review = reviewState{gen: m.review.gen}
 	return m

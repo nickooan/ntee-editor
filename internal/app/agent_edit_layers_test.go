@@ -33,8 +33,8 @@ func stackedSessions(t *testing.T, policy string) (Model, string, *staging.Regis
 
 func TestApplyingAStackedSessionAsksAndWritesBoth(t *testing.T) {
 	m, root, registry, _ := stackedSessions(t, store.AgentEditPolicyReview)
-	next, cmd := m.Update(keyPress(tea.KeyEnter)) // Review edits
-	m = settleAgentEdits(next.(Model), cmd)
+	// The review opened straight from the edit view; Enter there would
+	// start a comment, so none is pressed.
 	if m.mode != modeReview || m.review.agentEdits != "B" {
 		t.Fatal("B's staged review is open")
 	}
@@ -49,7 +49,7 @@ func TestApplyingAStackedSessionAsksAndWritesBoth(t *testing.T) {
 	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "main.go builds on edit session A's edits, which aren't applied yet") {
 		t.Fatalf("the prompt says why:\n%s", plain)
 	}
-	next, cmd = m.Update(keyPress(tea.KeyEnter))
+	next, cmd := m.Update(keyPress(tea.KeyEnter))
 	m = settleAgentEdits(next.(Model), cmd)
 
 	if data, _ := os.ReadFile(filepath.Join(root, "main.go")); string(data) != "package main\n\nfunc main() {\n\tprintln(1)\n\tprintln(2)\n}\n" {

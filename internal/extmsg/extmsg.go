@@ -220,8 +220,8 @@ func Parse(text string) (Message, error) {
 	if !commandSeen {
 		return Message{}, errors.New("empty message — the first line must be a command (open, review)")
 	}
-	if message.Agent != "" && (message.SessionKind != SessionEdit || !slices.Contains([]string{CommandWrite, CommandReplace, CommandEnd, CommandStatus, CommandCheck}, message.Command)) {
-		return Message{}, errors.New(AgentOption + " goes with an edit session's write, replace, end, status or check")
+	if message.Agent != "" && (message.SessionKind != SessionEdit || !slices.Contains([]string{CommandWrite, CommandReplace, CommandEnd, CommandStatus, CommandCheck, CommandReply}, message.Command)) {
+		return Message{}, errors.New(AgentOption + " goes with an edit session's write, replace, end, status, check or reply")
 	}
 	if message.Expect != "" && (message.SessionKind != SessionEdit || message.Command != CommandWrite && message.Command != CommandReplace) {
 		return Message{}, errors.New(ExpectOption + " goes with an edit session's write or replace")
@@ -346,6 +346,19 @@ func Parse(text string) (Message, error) {
 		case len(message.Args) == 1 && message.Args[0] == SandboxDrop && len(message.Paths) > 0:
 			return Message{}, errors.New("sandbox drop takes no folders")
 		}
+	case CommandReply:
+		switch {
+		case message.SessionKind != SessionNone && message.SessionKind != SessionReview && message.SessionKind != SessionEdit:
+			return Message{}, errors.New("reply takes no " + message.SessionKind.Option() + " — only an optional " + ReviewSessionOption + "<id> or " + EditSessionOption + "<id>")
+		case len(message.Args) != 1 || !IsCommentID(message.Args[0]):
+			return Message{}, errors.New("reply takes one comment id (such as c3), then the answer after a " + LineNoteSeparator + " line")
+		case len(message.Paths) > 0:
+			return Message{}, errors.New("reply takes no paths — the comment id names the file and lines")
+		case !noteSeen:
+			return Message{}, errors.New("reply needs the answer after a " + LineNoteSeparator + " line")
+		case len(message.LineNote) > MaxCommentReplyBytes:
+			return Message{}, fmt.Errorf("answer is too long (max %d KiB) — keep it to a few short lines, and point the user to your terminal for more", MaxCommentReplyBytes>>10)
+		}
 	case CommandStatus, CommandDiscard:
 		if err := checkEditSessionCommand(message, noteSeen); err != nil {
 			return Message{}, err
@@ -354,7 +367,7 @@ func Parse(text string) (Message, error) {
 			return Message{}, errors.New(message.Command + " takes only the session option")
 		}
 	default:
-		return Message{}, fmt.Errorf("unknown command %q — use open, review, read, staged, end or wait (an edit session also takes write, replace, show, status, discard, sandbox, check and report)", message.Command)
+		return Message{}, fmt.Errorf("unknown command %q — use open, review, read, staged, reply, end or wait (an edit session also takes write, replace, show, status, discard, sandbox, check and report)", message.Command)
 	}
 	return message, nil
 }

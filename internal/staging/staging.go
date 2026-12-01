@@ -548,6 +548,13 @@ func (r *Registry) ForceEnd(session string) (record store.AgentEditSession, wait
 // request is logged until one of its agents edits or ends. reopened lists
 // the agents asked.
 func (r *Registry) RequestChanges(session string) (record store.AgentEditSession, reopened []string, err error) {
+	return r.RequestChangesFor(session, nil)
+}
+
+// RequestChangesFor is RequestChanges for the user's comments: the request
+// names the threads that asked (threadIDs), so the agents hear the comments
+// instead of being sent to their terminal.
+func (r *Registry) RequestChangesFor(session string, threadIDs []string) (record store.AgentEditSession, reopened []string, err error) {
 	set, ok := r.pendingSet(session)
 	if !ok {
 		return store.AgentEditSession{}, nil, r.noSession(session)
@@ -575,13 +582,34 @@ func (r *Registry) RequestChanges(session string) (record store.AgentEditSession
 	}
 	record.Agents = agents
 	record.AgentEndedAt, record.ReadyAt = time.Time{}, time.Time{}
-	record.ChangeRequests = append(slices.Clip(record.WithStoredDefaults().ChangeRequests), store.AgentEditChangeRequest{At: r.now()})
+	record.ChangeRequests = append(slices.Clip(record.WithStoredDefaults().ChangeRequests), store.AgentEditChangeRequest{At: r.now(), ThreadIDs: append([]string{}, threadIDs...)})
 	if err := r.log.SavePendingAgentEditFiles(record, nil); err != nil {
 		return store.AgentEditSession{}, nil, fmt.Errorf("cannot save the session: %w", err)
 	}
 	set.publish(record)
 	r.DropSandbox(session) // built from edits that are changing again
 	return record, reopened, nil
+}
+
+// SaveThreads stores the session's comment threads in its record, as the
+// editor holds them now.
+func (r *Registry) SaveThreads(session string, threads []store.ReviewThread) (store.AgentEditSession, error) {
+	set, ok := r.pendingSet(session)
+	if !ok {
+		return store.AgentEditSession{}, r.noSession(session)
+	}
+	set.saveMu.Lock()
+	defer set.saveMu.Unlock()
+	if set.applying {
+		return store.AgentEditSession{}, fmt.Errorf("edit session %s is being applied", session)
+	}
+	record := set.snapshot()
+	record.Threads = threads
+	if err := r.log.SavePendingAgentEditFiles(record, nil); err != nil {
+		return store.AgentEditSession{}, fmt.Errorf("cannot save the session's comments: %w", err)
+	}
+	set.publish(record)
+	return record, nil
 }
 
 // answerChangeRequest marks the open change request answered by agent's

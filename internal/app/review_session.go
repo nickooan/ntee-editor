@@ -256,7 +256,7 @@ func (m Model) reviewNoteHit(x, y int) (lineNoteBox, bool) {
 		return lineNoteBox{}, false
 	}
 	height := m.reviewRowsHeight()
-	box, ok := m.reviewNoteBox(file, max(3, m.width-m.sidebarWidth())-4, height)
+	box, ok := m.reviewNoteBox(file, m.mainPaneWidth()-4, height)
 	if !ok {
 		return box, false
 	}
@@ -322,21 +322,13 @@ func (m Model) quitReviewSession() (Model, tea.Cmd) {
 // session closes, whichever comes first. The write runs off the UI
 // goroutine; the returned cmd is nil when there is nothing to save.
 func (m Model) saveReviewSession(status store.ExternalStatus, note string) (Model, tea.Cmd) {
-	historyStore, settingsStore := m.external.historyStore, m.external.settingsStore
-	if m.session.kind != extmsg.SessionReview || m.session.saved || len(m.session.reviews) == 0 || historyStore == nil {
+	if m.session.kind != extmsg.SessionReview || m.session.saved || len(m.session.reviews) == 0 || m.external.historyStore == nil {
 		return m, nil
 	}
 	m.session.saved = true
-	record := m.reviewSessionRecord(status, note, time.Now())
-	return m, func() tea.Msg {
-		limit := store.DefaultExternalHistoryLimit
-		if settingsStore != nil {
-			if settings, err := settingsStore.LoadExternalSettings(); err == nil {
-				limit = settings.HistoryLimit
-			}
-		}
-		return externalStatusSavedMsg{err: historyStore.AppendExternal(record, limit)}
-	}
+	m.session.recordStatus, m.session.recordNote = status, note
+	// The same record comment threads wrote early, if any: one per session.
+	return m.writeReviewSessionRecord()
 }
 
 // reviewSessionRecord is the history record of the running review session:

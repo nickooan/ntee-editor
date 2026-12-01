@@ -19,8 +19,11 @@ func (m Model) sidebarWidth() int {
 // bar carries a second (hint) row. bodyHeight derives from it, so a new status
 // row must land here too (a pinned test guards the agreement).
 func (m Model) statusRowCount() int {
-	if m.mode == modeQuery {
+	switch {
+	case m.mode == modeQuery:
 		return 2
+	case m.mode == modeReview && m.review.comment.open && !m.review.comment.inPane:
+		return 1 + m.reviewCommentBarRows() // the bar's title row, then its text
 	}
 	return 1
 }
@@ -292,7 +295,7 @@ func (m Model) rowViewClickTarget(x, y int, position rowCursor, span rowSpan, gu
 	}
 
 	sidebar := m.sidebarWidth()
-	mainWidth := max(3, m.width-sidebar)
+	mainWidth := m.mainPaneWidth()
 	paneCol := x - (sidebar + 1)
 	if paneCol < 0 || paneCol >= mainWidth-2 {
 		return 0, 0, false

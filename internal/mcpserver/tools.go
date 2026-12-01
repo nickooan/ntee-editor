@@ -62,6 +62,8 @@ type toolArguments struct {
 	Commit         string   `json:"commit"`
 	PullRequest    string   `json:"pull_request"`
 	Base           string   `json:"base"`
+	Comment        string   `json:"comment"`
+	Text           string   `json:"text"`
 }
 
 type textContent struct {
@@ -379,6 +381,13 @@ func (tools *editTools) callEditor(ctx context.Context, name string, arguments t
 		tools.sessionReopened(session)
 		return textResult(changesRequestedText(session), false)
 	}
+	if name == toolWait && (extmsg.IsCommentsReply(line) || strings.HasPrefix(line, "ok waiting")) && strings.Contains(firstLine(line), extmsg.PhraseBackToEditing) {
+		// The user's comments reopened the session: it takes edits again.
+		tools.sessionReopened(session)
+	}
+	if name == toolWait && extmsg.IsCommentsReply(line) {
+		return textResult(commentsText(line, toolWait)+"\nedit session: "+session, false)
+	}
 	if overReply(line) {
 		tools.sessionOver(session)
 		if (name == toolReplace || name == toolWrite) && arguments.Session == "" && strings.Contains(line, extmsg.PhraseStartNewSession) {
@@ -503,6 +512,10 @@ func knownTool(name string) bool {
 
 var cliWaitHint = regexp.MustCompile(`run: ntee --msg --msg-edit-session \S+ wait`)
 
+var cliEndHint = regexp.MustCompile(`run: ntee --msg --msg-edit-session \S+ end`)
+
+var cliCommentReplyHint = regexp.MustCompile(`run: ntee --msg --msg-\S+-session \S+ --msg-note '<answer>' reply <comment id>`)
+
 var cliSandboxHint = regexp.MustCompile(`run: ntee --msg --msg-edit-session \S+ sandbox`)
 
 var cliReportHint = regexp.MustCompile(`run: ntee --msg --msg-edit-session \S+ --msg-note '<what happened>' report done\|blocked\|declined \[commit=<sha>\] \[pr=<url>\]`)
@@ -521,6 +534,8 @@ var hintsForTools = strings.NewReplacer(
 func forTools(reply string) string {
 	reply = cliReportHint.ReplaceAllString(reply, "call "+toolReport+" (result done, blocked or declined; commit or pull_request when you made one; a note saying what happened)")
 	reply = cliSandboxHint.ReplaceAllString(reply, "call "+toolSandbox)
+	reply = cliCommentReplyHint.ReplaceAllString(reply, "call "+toolCommentReply+" (comment, text)")
+	reply = cliEndHint.ReplaceAllString(reply, "call "+toolEnd)
 	return hintsForTools.Replace(cliWaitHint.ReplaceAllString(reply, "call "+toolWait))
 }
 

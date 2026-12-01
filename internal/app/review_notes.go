@@ -7,18 +7,27 @@ import (
 )
 
 // reviewNote is one of the agent's notes on a review file, keyed by the line
-// it sits on.
+// it sits on — or one of the user's comment threads (review_comments.go),
+// drawn by the same box.
 type reviewNote struct {
 	line    int // 1-based; 0 = the file's first change
 	overlay lineNoteOverlay
 	// contentHash is the file content the note was first shown with (0 = not
 	// shown yet); a later content makes it an earlier note.
 	contentHash uint64
+	// thread is the comment thread the note shows ("" = an agent's note),
+	// with its title ("c3 · L15–30") and state; an outdated thread's box
+	// shows only when the user steps to it.
+	thread      string
+	threadTitle string
+	threadState string
+	outdated    bool
 }
 
-// addReviewNote adds a request's note to the file: a note on a line that
-// already has one replaces it, any other is inserted in line order. The note
-// becomes the active one. A request without a note leaves the notes alone.
+// addReviewNote adds a request's note to the file: an agent note on a line
+// that already has one replaces it (a comment thread there stays), any
+// other is inserted in line order. The note becomes the active one. A
+// request without a note leaves the notes alone.
 func (m Model) addReviewNote(file reviewFile, request reviewRequest) reviewFile {
 	if request.note == "" {
 		return file
@@ -27,16 +36,16 @@ func (m Model) addReviewNote(file reviewFile, request reviewRequest) reviewFile 
 		line:    request.line,
 		overlay: newLineNote(request.workspaceRel, max(0, request.line-1), request.note, 0, m.cfg.Editor.TabWidth),
 	}
-	index, found := slices.BinarySearchFunc(file.notes, request.line, func(existing reviewNote, line int) int {
+	index, _ := slices.BinarySearchFunc(file.notes, request.line, func(existing reviewNote, line int) int {
 		return cmp.Compare(existing.line, line)
 	})
 	notes := slices.Clone(file.notes)
-	if found {
+	if index < len(notes) && notes[index].line == request.line && notes[index].thread == "" {
 		notes[index] = note
 	} else {
 		notes = slices.Insert(notes, index, note)
 	}
-	file.notes, file.activeNote = notes, index
+	file.notes, file.activeNote, file.revealOutdated = notes, index, false
 	return file
 }
 
@@ -59,31 +68,68 @@ func (file reviewFile) noteRow(note reviewNote) int {
 // noteIsEarlier reports whether the note was written against an earlier
 // content of the file: its line may no longer point at what it explains.
 func (file reviewFile) noteIsEarlier(note reviewNote) bool {
-	return note.contentHash != 0 && file.contentHash != 0 && note.contentHash != file.contentHash
+	return note.thread == "" && note.contentHash != 0 && file.contentHash != 0 && note.contentHash != file.contentHash
+}
+
+// diffNoteMark is what a gutter ◆ marks: an agent's note, a comment
+// thread, or an outdated thread.
+type diffNoteMark uint8
+
+const (
+	diffNoteMarkNone diffNoteMark = iota
+	diffNoteMarkNote
+	diffNoteMarkComment
+	diffNoteMarkOutdated
+)
+
+func (note reviewNote) mark() diffNoteMark {
+	switch {
+	case note.thread == "":
+		return diffNoteMarkNote
+	case note.outdated:
+		return diffNoteMarkOutdated
+	}
+	return diffNoteMarkComment
 }
 
 // noteMarkerRows are the diff rows of the notes not on screen, marked in the
-// gutter so the user sees there is more to step to.
-func (file reviewFile) noteMarkerRows() map[int]bool {
-	if len(file.notes) < 2 || len(file.document.rows) == 0 {
+// gutter so the user sees there is more to step to. An outdated thread's
+// box stays closed, so it keeps its mark even when active. A comment's mark
+// wins over a note's on a shared row.
+func (file reviewFile) noteMarkerRows() map[int]diffNoteMark {
+	if len(file.notes) == 0 || len(file.document.rows) == 0 {
 		return nil
 	}
-	rows := make(map[int]bool, len(file.notes)-1)
+	var rows map[int]diffNoteMark
 	active := min(file.activeNote, len(file.notes)-1)
 	for index, note := range file.notes {
-		if index != active {
-			rows[file.noteRow(note)] = true
+		if index == active && file.noteBoxShown(note) {
+			continue
 		}
+		if rows == nil {
+			rows = make(map[int]diffNoteMark, len(file.notes))
+		}
+		row := file.noteRow(note)
+		rows[row] = max(rows[row], note.mark())
 	}
 	return rows
 }
 
-// noteRequests are the file's notes as requests, to carry them onto the
-// listed copy of a file that was resent while its repo was resolving.
+// noteBoxShown reports whether the active note gets its box: an outdated
+// thread's only once the user stepped to it.
+func (file reviewFile) noteBoxShown(note reviewNote) bool {
+	return !note.outdated || file.revealOutdated
+}
+
+// noteRequests are the file's agent notes as requests, to carry them onto
+// the listed copy of a file that was resent while its repo was resolving
+// (thread notes are laid out from the session's threads instead).
 func (file reviewFile) noteRequests() []reviewRequest {
-	requests := make([]reviewRequest, len(file.notes))
-	for index, note := range file.notes {
-		requests[index] = reviewRequest{workspaceRel: file.workspaceRel, line: note.line, note: note.overlay.text}
+	requests := make([]reviewRequest, 0, len(file.notes))
+	for _, note := range file.notes {
+		if note.thread == "" {
+			requests = append(requests, reviewRequest{workspaceRel: file.workspaceRel, line: note.line, note: note.overlay.text})
+		}
 	}
 	return requests
 }
@@ -126,6 +172,7 @@ func (m Model) stepReviewNote(delta int) Model {
 	}
 	count := len(file.notes)
 	file.activeNote = (min(file.activeNote, count-1) + delta%count + count) % count
+	file.revealOutdated = true // stepping to an outdated thread opens it
 	files := slices.Clone(m.review.files)
 	files[min(m.review.selection.index, len(files)-1)] = file
 	m.review.files = files

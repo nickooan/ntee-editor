@@ -2,6 +2,7 @@ package staging
 
 import (
 	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	"github.com/nickooan/ntee-editor/internal/store"
+	"github.com/nickooan/ntee-editor/internal/treeclone"
 )
 
 // sandboxWorkspace is a workspace holding repos repoA (with node_modules),
@@ -198,17 +200,23 @@ func TestSandboxRefusals(t *testing.T) {
 	}
 }
 
-func TestTheFallbackCopySkipsGitAndStopsAtItsBudget(t *testing.T) {
-	_, root, _, _ := sandboxWorkspace(t)
-	target := filepath.Join(t.TempDir(), "copy")
-	budget := int64(1 << 20)
-	must(t, copyTree(filepath.Join(root, "repoA"), target, &budget))
-	if exists(filepath.Join(target, ".git")) || readFile(t, target, "node_modules/dep.js") != "module.exports = 1\n" {
-		t.Fatal("a plain copy skips .git and keeps the rest")
+func TestSandboxIsRefusedWhereClonesAreUnsupported(t *testing.T) {
+	registry, _, boxes, _ := sandboxWorkspace(t)
+	_, err := registry.Write("S", "", "repoA/a.go", "x\n")
+	must(t, err)
+	endAll(t, registry, "S", "")
+	previous := cloneSupported
+	t.Cleanup(func() { cloneSupported = previous })
+	cloneSupported = func(string, string) error {
+		return fmt.Errorf("%w: the project is on ext4", treeclone.ErrUnsupported)
 	}
-	small := int64(5)
-	if err := copyTree(filepath.Join(root, "repoA"), filepath.Join(t.TempDir(), "copy"), &small); !errors.Is(err, errTooLargeToCopy) {
-		t.Fatalf("past its budget the copy stops: %v", err)
+	_, err = registry.Sandbox("S", false, nil)
+	if !errors.Is(err, treeclone.ErrUnsupported) || !strings.Contains(err.Error(), "cannot build sandboxes") ||
+		!strings.Contains(err.Error(), "the project is on ext4") || !strings.Contains(err.Error(), "report the check as skip") {
+		t.Fatalf("an unsupported filesystem refuses the sandbox, saying why and what to report: %v", err)
+	}
+	if exists(filepath.Join(boxes, "S")) {
+		t.Fatal("a refused sandbox makes no box")
 	}
 }
 

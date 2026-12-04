@@ -51,6 +51,7 @@ type overlayKind int
 
 const (
 	overlayNone overlayKind = iota
+	overlayQuitConfirm
 	overlayChoice
 	overlayMessage
 	overlayFuzzy
@@ -65,6 +66,8 @@ const (
 // the finder that led to it.
 func (m Model) topOverlay() overlayKind {
 	switch {
+	case m.quitConfirm.open():
+		return overlayQuitConfirm
 	case m.choice.open():
 		return overlayChoice
 	case m.messageOverlay != "":
@@ -125,11 +128,14 @@ const wheelScrollLines = 3
 // release with no press of ours behind them — is intentionally ignored so a
 // trackpad swipe never moves the cursor or types anything.
 func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	if m.opMode.open {
+	// Only the top overlay takes the mouse: the op overlay when nothing is
+	// over it, and no clicks through a dialog (the quit question) above it.
+	switch m.topOverlay() {
+	case overlayNone:
+	case overlayOpCommands:
 		return m.handleOpMouse(msg)
-	}
-	// Overlays own their own navigation.
-	if m.overlayOpen() {
+	default:
+		// Overlays own their own navigation.
 		m.drag = mouseDrag{}
 		return m, nil
 	}

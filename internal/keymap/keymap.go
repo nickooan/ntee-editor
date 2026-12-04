@@ -256,13 +256,13 @@ var ambiguousChords = map[string]string{
 // ValidKey reports whether key may carry an action: a ctrl/alt chord, a
 // function key, or shift+tab. Plain and shift-only keys are refused because
 // binding one would break typing or navigation; ctrl+c stays the fixed quit
-// escape hatch.
+// escape hatch (it asks to quit, and a second press quits).
 func ValidKey(key string) error {
 	switch {
 	case key == "":
 		return fmt.Errorf("empty key")
 	case key == "ctrl+c":
-		return fmt.Errorf("ctrl+c is reserved (always quits)")
+		return fmt.Errorf("ctrl+c is reserved (it always asks to quit)")
 	case ambiguousChords[key] != "":
 		return fmt.Errorf("%s is indistinguishable from %s in most terminals", key, ambiguousChords[key])
 	case key == "shift+tab", isFunctionKey(strings.TrimPrefix(key, "shift+")):

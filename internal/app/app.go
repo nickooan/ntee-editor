@@ -152,6 +152,9 @@ type Model struct {
 	confirmRm    string
 	confirmRmDir bool
 	choice       choiceOverlay // the open modal decision box, if any
+	// quitConfirm asks before quitting, above every other overlay
+	// (quit_confirm.go).
+	quitConfirm choiceOverlay
 
 	// External messages (a per-project unix socket, Ctrl+T › external):
 	// the stores and socket status, the history view, and the request
@@ -1074,6 +1077,10 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case TerminationSignalMsg:
+		m.quitConfirm = choiceOverlay{}
+		return m.quit()
+
 	case lsp.NoticeMsg:
 		m.notice = msg.Text
 		return m, nil
@@ -1375,16 +1382,17 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 	case tea.KeyPressMsg:
 		m.lastInputAt = time.Now()
 		k := msg.String()
-		if k == "ctrl+c" {
-			return m.quit()
+		if m.isQuitChord(k) {
+			return m.askToQuit()
+		}
+		if m.quitConfirm.open() {
+			// Ahead of keybind capture too: the answer is not a new binding.
+			return m.handleQuitConfirmKey(k)
 		}
 		if m.keybindPicker.capturing {
 			// Ahead of every chord below, so any of them (quit included)
 			// can be captured as a new binding.
 			return m.captureKeybind(k)
-		}
-		if m.keys.Matches(keymap.Quit, k) {
-			return m.quit()
 		}
 		if m.splash {
 			// Any key skips the splash and is consumed — it must not leak
@@ -1476,7 +1484,7 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 // bars take the paste with newlines collapsed to spaces.
 func (m Model) handlePaste(text string) (tea.Model, tea.Cmd) {
 	switch m.topOverlay() {
-	case overlayMessage, overlayDefinitionPicker, overlayChoice:
+	case overlayMessage, overlayDefinitionPicker, overlayChoice, overlayQuitConfirm:
 		return m, nil
 	case overlayFuzzy:
 		m.fuzzyQuery += pasteLine(text)

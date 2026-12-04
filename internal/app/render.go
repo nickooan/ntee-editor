@@ -60,6 +60,8 @@ func (m Model) renderFramePieces() framePieces {
 	var mainBody string
 	overlay := m.topOverlay()
 	switch {
+	case overlay == overlayQuitConfirm:
+		mainBody = m.quitConfirm.render(mainWidth-4, bodyHeight-2)
 	case overlay == overlayChoice:
 		mainBody = m.choice.render(mainWidth-4, bodyHeight-2)
 	case overlay == overlayMessage:

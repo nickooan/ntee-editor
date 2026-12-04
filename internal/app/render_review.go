@@ -446,7 +446,7 @@ func (m Model) renderReviewStatus() string {
 		noteHint = "[/] note · "
 	}
 	repoHint := ""
-	if len(m.reviewRepos()) > 1 {
+	if m.reviewHasSeveralRepos() {
 		repoHint = "{/} repo · "
 	}
 	commentHint := ""

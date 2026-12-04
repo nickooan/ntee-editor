@@ -11,6 +11,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
@@ -360,8 +361,14 @@ type Model struct {
 	queryPrepared    []fuzzy.Prepared
 	corpusBuiltAt    time.Time
 	corpusRebuilding bool
-	corpusTruncated  bool               // the walk hit Tree.MaxIndexFiles — index is partial
-	pendingValidate  *store.CorpusIndex // warm-adopted index awaiting a background signature check
+	// corpusVerifiedAt is when a rebuild last found the signature unchanged
+	// and skipped the walk: it restarts the TTL without touching
+	// corpusBuiltAt, which memos key on as the corpus' identity.
+	corpusVerifiedAt time.Time
+	// corpusSignature is what the last full walk saw; nil forces a walk.
+	corpusSignature *corpusSignature
+	corpusTruncated bool               // the walk hit Tree.MaxIndexFiles — index is partial
+	pendingValidate *store.CorpusIndex // warm-adopted index awaiting a background signature check
 
 	// Opening splash: shown on a cold-cache start while the index builds in
 	// the background. Any key skips it; a minimum display avoids a flash.
@@ -380,6 +387,20 @@ type Model struct {
 	// hlRowsPending: some hlLines rows were marked or spliced plain since the
 	// last full rescan, so they are no complete highlight of hlHash's content.
 	hlRowsPending bool
+
+	// Background highlighting (highlight_async.go) for files past
+	// synchronousHighlightLimitBytes. highlightGeneration bumps with every
+	// request for hlLines, so only the latest lands there; a waiting request
+	// is replaced by a newer one, and one job runs at a time.
+	highlightGeneration        int
+	highlightStyleEpoch        int // bumped by a theme switch: older results are dropped
+	highlightDue               *highlightRequest
+	highlightSearchDue         *highlightRequest // for a search snapshot no hlLines request covers
+	highlightRunning           bool
+	highlightRunningKey        highlightKey
+	highlightRunningGeneration int
+	highlightResults           *highlightResultCache // shared by every Model copy
+	searchContentHash          string                // the hash of searchContent, for landing results there
 
 	// LSP diagnostics, keyed by root-relative path.
 	diags map[string][]lsp.Diagnostic
@@ -407,13 +428,17 @@ type Model struct {
 	// LSP autocomplete popup (edit mode). completionAll is the server's raw
 	// list; completionItems is it filtered by the identifier prefix under the
 	// cursor and sorted. completionStart is that identifier's start rune-column.
-	completionOpen      bool
-	completionAll       []lsp.CompletionItem
-	completionItems     []lsp.CompletionItem
-	completionIndex     int
-	completionStart     int
-	completionPending   bool // a request is in flight
-	completionDismissed bool // Esc'd — suppress auto-reopen until a word boundary
+	completionOpen  bool
+	completionAll   []lsp.CompletionItem
+	completionItems []lsp.CompletionItem
+	// completionSorted is completionAll sorted once per answer, with each
+	// item's lowercased filter key beside it (sortCompletions).
+	completionSorted          []lsp.CompletionItem
+	completionSortedLowerKeys []string
+	completionIndex           int
+	completionStart           int
+	completionPending         bool // a request is in flight
+	completionDismissed       bool // Esc'd — suppress auto-reopen until a word boundary
 
 	// Pinned signature row: typing "(" after a known function keeps a one-row
 	// overlay (label + signature) visible while the arguments are typed.
@@ -477,9 +502,15 @@ type grepState struct {
 	gen        int            // bumped per openGrep; drops stale loads
 	searchGen  int            // bumped per query change; tags ticks + results
 	resultsGen int            // searchGen of the displayed results
-	prevLines  []string       // selected file's lines, derived on demand
-	hlRel      string
-	hl         [][]view.HighlightSegment
+	// resultsCoverFiles is how many snapshot files the displayed results
+	// were searched over, so a loading batch scans only the files after it.
+	resultsCoverFiles int
+	// latestSearchGen mirrors searchGen for the scan goroutines, so a
+	// superseded scan stops. Shared by every Model copy.
+	latestSearchGen *atomic.Int64
+	prevLines       []string // selected file's lines, derived on demand
+	hlRel           string
+	hl              [][]view.HighlightSegment
 }
 
 func New(cfg config.Config, db store.Backend, root, notice string, reg lsp.Registry) Model {
@@ -488,26 +519,28 @@ func New(cfg config.Config, db store.Backend, root, notice string, reg lsp.Regis
 		reg = lsp.NewNoopRegistry()
 	}
 	m := Model{
-		threadSaves:     &threadSaveGate{},
-		cfg:             cfg,
-		lsp:             reg,
-		root:            root,
-		db:              db,
-		workspaceRoot:   root,
-		workspaceDB:     db,
-		workspaceIsRepo: filetree.IsGitRepo(root),
-		notice:          notice,
-		mode:            modeQuery,
-		copyClipboard:   clipboard.Copy,
-		openBrowser:     browser.Open,
-		searchMC:        &matchCache{},
-		previewMC:       &matchCache{},
-		reviewMC:        &matchCache{},
-		frames:          &frameCache{},
-		grepPreviewRC:   &regexCache{},
-		opStore:         store.NewMemoryOpCommands(),
-		lastInputAt:     time.Now(),
-		termFocused:     true,
+		threadSaves:      &threadSaveGate{},
+		cfg:              cfg,
+		lsp:              reg,
+		root:             root,
+		db:               db,
+		workspaceRoot:    root,
+		workspaceDB:      db,
+		workspaceIsRepo:  filetree.IsGitRepo(root),
+		notice:           notice,
+		mode:             modeQuery,
+		copyClipboard:    clipboard.Copy,
+		openBrowser:      browser.Open,
+		searchMC:         &matchCache{},
+		previewMC:        &matchCache{},
+		reviewMC:         &matchCache{},
+		frames:           &frameCache{},
+		grepPreviewRC:    &regexCache{},
+		grep:             grepState{latestSearchGen: &atomic.Int64{}},
+		highlightResults: &highlightResultCache{},
+		opStore:          store.NewMemoryOpCommands(),
+		lastInputAt:      time.Now(),
+		termFocused:      true,
 	}
 	var keymapWarnings []string
 	m.keys, keymapWarnings = keymap.Resolve(cfg.Keybinds)
@@ -564,6 +597,8 @@ func (m Model) enterRoot() Model {
 	m.fileScrollX, m.fileScrollY = 0, 0
 	m.fileLines, m.hlLines, m.hlRowsPending = nil, nil, false
 	m.hlPath, m.hlHash = "", ""
+	m = m.cancelHighlightRequest()
+	m.highlightSearchDue = nil
 	m.edit = newEditor("")
 	m.undoSeqs, m.undoCursor, m.snapDirty = nil, 0, false
 	m.tabs, m.tabActive = nil, 0
@@ -579,6 +614,8 @@ func (m Model) enterRoot() Model {
 	m.corpus, m.dirCorpus, m.queryPrepared = nil, nil, nil
 	m.corpusBuiltAt = time.Time{}
 	m.corpusRebuilding = false
+	m.corpusVerifiedAt = time.Time{}
+	m.corpusSignature = nil
 	m.corpusTruncated = false
 	m.pendingValidate = nil
 	m.mode = modeQuery
@@ -703,6 +740,9 @@ func (m Model) Init() tea.Cmd {
 	}
 	if m.splash {
 		cmds = append(cmds, splashTick())
+	}
+	if m.highlightDue != nil || m.highlightSearchDue != nil {
+		cmds = append(cmds, func() tea.Msg { return highlightKickMsg{} })
 	}
 	if m.agentEdits.ticking {
 		cmds = append(cmds, agentEditsTick()) // agents at work since an earlier run
@@ -866,6 +906,25 @@ func dirtySetChanged(previous, next map[string]bool) bool {
 // background rebuild. External file/dir changes surface within this window.
 const corpusTTL = 2 * time.Second
 
+// corpusSignature is the last full walk's stamps (directory and .gitignore
+// mtimes) plus the inputs that are not on disk. While a stat sweep finds the
+// stamps unchanged and the inputs equal, a new walk would return the same
+// corpus.
+type corpusSignature struct {
+	walk         filetree.CorpusWalk
+	ignore       []string
+	maxFiles     int
+	scannedRepos bool
+	repos        []string
+}
+
+// corpusUnchangedMsg reports a rebuild that found the signature unchanged and
+// skipped the walk.
+type corpusUnchangedMsg struct {
+	verifiedAt time.Time
+	rootGen    int
+}
+
 // corpusMsg delivers a freshly walked corpus (reloaded .gitignore, directory
 // signature, and truncation flag) from the background rebuild goroutine.
 type corpusMsg struct {
@@ -879,6 +938,7 @@ type corpusMsg struct {
 	truncated    bool
 	builtAt      time.Time
 	rootGen      int // the root the walk ran for; stale after a switch
+	signature    *corpusSignature
 }
 
 // ensureCorpus keeps m.corpus fresh without ever walking on the UI goroutine.
@@ -895,17 +955,27 @@ func (m Model) ensureCorpus() (Model, tea.Cmd) {
 		m.corpusRebuilding = true
 		return m, m.rebuildCorpusCmd()
 	}
-	if !m.corpusRebuilding && time.Since(m.corpusBuiltAt) > corpusTTL {
+	if !m.corpusRebuilding && time.Since(m.corpusFreshAt()) > corpusTTL {
 		m.corpusRebuilding = true
 		return m, m.rebuildCorpusCmd()
 	}
 	return m, nil
 }
 
+// corpusFreshAt is when the corpus was last known current: built, or found
+// unchanged by a signature check.
+func (m Model) corpusFreshAt() time.Time {
+	if m.corpusVerifiedAt.After(m.corpusBuiltAt) {
+		return m.corpusVerifiedAt
+	}
+	return m.corpusBuiltAt
+}
+
 // rebuildCorpusCmd walks the project off the UI goroutine and delivers a fresh
 // corpus via corpusMsg. .gitignore is reloaded so external edits to it re-filter
 // the corpus. Safe to run concurrently: dirCache is mutex-guarded and the
-// captured root/ignore are read-only.
+// captured root/ignore are read-only. When the last walk's signature still
+// holds, it delivers corpusUnchangedMsg instead of walking.
 func (m Model) rebuildCorpusCmd() tea.Cmd {
 	if m.onlyFile != "" {
 		return m.onlyFileCorpusCmd()
@@ -915,9 +985,20 @@ func (m Model) rebuildCorpusCmd() tea.Cmd {
 	maxFiles := m.cfg.Tree.MaxIndexFiles
 	// Only a walk of the workspace itself covers every nested repo.
 	scanRepos := !m.workspaceIsRepo && m.activeRepo == ""
+	previous := m.corpusSignature
+	if previous != nil && (!slices.Equal(previous.ignore, ignore) || previous.maxFiles != maxFiles || previous.scannedRepos != scanRepos) {
+		previous = nil
+	}
 	return func() tea.Msg {
-		gi := filetree.LoadGitignore(root)
-		files, dirMtimes, truncated := filetree.BuildAllEntries(root, ignore, gi, maxFiles)
+		if previous != nil && previous.walk.SignatureUnchanged(root) {
+			// The repo scan descends gitignored directories the signature
+			// does not cover, so it runs again (stats over cached listings).
+			if !scanRepos || slices.Equal(filetree.FindNestedGitRepos(root, ignore), previous.repos) {
+				return corpusUnchangedMsg{verifiedAt: time.Now(), rootGen: rootGen}
+			}
+		}
+		walk := filetree.WalkCorpus(root, ignore, maxFiles)
+		files, dirMtimes, truncated, gi := walk.Files, walk.DirMtimes, walk.Truncated, walk.Gitignore
 		dirs := filetree.DirsFromMtimes(dirMtimes)
 		var repos []string
 		if scanRepos {
@@ -925,6 +1006,7 @@ func (m Model) rebuildCorpusCmd() tea.Cmd {
 			// pass over cached listings, not a second disk walk.
 			repos = filetree.FindNestedGitRepos(root, ignore)
 		}
+		walk.Files = nil // the signature needs only the stamps
 		return corpusMsg{
 			files:        files,
 			dirs:         dirs,
@@ -936,6 +1018,7 @@ func (m Model) rebuildCorpusCmd() tea.Cmd {
 			truncated:    truncated,
 			builtAt:      time.Now(),
 			rootGen:      rootGen,
+			signature:    &corpusSignature{walk: walk, ignore: ignore, maxFiles: maxFiles, scannedRepos: scanRepos, repos: repos},
 		}
 	}
 }
@@ -958,6 +1041,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 		cmd = tea.Batch(cmd, gitStatusTick())
 	}
 	model, cmd = withStagedTopsCheck(model, cmd)
+	model, cmd = withHighlightJob(model, cmd)
 	return withInspectConnectionsTick(model, cmd)
 }
 
@@ -1044,6 +1128,7 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		m.gitignore = msg.gi
 		m.corpusBuiltAt = msg.builtAt
 		m.corpusRebuilding = false
+		m.corpusSignature = msg.signature
 		m.corpusTruncated = msg.truncated
 		m.invalidateTreeEntries()      // a fresh walk and .gitignore
 		m = m.refreshFuzzyCandidates() // an open finder tracks the fresh corpus
@@ -1061,6 +1146,14 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m, repoCmd = m.applyWorkspaceRepos(msg.repos)
 			return m, repoCmd
 		}
+		return m, nil
+
+	case corpusUnchangedMsg:
+		if msg.rootGen != m.rootGen {
+			return m, nil // switchRoot already cleared corpusRebuilding
+		}
+		m.corpusRebuilding = false
+		m.corpusVerifiedAt = msg.verifiedAt
 		return m, nil
 
 	case splashTickMsg:
@@ -1238,6 +1331,12 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case grepResultsMsg:
 		return m.handleGrepResults(msg)
+
+	case highlightReadyMsg:
+		return m.handleHighlightReady(msg)
+
+	case highlightKickMsg:
+		return m, nil // the Update hook starts the pending job
 
 	case grepPreviewMsg:
 		return m.handleGrepPreview(msg)
@@ -1630,21 +1729,23 @@ type frameCache struct {
 // says the tree changed (another process writing files in a non-git root).
 const treeEntriesMaxAge = time.Second
 
-// invalidateTreeEntries drops the tree and suggestion memos. Called when an
-// input of the tree changes: the root, the corpus or .gitignore, the git
-// dirty set, focus regained, or the user's own :touch/:mkdir/:rm.
+// invalidateTreeEntries drops the tree memo. Called when an input of the
+// tree changes: the root, the corpus or .gitignore, the git dirty set, focus
+// regained, or the user's own :touch/:mkdir/:rm. The suggestion memo keys on
+// treeBuilds, which the rebuild bumps only when the rows changed.
 func (m Model) invalidateTreeEntries() {
 	if m.frames != nil {
-		m.frames.treeOk, m.frames.sugOk = false, false
+		m.frames.treeOk = false
 	}
 }
 
 // treeEntries builds the sidebar: expansion is a pure function of the path
 // driving the sidebar (typed input, else the confirmed selection). The walk
 // (a stat per expanded directory plus gitignore matching per child) is
-// memoized per message via frameCache.
+// memoized via frameCache, keyed by the deepest expanded directory, so
+// typing a file name inside an open directory reuses the rows.
 func (m Model) treeEntries() []filetree.FileTreeEntry {
-	key := m.sidebarCommand()
+	key := filetree.ExpandedDirectoryKey(m.sidebarCommand())
 	f := m.frames
 	if f != nil && f.treeOk && f.treeKey == key && time.Since(f.treeBuiltAt) < treeEntriesMaxAge {
 		return f.entries
@@ -1657,7 +1758,7 @@ func (m Model) treeEntries() []filetree.FileTreeEntry {
 	}
 	entries := filetree.BuildFileTreeEntries(
 		m.root,
-		filetree.BuildExpandedDirectoryPaths(key),
+		filetree.BuildExpandedDirectoryPaths(key+"/"),
 		m.cfg.Tree.Ignore,
 		m.gitignore,
 		m.gitDirty,
@@ -1670,8 +1771,12 @@ func (f *frameCache) remember(key string, entries []filetree.FileTreeEntry) {
 	if f == nil {
 		return
 	}
+	// A rebuild that found the same rows (the max-age refresh, a git poll)
+	// keeps the build count, so the suggestion memo keyed on it survives.
+	if f.entries == nil || !slices.Equal(f.entries, entries) {
+		f.treeBuilds++
+	}
 	f.treeOk, f.treeKey, f.treeBuiltAt, f.entries = true, key, time.Now(), entries
-	f.treeBuilds++
 }
 
 // sidebarCommand is the path that drives directory EXPANSION.
@@ -1812,51 +1917,62 @@ func (m Model) showFile(rel string, f filetree.OpenViewFile, landing *jumpLandin
 
 // refreshFileHighlights rebuilds the line and highlight caches from the
 // current buffer (edit mode) or the opened file. Whole-buffer tokenization —
-// chroma is stateful across lines — so this runs at burst boundaries and file
-// events, never per keystroke.
+// chroma is stateful across lines — so this runs at file events (open, save,
+// Esc, undo), never per keystroke. A cached result lands at once, a small
+// file is tokenized here, and a larger one by the background job
+// (highlight_async.go), keeping meanwhile only rows that still spell their
+// line.
 func (m Model) refreshFileHighlights() Model {
 	if m.openFile == nil {
 		m.fileLines, m.hlLines, m.hlRowsPending = nil, nil, false
 		m.hlPath, m.hlHash = "", "" // a later reopen must not skip on the stale key
-		return m
+		return m.cancelHighlightRequest()
 	}
 	content := m.openFile.Content
-	// Search, diff-review, and conflict-solving modes always sit on top of a
-	// live edit session, so the buffer — not the on-disk snapshot — is the
-	// truth there too (conflict mode even mutates it in place). The inspection
-	// dashboard, the external-message history over it, and review mode only
-	// pause whatever mode they opened over.
-	md := m.mode
-	switch md {
-	case modeReview:
-		md = m.review.previousMode
-	case modeInspect, modeExternalHistory:
-		md = m.inspectPrevMode
-	}
+	tracksBuffer := m.highlightTracksBuffer()
 	var hash string
-	if md == modeEdit || md == modeSearch || md == modeSearchExec ||
-		md == modeDiff || md == modeConflict || md == modeOpenAPI ||
-		md == modeBlame || md == modeGraphQL {
+	if tracksBuffer {
 		content, hash = m.edit.contentHashed()
 	} else {
 		hash = store.ContentHash(content)
 	}
+	key := m.highlightKeyFor(hash)
 	// Identical content already highlighted (save right after a flushed burst,
-	// Esc with no edits, undo back to a rendered state): both caches are
-	// current, skip the whole-buffer re-tokenize.
-	if m.hlPath == m.openRel && m.hlHash == hash && !m.hlRowsPending {
+	// Esc with no edits, undo back to a rendered state), or on its way: skip
+	// the whole-buffer re-tokenize.
+	if m.hlPath == m.openRel && m.hlHash == hash && (!m.hlRowsPending || m.highlightPendingFor(key)) {
 		return m
 	}
+	previousRows, sameFile := m.hlLines, m.hlPath == m.openRel
 	m.fileLines = view.NormalizeLines(content)
 	m.hlHash = hash
 	m.hlPath = m.openRel
 	if kb := m.cfg.Editor.MaxHighlightKB; kb > 0 && len(content) > kb*1024 {
 		m.hlLines, m.hlRowsPending = nil, false // too big: render plain
-		return m
+		return m.cancelHighlightRequest()
 	}
-	m.hlLines = syntax.HighlightLines(m.openFile.FileName, content)
-	m.hlRowsPending = false
-	return m
+	if rows, ok := m.highlightResults.get(key); ok {
+		m.hlLines, m.hlRowsPending = rows, false
+		return m.cancelHighlightRequest()
+	}
+	if len(content) <= synchronousHighlightLimitBytes {
+		rows := tokenizeHighlights(m.openFile.FileName, content)
+		m.highlightResults.put(key, rows, len(content))
+		m.hlLines, m.hlRowsPending = rows, false
+		return m.cancelHighlightRequest()
+	}
+	lines := m.fileLines
+	if tracksBuffer {
+		lines = m.edit.lines
+	}
+	if sameFile {
+		m.hlLines = carriedHighlightRows(previousRows, lines)
+	} else {
+		// Another file's rows could spell a line ("}") in the wrong colors.
+		m.hlLines = make([][]view.HighlightSegment, len(lines))
+	}
+	m.hlRowsPending = true
+	return m.requestHighlight(key, content)
 }
 
 // invalidateHighlightCaches recomputes or clears every cached highlight
@@ -1864,10 +1980,13 @@ func (m Model) refreshFileHighlights() Model {
 // segStyles (render.go) needs no reset — it is keyed by color hex — and the
 // syntax package's entry cache is reset by SetStyle itself.
 func (m Model) invalidateHighlightCaches() Model {
+	m.highlightStyleEpoch++
+	m.highlightResults.clear()
+	m.highlightSearchDue = nil
 	m.hlHash = "" // content is unchanged but its colors are not: force the rescan
 	m = m.refreshFileHighlights()
 	if m.searchHl != nil && m.openFile != nil { // frozen at enterSearch
-		m.searchHl = syntax.HighlightLines(m.openFile.FileName, m.searchContent)
+		m = m.withSearchHighlights(m.searchContent, m.searchContentHash, m.searchHl)
 	}
 	m.grep.hlRel, m.grep.hl = "", nil // refreshGrepPreview recomputes on next selection
 	m.defPickPrevRel, m.defPickPrevLines, m.defPickPrevHl = "", nil, nil

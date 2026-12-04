@@ -22,33 +22,26 @@ func (m Model) stashDraftIfDirty() Model {
 	}
 	m = m.flushBurst() // the timeline head must equal the live buffer
 
-	// Collect the last draftMaxSteps undo steps up to the cursor, skipping
+	// Name the last draftMaxSteps undo steps up to the cursor, skipping
 	// index 0: that baseline is the on-disk content, re-seeded by
-	// beginEditSession on restore. Reading only the kept window matters —
-	// each SnapshotGet returns full file content, and this runs on every tab
-	// switch/open/quit.
-	var steps []store.DraftStep
+	// beginEditSession on restore. The snapshots themselves (full file
+	// content each) are read where the store saves the draft — off the UI
+	// goroutine when it queues its writes.
+	var stepSeqs []int64
 	if m.undoCursor >= 1 && m.undoCursor < len(m.undoSeqs) {
 		lo := max(1, m.undoCursor+1-draftMaxSteps)
-		for _, seq := range m.undoSeqs[lo : m.undoCursor+1] {
-			if snap, ok := m.db.SnapshotGet(seq); ok {
-				steps = append(steps, store.DraftStep{Kind: snap.Kind, Content: snap.Content})
-			}
-		}
+		stepSeqs = m.undoSeqs[lo : m.undoCursor+1]
 	}
-	content := m.edit.content()
-	if len(steps) == 0 || steps[len(steps)-1].Content != content {
-		steps = append(steps, store.DraftStep{Kind: "edit", Content: content})
-	}
-
-	_ = m.db.SaveDraft(store.Draft{
-		Path:    m.openRel,
-		Content: content,
-		Cx:      m.edit.cx,
-		Cy:      m.edit.cy,
-		ScrollY: m.fileScrollY,
-		Steps:   steps,
-		At:      time.Now().UnixMilli(),
+	_ = store.StashDraft(m.db, store.DraftStash{
+		Draft: store.Draft{
+			Path:    m.openRel,
+			Content: m.edit.contentJoined(),
+			Cx:      m.edit.cx,
+			Cy:      m.edit.cy,
+			ScrollY: m.fileScrollY,
+			At:      time.Now().UnixMilli(),
+		},
+		StepSeqs: stepSeqs,
 	})
 	m.draftSet[m.openRel] = true
 	return m
@@ -62,18 +55,21 @@ func (m Model) restoreDraft(d store.Draft) Model {
 	if cur, ok := m.db.SnapshotGet(m.undoSeqs[len(m.undoSeqs)-1]); ok {
 		head = cur.Content
 	}
-	for _, step := range d.Steps {
+	var headStep *store.DraftStep
+	for index, step := range d.Steps {
 		if step.Content == head {
 			continue // draft step equals the baseline — a no-op undo stop
 		}
 		seq := nextSeqAfter(m.nextSeq)
 		m.nextSeq = seq
 		_ = m.db.SnapshotPut(m.openRel, seq, step.Kind, step.Content)
-		if m.snapMeta != nil {
-			m.snapMeta[seq] = snapMetaEntry{hash: store.ContentHash(step.Content), kind: step.Kind}
-		}
 		m.undoSeqs = append(m.undoSeqs, seq)
-		head = step.Content
+		head, headStep = step.Content, &d.Steps[index]
+	}
+	// Only the head's meta is read before an undo or redo re-seeds it
+	// (checkpoint dedupes against the cursor's step), so hash that one alone.
+	if headStep != nil && m.snapMeta != nil {
+		m.snapMeta[m.undoSeqs[len(m.undoSeqs)-1]] = snapMetaEntry{hash: store.ContentHash(headStep.Content), kind: headStep.Kind}
 	}
 	m.undoCursor = len(m.undoSeqs) - 1
 

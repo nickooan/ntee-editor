@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 func mkfile(t *testing.T, root, rel string) {
@@ -136,5 +137,118 @@ func TestBuildAllEntriesReturnsDirSignature(t *testing.T) {
 	}
 	if _, ok := dirMtimes["sub"]; !ok {
 		t.Fatalf("sub dir missing from signature: %v", dirMtimes)
+	}
+}
+
+// bumpMtime moves a path's mtime well clear of the walk's stamp, so the test
+// does not depend on the filesystem's timestamp resolution.
+func bumpMtime(t *testing.T, path string) {
+	t.Helper()
+	later := time.Now().Add(time.Hour)
+	if err := os.Chtimes(path, later, later); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestWalkCorpusSignatureTracksDirectoriesAndGitignores(t *testing.T) {
+	root := t.TempDir()
+	mkfile(t, root, "main.go")
+	mkfile(t, root, "pkg/lib.go")
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "pkg", ".gitignore"), []byte("*.tmp\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	walk := WalkCorpus(root, nil, 0)
+	if len(walk.GitignoreMtimes) != 2 {
+		t.Fatalf("both .gitignore files are stamped: %v", walk.GitignoreMtimes)
+	}
+	if !walk.SignatureUnchanged(root) {
+		t.Fatal("a fresh walk's signature holds")
+	}
+
+	if err := os.WriteFile(filepath.Join(root, "main.go"), []byte("changed\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !walk.SignatureUnchanged(root) {
+		t.Fatal("editing a file's content does not change the corpus")
+	}
+
+	for _, changed := range []string{".gitignore", "pkg/.gitignore", "pkg"} {
+		walk := WalkCorpus(root, nil, 0)
+		bumpMtime(t, filepath.Join(root, changed))
+		if walk.SignatureUnchanged(root) {
+			t.Fatalf("a changed %s must force a walk", changed)
+		}
+	}
+
+	walk = WalkCorpus(root, nil, 0)
+	if err := os.Remove(filepath.Join(root, "pkg", ".gitignore")); err != nil {
+		t.Fatal(err)
+	}
+	if walk.SignatureUnchanged(root) {
+		t.Fatal("a removed .gitignore must force a walk")
+	}
+
+	if (CorpusWalk{Truncated: true, DirMtimes: map[string]int64{"": 1}}).SignatureUnchanged(root) {
+		t.Fatal("a truncated walk never reports unchanged")
+	}
+}
+
+func TestWalkCorpusMatchesBuildAllEntries(t *testing.T) {
+	root := t.TempDir()
+	mkfile(t, root, "a.go")
+	mkfile(t, root, "b.log")
+	mkfile(t, root, "dir/c.go")
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	files, dirMtimes, truncated := BuildAllEntries(root, nil, LoadGitignore(root), 0)
+	walk := WalkCorpus(root, nil, 0)
+	if !reflect.DeepEqual(walk.Files, files) || !reflect.DeepEqual(walk.DirMtimes, dirMtimes) || walk.Truncated != truncated {
+		t.Fatalf("WalkCorpus = %v %v, BuildAllEntries = %v %v", walk.Files, walk.DirMtimes, files, dirMtimes)
+	}
+}
+
+// benchmarkCorpusTree builds 1000 directories of 20 files each, with a root
+// .gitignore like a real project's.
+func benchmarkCorpusTree(b *testing.B) string {
+	b.Helper()
+	root := b.TempDir()
+	if err := os.WriteFile(filepath.Join(root, ".gitignore"), []byte(strings.Join(benchmarkGitignoreLines, "\n")), 0o644); err != nil {
+		b.Fatal(err)
+	}
+	for directory := range 1000 {
+		path := filepath.Join(root, fmt.Sprintf("module%02d", directory/50), fmt.Sprintf("pkg%03d", directory))
+		if err := os.MkdirAll(path, 0o755); err != nil {
+			b.Fatal(err)
+		}
+		for file := range 20 {
+			if err := os.WriteFile(filepath.Join(path, fmt.Sprintf("file%02d.go", file)), nil, 0o644); err != nil {
+				b.Fatal(err)
+			}
+		}
+	}
+	return root
+}
+
+func BenchmarkCorpusWalk(b *testing.B) {
+	root := benchmarkCorpusTree(b)
+	WalkCorpus(root, nil, 0) // warm the directory cache, as a rebuild finds it
+	b.ReportAllocs()
+	for b.Loop() {
+		WalkCorpus(root, nil, 0)
+	}
+}
+
+func BenchmarkCorpusSignatureCheck(b *testing.B) {
+	root := benchmarkCorpusTree(b)
+	walk := WalkCorpus(root, nil, 0)
+	b.ReportAllocs()
+	for b.Loop() {
+		if !walk.SignatureUnchanged(root) {
+			b.Fatal("unchanged tree")
+		}
 	}
 }

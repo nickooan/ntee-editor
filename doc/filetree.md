@@ -37,6 +37,8 @@ The files divide the work cleanly:
 
 `BuildAllEntries` is the corpus walk: every regular file's relative path, regardless of expansion, with hard-, soft-, and gitignored entries all excluded. It also returns a map of every visited directory's mtime — a signature callers can persist and stat-sweep later to decide whether the corpus is stale — plus a `truncated` flag when the `maxFiles` cap is hit.
 
+`WalkCorpus` is the same walk, but it loads the root `.gitignore` itself and returns a `CorpusWalk`, whose signature also records the mtime of every `.gitignore` it read. Editing one in place does not bump its directory's mtime, so those need their own stamps. `CorpusWalk.SignatureUnchanged` stat-sweeps both maps; when every stamp still matches, walking again would return the same files. A truncated walk never reports unchanged, because its signature does not cover the directories it never reached. The app's 2 s rebuild uses this check to skip the walk.
+
 `readDirectorySorted` is the walk's disk interface: it stats the directory, serves the cached listing when the mtime matches, and otherwise re-reads and re-sorts (directories first, then by name).
 
 `ClearDirCache` empties both caches so the next walk hits disk — the manual `:refresh` escape hatch for changes mtime comparison can't see (like a same-second external edit).
@@ -47,7 +49,7 @@ The files divide the work cleanly:
 
 `FindRepoRoot` walks up from a file to the nearest `.git` (bounded by the editor root); `FindProjectRoot` does the same for language-project markers (`go.mod`, `package.json`, `Cargo.toml`, …) so a language server in a monorepo scopes to the sub-project, not the whole repo. `FindNestedGitRepos` lists every directory under a workspace root that contains a `.git` entry (the root itself excluded), using the same cached listings as the tree — this is what Ctrl+W offers.
 
-`BuildExpandedDirectoryPaths` turns a typed command path into the set of directories to expand — every ancestor, plus the last segment when the path ends in `/`. `FindFileTreeMatchIndex` picks the entry a typed input refers to (exact full path beats exact name beats prefix beats substring — so a root-level `main.go` is not shadowed by an earlier nested `web/main.go`), and `ResolveHighlightedEntry` falls back to the nearest expanded ancestor directory when nothing matches.
+`BuildExpandedDirectoryPaths` turns a typed command path into the set of directories to expand — every ancestor, plus the last segment when the path ends in `/`. `ExpandedDirectoryKey` names that set by its deepest directory: every expanded directory is a prefix of it, so the app's tree memo keys on it. `FindFileTreeMatchIndex` picks the entry a typed input refers to (exact full path beats exact name beats prefix beats substring — so a root-level `main.go` is not shadowed by an earlier nested `web/main.go`), and `ResolveHighlightedEntry` falls back to the nearest expanded ancestor directory when nothing matches.
 
 `BuildFileTreeViewport` windows the entry list to the visible height, centering the highlighted row.
 
@@ -77,13 +79,13 @@ The files divide the work cleanly:
 
 `MatchState` is the chaining-friendly matcher (it walks the rules last→first and stops at the first that matches, since the last match wins): it distinguishes "no rule applied" from "matched, and here's the verdict," so a deeper `.gitignore`'s opinion only overrides when it actually has one. `Match` is the plain boolean wrapper.
 
-`compileGitRule` parses one line into a regexp-backed rule, and `globToRegexp` does the glob translation — `**` spans segments (with the trailing-slash collapse for `**/`), `*` stays within one segment, `?` is a single non-slash rune.
+`compileGitRule` parses one line into a rule, and `globToRegexp` does the glob translation — `**` spans segments (with the trailing-slash collapse for `**/`), `*` stays within one segment, `?` is a single non-slash rune. Matching runs once per entry in every walk, so `compileGitRule` gives each rule the cheapest test that is exactly equal to its regexp (`gitRuleKind`). An unanchored pattern without `**` can only match the basename, so a plain name is compared with `==`, `*.ext` and `prefix*` use a suffix or prefix check, and any other glob runs a short regexp on the basename (`compileBasenameRule`). Anchored plain paths (`/vendor`), plain directories followed by `/**`, and `**/name` also skip the full-path regexp. Every other rule keeps it. These shortcuts made matching about 200 times faster on a typical `.gitignore`. A test checks each rule kind against the old regexps, including paths that contain a newline (`.` in a regexp stops at one).
 
-*Plus small helpers: `LoadGitignore`, `CompileGitignore` — read/compile entry points; a nil `*Gitignore` matches nothing.*
+*Plus small helpers: `LoadGitignore`, `CompileGitignore` — read/compile entry points; a nil `*Gitignore` matches nothing; `gitRule.matches`, `hasGlobWildcard`.*
 
 ### gitstatus.go
 
-`GitDirtySet` shells out to `git status --porcelain -z --untracked-files=all` (via `gitcmd`, so it can't hang) and returns every dirty path *plus every ancestor directory* as a set — that pre-marking is what lets a collapsed directory render yellow with a plain O(1) lookup at walk time. `ok=false` means "not a repo or git failed"; callers treat it as feature-off. Run it off the UI goroutine.
+`GitDirtySet` shells out to `git --no-optional-locks status --porcelain -z --untracked-files=all` (via `gitcmd`, so it can't hang; `--no-optional-locks` keeps the 3 s poll from ever holding `index.lock`, which would make the user's or an agent's own commit fail) and returns every dirty path *plus every ancestor directory* as a set — that pre-marking is what lets a collapsed directory render yellow with a plain O(1) lookup at walk time. `ok=false` means "not a repo or git failed"; callers treat it as feature-off. Run it off the UI goroutine.
 
 `parsePorcelain` extracts repo-relative paths from the NUL-separated porcelain records, handling the extra origin-path record that rename/copy entries carry (both sides count as changes). It's a pure function, unit-tested without git. `markDirty` inserts one path and all its ancestors into the set. `MergeRepoDirty` runs `GitDirtySet` in each nested repo of a workspace and prefixes the paths so they match the workspace-rooted tree; ancestors above each repo are marked too. It runs each nested repo's `git status` in parallel (NumCPU at a time) and merges them in repo order.
 

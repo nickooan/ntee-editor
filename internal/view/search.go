@@ -49,13 +49,22 @@ func CreateMultilineSearchRegex(query string) *regexp.Regexp {
 
 // FindSearchMatches returns every match of query across content.
 func FindSearchMatches(content, query string) []SearchMatch {
+	if CreateSearchRegex(query) == nil {
+		return nil
+	}
+	return FindSearchMatchesInLines(strings.Split(content, "\n"), query)
+}
+
+// FindSearchMatchesInLines is FindSearchMatches over content already split on
+// "\n", for callers that keep the split lines.
+func FindSearchMatchesInLines(lines []string, query string) []SearchMatch {
 	re := CreateSearchRegex(query)
 	if re == nil {
 		return nil
 	}
 
 	var matches []SearchMatch
-	for lineIndex, line := range strings.Split(content, "\n") {
+	for lineIndex, line := range lines {
 		for _, loc := range re.FindAllStringIndex(line, -1) {
 			if loc[0] == loc[1] {
 				continue

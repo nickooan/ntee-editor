@@ -29,6 +29,17 @@ type matchCache struct {
 	linesFor string
 	linesOK  bool
 	lines    []string
+
+	// The search-exec replace preview, under the matches' key plus what the
+	// preview splices: rebuilding it copied every line and re-bucketed every
+	// surviving match on each frame.
+	previewOK          bool
+	previewFocused     int
+	previewAll         bool
+	previewReplacement string
+	previewLines       []string
+	previewSpans       map[int][][2]int
+	previewByLine      map[int][]view.LineMatch
 }
 
 // get returns the matches for (content, query), recomputing only when either
@@ -39,10 +50,29 @@ func (c *matchCache) get(content, query string) []view.SearchMatch {
 	}
 	if !c.ok || content != c.content || query != c.query {
 		c.content, c.query, c.ok = content, query, true
-		c.matches = view.FindSearchMatches(content, query)
-		c.byLineOK = false
+		c.matches = view.FindSearchMatchesInLines(c.splitLines(content), query)
+		c.byLineOK, c.previewOK = false, false
 	}
 	return c.matches
+}
+
+// replacePreview returns buildSearchPreview's lines and spans for
+// (content, query) with the surviving matches bucketed by line, rebuilt only
+// when the matches or the previewed replacement changed. Callers must not
+// mutate the results.
+func (c *matchCache) replacePreview(content, query string, focused int, all bool, replacement string) ([]string, map[int][][2]int, map[int][]view.LineMatch) {
+	if c == nil {
+		lines, spans, rest := buildSearchPreview(strings.Split(content, "\n"), view.FindSearchMatches(content, query), focused, all, replacement)
+		return lines, spans, view.BuildMatchesByLine(rest)
+	}
+	matches := c.get(content, query)
+	if !c.previewOK || c.previewFocused != focused || c.previewAll != all || c.previewReplacement != replacement {
+		var rest []view.SearchMatch
+		c.previewLines, c.previewSpans, rest = buildSearchPreview(c.splitLines(content), matches, focused, all, replacement)
+		c.previewByLine = view.BuildMatchesByLine(rest)
+		c.previewOK, c.previewFocused, c.previewAll, c.previewReplacement = true, focused, all, replacement
+	}
+	return c.previewLines, c.previewSpans, c.previewByLine
 }
 
 // matchesByLine returns the per-line buckets for (content, query), rebuilt at

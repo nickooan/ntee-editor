@@ -428,7 +428,10 @@ func (m Model) refreshFuzzy() Model {
 	if q := strings.ToLower(searchText); strings.HasSuffix(q, "/") {
 		kept := m.fuzzyMatches[:0]
 		for _, match := range m.fuzzyMatches {
-			if strings.ToLower(m.fuzzyCorpus[match.Index].Text) == q {
+			// Only a directory row ends in "/" like q: skip lowercasing
+			// (an allocation) for every file row.
+			text := m.fuzzyCorpus[match.Index].Text
+			if strings.HasSuffix(text, "/") && strings.ToLower(text) == q {
 				continue
 			}
 			kept = append(kept, match)

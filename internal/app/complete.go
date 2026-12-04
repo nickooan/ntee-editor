@@ -1,6 +1,7 @@
 package app
 
 import (
+	"slices"
 	"sort"
 	"strings"
 	"unicode"
@@ -97,36 +98,52 @@ func (m Model) handleCompletion(msg completionMsg) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	m.completionAll = msg.items
+	m.completionSorted, m.completionSortedLowerKeys = sortCompletions(msg.items)
 	m.completionOpen = true
 	return m.filterCompletions(), nil
 }
 
-// filterCompletions narrows completionAll to items whose FilterText/Label starts
-// with the identifier prefix under the cursor (case-insensitive), sorted by
-// SortText then Label. It closes the popup when nothing matches.
+// sortCompletions orders a server's items by SortText then Label (stable)
+// and lowercases each filter key, once per answer: filterCompletions runs on
+// every keystroke while the popup is open. Filtering keeps this order, and a
+// stable sort of a filtered subsequence equals the subsequence of the sorted
+// list, so the popup is ordered exactly as sorting per keystroke did.
+func sortCompletions(items []lsp.CompletionItem) ([]lsp.CompletionItem, []string) {
+	sorted := slices.Clone(items)
+	sort.SliceStable(sorted, func(i, j int) bool {
+		ki, kj := completionSortKey(sorted[i]), completionSortKey(sorted[j])
+		if ki != kj {
+			return ki < kj
+		}
+		return sorted[i].Label < sorted[j].Label
+	})
+	lowerKeys := make([]string, len(sorted))
+	for index, item := range sorted {
+		key := item.FilterText
+		if key == "" {
+			key = item.Label
+		}
+		lowerKeys[index] = strings.ToLower(key)
+	}
+	return sorted, lowerKeys
+}
+
+// filterCompletions narrows the server's items to those whose
+// FilterText/Label starts with the identifier prefix under the cursor
+// (case-insensitive), in sortCompletions' order. It closes the popup when
+// nothing matches.
 func (m Model) filterCompletions() Model {
 	line := m.edit.line()
 	start := identStart(line, m.edit.cx)
 	m.completionStart = start
 	prefix := strings.ToLower(string(line[start:input.Clamp(m.edit.cx, 0, len(line))]))
 
-	out := make([]lsp.CompletionItem, 0, len(m.completionAll))
-	for _, it := range m.completionAll {
-		key := it.FilterText
-		if key == "" {
-			key = it.Label
-		}
-		if strings.HasPrefix(strings.ToLower(key), prefix) {
-			out = append(out, it)
+	out := make([]lsp.CompletionItem, 0, len(m.completionSorted))
+	for index, item := range m.completionSorted {
+		if strings.HasPrefix(m.completionSortedLowerKeys[index], prefix) {
+			out = append(out, item)
 		}
 	}
-	sort.SliceStable(out, func(i, j int) bool {
-		ki, kj := completionSortKey(out[i]), completionSortKey(out[j])
-		if ki != kj {
-			return ki < kj
-		}
-		return out[i].Label < out[j].Label
-	})
 	m.completionItems = out
 	m.completionIndex = 0
 	if len(out) == 0 {

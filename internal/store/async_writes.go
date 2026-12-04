@@ -7,12 +7,14 @@ import "sync"
 const asyncWriteQueueSize = 64
 
 // AsyncWrites is a Backend whose heavy, frequent writes — undo snapshots
-// (the whole buffer, every typing burst) and the search corpus (up to 50k
+// (the whole buffer, every typing burst), drafts (up to 16 copies of a file,
+// on every switch away from unsaved edits) and the search corpus (up to 50k
 // paths) — are made by one writer goroutine, in the order they were asked
 // for, so the UI goroutine never marshals or writes them. Reads see every
-// write still queued: SnapshotGet answers from the queued snapshots, and the
-// reads that scan the db (LastSave, LoadCorpus, maintenance) wait for the
-// queue to drain first. Every other call passes straight through.
+// write still queued: SnapshotGet answers from the queued snapshots,
+// LoadDraft waits for its path's queued draft writes, and the reads that
+// scan the db (LastSave, LoadCorpus, maintenance) wait for the queue to
+// drain first. Every other call passes straight through.
 type AsyncWrites struct {
 	Backend
 	queue chan func()
@@ -22,6 +24,9 @@ type AsyncWrites struct {
 	pendingPuts    map[int64]pendingSnapshot
 	pendingDeletes map[int64]int // seq → deletes queued for it
 	putVersion     int64
+	// pendingDraftWrites counts the queued draft saves, stashes and deletes
+	// per path, so LoadDraft waits only when its own path has one.
+	pendingDraftWrites map[string]int
 }
 
 // pendingSnapshot is a queued SnapshotPut; version tells a re-put of the
@@ -40,6 +45,8 @@ func NewAsyncWrites(inner Backend) *AsyncWrites {
 		done:           make(chan struct{}),
 		pendingPuts:    map[int64]pendingSnapshot{},
 		pendingDeletes: map[int64]int{},
+
+		pendingDraftWrites: map[string]int{},
 	}
 	go writes.write()
 	return writes
@@ -122,6 +129,54 @@ func (w *AsyncWrites) SnapshotGet(seq int64) (Snapshot, bool) {
 		return Snapshot{}, false
 	}
 	return w.Backend.SnapshotGet(seq)
+}
+
+// StashDraft queues the stash. The writer reads its snapshots when it gets
+// to it: every snapshot write queued before is in the db by then, and none
+// queued after has run, so it reads exactly what the caller saw.
+func (w *AsyncWrites) StashDraft(stash DraftStash) error {
+	stash.StepSeqs = append([]int64(nil), stash.StepSeqs...)
+	w.enqueueDraftWrite(stash.Draft.Path, func() {
+		_ = w.Backend.SaveDraft(AssembleDraft(w.Backend.SnapshotGet, stash))
+	})
+	return nil
+}
+
+// SaveDraft and DeleteDraft are queued too, so they land in order with a
+// queued stash: a delete can never run before a stash queued ahead of it and
+// see the draft come back.
+func (w *AsyncWrites) SaveDraft(draft Draft) error {
+	w.enqueueDraftWrite(draft.Path, func() { _ = w.Backend.SaveDraft(draft) })
+	return nil
+}
+
+func (w *AsyncWrites) DeleteDraft(path string) error {
+	w.enqueueDraftWrite(path, func() { _ = w.Backend.DeleteDraft(path) })
+	return nil
+}
+
+func (w *AsyncWrites) LoadDraft(path string) (Draft, bool) {
+	w.mu.Lock()
+	pending := w.pendingDraftWrites[path] > 0
+	w.mu.Unlock()
+	if pending {
+		w.flush()
+	}
+	return w.Backend.LoadDraft(path)
+}
+
+func (w *AsyncWrites) enqueueDraftWrite(path string, run func()) {
+	w.mu.Lock()
+	w.pendingDraftWrites[path]++
+	w.mu.Unlock()
+	w.enqueue(func() {
+		run()
+		w.mu.Lock()
+		if w.pendingDraftWrites[path]--; w.pendingDraftWrites[path] <= 0 {
+			delete(w.pendingDraftWrites, path)
+		}
+		w.mu.Unlock()
+	})
 }
 
 func (w *AsyncWrites) LastSave(path string) (Snapshot, bool) {

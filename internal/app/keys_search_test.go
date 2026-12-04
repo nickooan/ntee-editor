@@ -8,7 +8,9 @@ import (
 	"testing"
 
 	tea "charm.land/bubbletea/v2"
+
 	"github.com/charmbracelet/x/ansi"
+	"github.com/nickooan/ntee-editor/internal/store"
 )
 
 // searchAnchorFixture opens an 80-line file ("line N" rows, with a needle on
@@ -82,15 +84,16 @@ func TestSearchReusesACompleteHighlightOfTheSameContent(t *testing.T) {
 	if m.hlLines == nil {
 		t.Fatal("fixture is highlighted")
 	}
-	reused := m.reusableHighlights(m.edit.contentJoined())
+	_, hash := m.edit.contentHashed()
+	reused := m.reusableHighlights(hash)
 	if len(reused) != len(m.hlLines) || &reused[0] == &m.hlLines[0] {
 		t.Fatal("search gets its own copy of the current highlight")
 	}
-	if m.reusableHighlights(m.edit.contentJoined()+"x") != nil {
+	if m.reusableHighlights(store.ContentHash(m.edit.contentJoined()+"x")) != nil {
 		t.Fatal("other content is tokenized afresh")
 	}
 	m = m.hlMarkLine(0)
-	if m.reusableHighlights(m.edit.contentJoined()) != nil {
+	if m.reusableHighlights(hash) != nil {
 		t.Fatal("a highlight with rows awaiting a rescan is not reused")
 	}
 	if m = m.refreshFileHighlights(); m.hlRowsPending {

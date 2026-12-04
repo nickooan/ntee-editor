@@ -101,11 +101,11 @@ func chainIgnored(chain []scopedGitignore, rel string, isDir bool) bool {
 // tree walk does not re-read or recompile regexes while a directory sits open.
 // Callers should invoke it only for directories whose listing actually contains
 // a .gitignore, so a directory without one costs no syscall here.
-func loadNestedGitignore(absDir string) *Gitignore {
+func loadNestedGitignore(absDir string) (*Gitignore, time.Time) {
 	p := filepath.Join(absDir, ".gitignore")
 	info, err := os.Stat(p)
 	if err != nil {
-		return nil
+		return nil, time.Time{}
 	}
 	mtime := info.ModTime()
 
@@ -113,12 +113,12 @@ func loadNestedGitignore(absDir string) *Gitignore {
 	cached, ok := gitignoreCache[p]
 	gitignoreCacheMu.Unlock()
 	if ok && cached.mtime.Equal(mtime) {
-		return cached.gi
+		return cached.gi, mtime
 	}
 
 	data, err := os.ReadFile(p)
 	if err != nil {
-		return nil
+		return nil, time.Time{}
 	}
 	gi := CompileGitignore(strings.Split(string(data), "\n"))
 
@@ -128,7 +128,7 @@ func loadNestedGitignore(absDir string) *Gitignore {
 	}
 	gitignoreCache[p] = cachedGitignore{mtime: mtime, gi: gi}
 	gitignoreCacheMu.Unlock()
-	return gi
+	return gi, mtime
 }
 
 // hasGitignore reports whether a directory listing contains a regular
@@ -148,14 +148,18 @@ func hasGitignore(children []dirChild) bool {
 // full-slice-expression append keeps sibling recursions from aliasing a shared
 // backing array, and allocates only at directories that actually have a
 // .gitignore. dirPath "" (the root) is skipped: the root matcher is seeded by
-// the caller from the passed-in gi.
-func extendChain(chain []scopedGitignore, dirPath, absDir string, children []dirChild) []scopedGitignore {
+// the caller from the passed-in gi. A non-nil gitignoreMtimes records the
+// mtime of each .gitignore the chain read, keyed by its root-relative path.
+func extendChain(chain []scopedGitignore, dirPath, absDir string, children []dirChild, gitignoreMtimes map[string]int64) []scopedGitignore {
 	if dirPath == "" || !hasGitignore(children) {
 		return chain
 	}
-	gi := loadNestedGitignore(absDir)
+	gi, mtime := loadNestedGitignore(absDir)
 	if gi == nil {
 		return chain
+	}
+	if gitignoreMtimes != nil {
+		gitignoreMtimes[dirPath+"/.gitignore"] = mtime.UnixNano()
 	}
 	return append(chain[:len(chain):len(chain)], scopedGitignore{dir: dirPath, gi: gi})
 }
@@ -432,7 +436,7 @@ func BuildFileTreeEntries(root string, expanded map[string]bool, ignore []string
 		if err != nil {
 			return
 		}
-		chain = extendChain(chain, dirPath, resolvedDir, children)
+		chain = extendChain(chain, dirPath, resolvedDir, children, nil)
 
 		for _, child := range children {
 			if hardIgnored(child.name, ignore) {
@@ -555,6 +559,58 @@ func BuildPathTreeEntries(paths []string, collapsed map[string]bool) []FileTreeE
 // reach the high teens).
 const maxScanDepth = 48
 
+// CorpusWalk is one WalkCorpus result: the corpus plus the signature that
+// tells a later SignatureUnchanged whether walking again would give the same
+// files.
+type CorpusWalk struct {
+	Files     []string
+	Gitignore *Gitignore // the root .gitignore the walk applied
+	// DirMtimes maps every visited directory (root = "") to its mtime in
+	// unix-nano. Adding, removing or renaming an entry bumps it.
+	DirMtimes map[string]int64
+	// GitignoreMtimes maps each .gitignore the walk read (root-relative) to
+	// its mtime: an edit in place does not bump its directory's mtime.
+	GitignoreMtimes map[string]int64
+	Truncated       bool
+}
+
+// WalkCorpus is BuildAllEntries with the root .gitignore loaded by the walk
+// itself, so its mtime lands in the signature too.
+func WalkCorpus(root string, ignore []string, maxFiles int) CorpusWalk {
+	gitignoreMtimes := map[string]int64{}
+	// Stat before reading: an edit landing between the two leaves an older
+	// stamp than the content, which the next check reports as changed.
+	if info, err := os.Stat(filepath.Join(root, ".gitignore")); err == nil {
+		gitignoreMtimes[".gitignore"] = info.ModTime().UnixNano()
+	}
+	gi := LoadGitignore(root)
+	files, dirMtimes, truncated := walkCorpus(root, ignore, gi, maxFiles, gitignoreMtimes)
+	return CorpusWalk{Files: files, Gitignore: gi, DirMtimes: dirMtimes, GitignoreMtimes: gitignoreMtimes, Truncated: truncated}
+}
+
+// SignatureUnchanged stat-sweeps the walk's directories and .gitignore files
+// and reports whether every stamp still matches — then a new walk would
+// produce the same files. A truncated walk is never reported unchanged: its
+// signature does not cover the directories it never reached.
+func (walk CorpusWalk) SignatureUnchanged(root string) bool {
+	if walk.Truncated || len(walk.DirMtimes) == 0 {
+		return false
+	}
+	for dir, mtime := range walk.DirMtimes {
+		info, err := os.Stat(filepath.Join(root, dir))
+		if err != nil || !info.IsDir() || info.ModTime().UnixNano() != mtime {
+			return false
+		}
+	}
+	for path, mtime := range walk.GitignoreMtimes {
+		info, err := os.Stat(filepath.Join(root, path))
+		if err != nil || info.ModTime().UnixNano() != mtime {
+			return false
+		}
+	}
+	return true
+}
+
 // BuildAllEntries walks the whole root regardless of expansion state and
 // returns every regular file's relative path. This is the fuzzy-search corpus:
 // matching must find entries inside collapsed directories, hence the full walk.
@@ -565,6 +621,10 @@ const maxScanDepth = 48
 // (root = "") to its mtime (unix-nano) — a signature callers can persist and
 // later stat-sweep to decide whether the corpus is still valid.
 func BuildAllEntries(root string, ignore []string, gi *Gitignore, maxFiles int) (files []string, dirMtimes map[string]int64, truncated bool) {
+	return walkCorpus(root, ignore, gi, maxFiles, nil)
+}
+
+func walkCorpus(root string, ignore []string, gi *Gitignore, maxFiles int, gitignoreMtimes map[string]int64) (files []string, dirMtimes map[string]int64, truncated bool) {
 	dirMtimes = map[string]int64{}
 	if root == "" {
 		return nil, dirMtimes, false
@@ -593,7 +653,7 @@ func BuildAllEntries(root string, ignore []string, gi *Gitignore, maxFiles int) 
 			return
 		}
 		dirMtimes[dirPath] = mtime.UnixNano()
-		chain = extendChain(chain, dirPath, resolvedDir, children)
+		chain = extendChain(chain, dirPath, resolvedDir, children, gitignoreMtimes)
 		for _, child := range children {
 			// Hard- and soft-ignored names (.git, config tree.ignore, node_modules)
 			// are both kept out of the search corpus.
@@ -703,21 +763,29 @@ func splitNonEmpty(s, sep string) []string {
 // the path ends in "/".
 func BuildExpandedDirectoryPaths(command string) map[string]bool {
 	out := map[string]bool{}
-	norm := strings.ReplaceAll(strings.TrimSpace(command), "\\", "/")
-	parts := splitNonEmpty(norm, "/")
-
-	depth := len(parts) - 1
-	if strings.HasSuffix(norm, "/") {
-		depth = len(parts)
-	}
-	if depth < 0 {
-		depth = 0
-	}
-
+	parts, depth := expandedDirectoryParts(command)
 	for i := 1; i <= depth; i++ {
 		out[strings.Join(parts[:i], "/")] = true
 	}
 	return out
+}
+
+// ExpandedDirectoryKey is the deepest directory BuildExpandedDirectoryPaths
+// expands for command ("" for none). Every expanded directory is a prefix of
+// it, so two commands with the same key expand the same tree.
+func ExpandedDirectoryKey(command string) string {
+	parts, depth := expandedDirectoryParts(command)
+	return strings.Join(parts[:depth], "/")
+}
+
+func expandedDirectoryParts(command string) (parts []string, depth int) {
+	norm := strings.ReplaceAll(strings.TrimSpace(command), "\\", "/")
+	parts = splitNonEmpty(norm, "/")
+	depth = len(parts) - 1
+	if strings.HasSuffix(norm, "/") {
+		depth = len(parts)
+	}
+	return parts, max(depth, 0)
 }
 
 // FindFileTreeMatchIndex returns the best match for input over

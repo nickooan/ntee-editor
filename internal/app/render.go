@@ -1019,9 +1019,7 @@ func (m Model) renderSearch(width, height int) string {
 	var pspans map[int][][2]int
 	if m.mode == modeSearchExec {
 		if all, repl, ok := m.searchExecPreview(); ok {
-			var rest []view.SearchMatch
-			lines, pspans, rest = buildSearchPreview(lines, matches, m.searchFocused, all, repl)
-			byLine = view.BuildMatchesByLine(rest)
+			lines, pspans, byLine = m.searchMC.replacePreview(m.searchContent, m.searchInput, m.searchFocused, all, repl)
 			focused = -1 // no surviving match is "focused" during preview
 		}
 	}

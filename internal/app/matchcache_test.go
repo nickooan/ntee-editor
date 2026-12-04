@@ -3,10 +3,14 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"reflect"
+	"strings"
 	"testing"
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+
+	"github.com/nickooan/ntee-editor/internal/view"
 )
 
 func TestMatchCacheMemoizes(t *testing.T) {
@@ -79,6 +83,75 @@ func TestTreeEntriesMemoizedUntilTheirInputsChange(t *testing.T) {
 	}
 }
 
+// TestTreeEntriesMemoKeyedByExpansion: typing a name inside an open
+// directory expands nothing new, so the rows are reused; typing "/" expands.
+func TestTreeEntriesMemoKeyedByExpansion(t *testing.T) {
+	m, root := newTestModel(t, nil)
+	must(t, os.MkdirAll(filepath.Join(root, "src", "inner"), 0o755))
+	must(t, os.WriteFile(filepath.Join(root, "src", "foo.go"), []byte("x"), 0o644))
+	must(t, os.WriteFile(filepath.Join(root, "src", "inner", "deep.go"), []byte("x"), 0o644))
+
+	m.command = "src/fo"
+	first := m.treeEntries()
+	m.command = "src/foo"
+	if second := m.treeEntries(); &first[0] != &second[0] {
+		t.Fatal("typing within src/ must reuse the rows")
+	}
+	m.command = "src/inner/"
+	expanded := m.treeEntries()
+	if &expanded[0] == &first[0] || len(expanded) <= len(first) {
+		t.Fatalf("typing / must expand inner: %d rows, was %d", len(expanded), len(first))
+	}
+}
+
+// TestUnchangedTreeRebuildKeepsSuggestionMemo: a rebuild that finds the same
+// rows (the max-age refresh) keeps treeBuilds, which the query-bar
+// suggestion memo keys on; a rebuild with new rows bumps it.
+func TestUnchangedTreeRebuildKeepsSuggestionMemo(t *testing.T) {
+	m, root := newTestModel(t, nil)
+	m.treeEntries()
+	builds := m.frames.treeBuilds
+	m.invalidateTreeEntries()
+	m.treeEntries()
+	if m.frames.treeBuilds != builds {
+		t.Fatal("identical rows must not bump treeBuilds")
+	}
+	must(t, os.WriteFile(filepath.Join(root, "new.go"), []byte("x"), 0o644))
+	m.invalidateTreeEntries()
+	m.treeEntries()
+	if m.frames.treeBuilds != builds+1 {
+		t.Fatal("new rows bump treeBuilds")
+	}
+}
+
+// TestReplacePreviewMemoized: the search-exec preview is built once per
+// (matches, focused, all, replacement) and equals the unmemoized build.
+func TestReplacePreviewMemoized(t *testing.T) {
+	content := "foo bar foo\nnone\nfoo\n"
+	cache := &matchCache{}
+	var unmemoized *matchCache
+	for _, all := range []bool{false, true} {
+		lines, spans, byLine := cache.replacePreview(content, "foo", 1, all, "X")
+		wantLines, wantSpans, wantByLine := unmemoized.replacePreview(content, "foo", 1, all, "X")
+		if !reflect.DeepEqual(lines, wantLines) || !reflect.DeepEqual(spans, wantSpans) || !reflect.DeepEqual(byLine, wantByLine) {
+			t.Fatalf("all=%v: memoized preview differs: %q %v %v", all, lines, spans, byLine)
+		}
+	}
+	first, _, _ := cache.replacePreview(content, "foo", 0, true, "X")
+	if again, _, _ := cache.replacePreview(content, "foo", 0, true, "X"); &again[0] != &first[0] {
+		t.Fatal("an unchanged preview is reused")
+	}
+	if changed, _, _ := cache.replacePreview(content, "foo", 0, true, "Y"); changed[0] != "Y bar Y" {
+		t.Fatalf("a new replacement rebuilds: %q", changed[0])
+	}
+	if focused, _, _ := cache.replacePreview(content, "foo", 2, false, "Y"); focused[2] != "Y" || focused[0] != "foo bar foo" {
+		t.Fatalf("a new focus rebuilds: %q", focused)
+	}
+	if fresh, _, _ := cache.replacePreview("foo\n", "foo", 0, true, "Y"); len(fresh) != 2 || fresh[0] != "Y" {
+		t.Fatalf("new content rebuilds: %q", fresh)
+	}
+}
+
 func TestRegexCacheMemoizes(t *testing.T) {
 	c := &regexCache{}
 	first := c.multiline("foo")
@@ -95,4 +168,25 @@ func TestRegexCacheMemoizes(t *testing.T) {
 	if re := nilCache.multiline("foo"); re == nil || !re.MatchString("foo") {
 		t.Fatal("nil cache should still compile")
 	}
+}
+
+// BenchmarkReplacePreviewFrame is one search-exec frame's preview work on a
+// 50k-line buffer: memoized (steady state) against a rebuild per frame.
+func BenchmarkReplacePreviewFrame(b *testing.B) {
+	content := strings.Repeat("value := compute(foo, bar) // foo\n", 50000)
+	b.Run("memoized", func(b *testing.B) {
+		cache := &matchCache{}
+		for b.Loop() {
+			cache.replacePreview(content, "foo", 3, false, "X")
+		}
+	})
+	b.Run("rebuilt", func(b *testing.B) {
+		// What renderSearch did on every frame before the memo.
+		cache := &matchCache{}
+		matches, lines := cache.get(content, "foo"), cache.splitLines(content)
+		for b.Loop() {
+			_, _, rest := buildSearchPreview(lines, matches, 3, false, "X")
+			view.BuildMatchesByLine(rest)
+		}
+	})
 }

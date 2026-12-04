@@ -1,6 +1,8 @@
 package app
 
 import (
+	"reflect"
+	"sort"
 	"strings"
 	"testing"
 
@@ -430,5 +432,45 @@ func TestSigOverlayRenders(t *testing.T) {
 	labelW, detW, originW, _ := completionLayout([]lsp.CompletionItem{it}, 1000)
 	if want := completionRow(it, labelW, detW, originW, true); !strings.Contains(frame, want) {
 		t.Fatal("pinned row should render in the selected-row style")
+	}
+}
+
+// TestFilterCompletionsMatchesSortingPerKeystroke: sorting once per answer
+// and filtering in that order gives the popup that filtering then sorting
+// on every keystroke gave, ties (equal SortText and Label) included.
+func TestFilterCompletionsMatchesSortingPerKeystroke(t *testing.T) {
+	items := []lsp.CompletionItem{
+		{Label: "Printf", SortText: "b"}, {Label: "print", SortText: "a"}, {Label: "Println", FilterText: "println"},
+		{Label: "pr", SortText: "b"}, {Label: "Print", SortText: "a", Detail: "first"}, {Label: "Print", SortText: "a", Detail: "second"},
+		{Label: "other"}, {Label: "PRINT", FilterText: "zz"},
+	}
+	m := Model{}
+	m.completionAll = items
+	m.completionSorted, m.completionSortedLowerKeys = sortCompletions(items)
+	for _, prefix := range []string{"", "p", "pr", "pri", "PRIN", "z", "x"} {
+		m.edit = newEditor(prefix)
+		m.edit.cy, m.edit.cx = 0, len([]rune(prefix))
+		got := m.filterCompletions().completionItems
+
+		want := []lsp.CompletionItem{}
+		for _, item := range items {
+			key := item.FilterText
+			if key == "" {
+				key = item.Label
+			}
+			if strings.HasPrefix(strings.ToLower(key), strings.ToLower(prefix)) {
+				want = append(want, item)
+			}
+		}
+		sort.SliceStable(want, func(i, j int) bool {
+			ki, kj := completionSortKey(want[i]), completionSortKey(want[j])
+			if ki != kj {
+				return ki < kj
+			}
+			return want[i].Label < want[j].Label
+		})
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("prefix %q: got %v, want %v", prefix, got, want)
+		}
 	}
 }

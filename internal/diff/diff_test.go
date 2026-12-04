@@ -2,6 +2,8 @@ package diff
 
 import (
 	"fmt"
+	"math/rand/v2"
+	"slices"
 	"testing"
 )
 
@@ -171,4 +173,144 @@ func TestLongestRisingInBPicksTheLongestOrderedRun(t *testing.T) {
 	if fmt.Sprint(got) != fmt.Sprint(want) {
 		t.Fatalf("longest run rising in b = %v, want %v", got, want)
 	}
+}
+
+// myersWithFullTrace is myers as it was before the trace kept only the live
+// diagonals: the oracle that pins the trimmed trace to the same scripts.
+func myersWithFullTrace(a, b []int, aOff, bOff int) []Op {
+	n, m := len(a), len(b)
+	// Fast paths: one side empty would still cost O(len²) in the D-loop.
+	if n == 0 {
+		out := make([]Op, 0, m)
+		for j := 0; j < m; j++ {
+			out = append(out, Op{Kind: Insert, BIdx: bOff + j})
+		}
+		return out
+	}
+	if m == 0 {
+		out := make([]Op, 0, n)
+		for i := 0; i < n; i++ {
+			out = append(out, Op{Kind: Delete, AIdx: aOff + i})
+		}
+		return out
+	}
+
+	if abs(n-m) > maxD {
+		return anchoredDiff(a, b, aOff, bOff) // more than maxD edits for certain
+	}
+	bound := min(n+m, maxD)
+	size := 2*bound + 1
+	v := make([]int, size) // furthest x per diagonal k, index k+bound
+	var trace [][]int
+	found, dFound := false, 0
+	for d := 0; d <= bound && !found; d++ {
+		for k := -d; k <= d; k += 2 {
+			var x int
+			if k == -d || (k != d && v[k-1+bound] < v[k+1+bound]) {
+				x = v[k+1+bound] // down: take an Insert
+			} else {
+				x = v[k-1+bound] + 1 // right: take a Delete
+			}
+			y := x - k
+			for x < n && y < m && a[x] == b[y] {
+				x++
+				y++
+			}
+			v[k+bound] = x
+			if x >= n && y >= m {
+				found, dFound = true, d
+			}
+		}
+		trace = append(trace, append([]int(nil), v...))
+	}
+	if !found {
+		return anchoredDiff(a, b, aOff, bOff) // bound exceeded: a big rewrite
+	}
+
+	// Backtrack from (n, m) through the per-D frontiers, emitting in reverse.
+	rev := make([]Op, 0, n+m)
+	x, y := n, m
+	for d := dFound; d > 0; d-- {
+		prev := trace[d-1]
+		k := x - y
+		var prevK int
+		if k == -d || (k != d && prev[k-1+bound] < prev[k+1+bound]) {
+			prevK = k + 1
+		} else {
+			prevK = k - 1
+		}
+		prevX := prev[prevK+bound]
+		prevY := prevX - prevK
+		for x > prevX && y > prevY { // the snake into this frontier
+			rev = append(rev, Op{Kind: Equal, AIdx: aOff + x - 1, BIdx: bOff + y - 1})
+			x--
+			y--
+		}
+		if x == prevX {
+			rev = append(rev, Op{Kind: Insert, BIdx: bOff + y - 1})
+			y--
+		} else {
+			rev = append(rev, Op{Kind: Delete, AIdx: aOff + x - 1})
+			x--
+		}
+	}
+	for x > 0 && y > 0 { // the d=0 leading snake
+		rev = append(rev, Op{Kind: Equal, AIdx: aOff + x - 1, BIdx: bOff + y - 1})
+		x--
+		y--
+	}
+	for i, j := 0, len(rev)-1; i < j; i, j = i+1, j-1 {
+		rev[i], rev[j] = rev[j], rev[i]
+	}
+	return rev
+}
+
+func TestMyersTrimmedTraceMatchesFullTrace(t *testing.T) {
+	random := rand.New(rand.NewPCG(1, 2))
+	sequence := func(length, alphabet int) []int {
+		out := make([]int, length)
+		for index := range out {
+			out[index] = random.IntN(alphabet)
+		}
+		return out
+	}
+	for trial := range 3000 {
+		alphabet := 2 + trial%9
+		a := sequence(random.IntN(60), alphabet)
+		b := sequence(random.IntN(60), alphabet)
+		if trial%3 == 0 { // mostly-equal sides, the common review shape
+			b = append(append(slices.Clone(a[:len(a)/2]), sequence(random.IntN(8), alphabet)...), a[len(a)/2:]...)
+		}
+		if got, want := myers(a, b, 3, 5), myersWithFullTrace(a, b, 3, 5); !slices.Equal(got, want) {
+			t.Fatalf("trial %d: a=%v b=%v\ntrimmed %v\nfull    %v", trial, a, b, got, want)
+		}
+	}
+}
+
+// BenchmarkMyersRewrite diffs a 3000-line file against a version with every
+// fifth line rewritten: a big but bounded Myers search.
+func BenchmarkMyersRewrite(b *testing.B) {
+	before := make([]string, 3000)
+	after := make([]string, 3000)
+	for index := range before {
+		before[index] = fmt.Sprintf("line %d", index)
+		after[index] = before[index]
+		if index%5 == 0 {
+			after[index] = fmt.Sprintf("rewritten %d", index)
+		}
+	}
+	ids := map[string]int{}
+	beforeIDs, afterIDs := internAll(ids, before), internAll(ids, after)
+	b.Run("trimmed trace", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			myers(beforeIDs, afterIDs, 0, 0)
+		}
+	})
+	b.Run("full trace", func(b *testing.B) {
+		b.ReportAllocs()
+		for b.Loop() {
+			myersWithFullTrace(beforeIDs, afterIDs, 0, 0)
+		}
+	})
 }

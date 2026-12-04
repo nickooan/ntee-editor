@@ -321,6 +321,7 @@ func (m Model) dropRemovedPath(rel string) Model {
 		m.openFile = nil
 		m.openRel = ""
 		m.fileLines, m.hlLines, m.hlRowsPending = nil, nil, false
+		m = m.cancelHighlightRequest()
 		m.edit = newEditor("")
 		m.mode = modeQuery
 	} else {

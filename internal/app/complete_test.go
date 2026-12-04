@@ -334,7 +334,8 @@ func TestSigBackspaceAdjustsDepth(t *testing.T) {
 	// A selection delete gives up on tracking.
 	m = pinTestModel(t)
 	m = key(m, typeRune('('))
-	m.edit.sel = &selRange{start: 0, end: 7}
+	m.edit.selection = charwiseSelection(textPosition{row: m.edit.cy, column: 0})
+	m.edit.cx = 7
 	m = key(m, keyPress(tea.KeyBackspace))
 	if m.sigPinned != nil {
 		t.Fatal("a selection delete must unpin")

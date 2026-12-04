@@ -31,6 +31,10 @@ func (c rowCursor) clampColumn(span rowSpan) rowCursor {
 	return c
 }
 
+func (c rowCursor) textPosition() textPosition {
+	return textPosition{row: c.row, column: c.column}
+}
+
 // moved moves the cursor by dy rows; the viewport follows at render time.
 func (c rowCursor) moved(dy int, span rowSpan) rowCursor {
 	if span.total == 0 {

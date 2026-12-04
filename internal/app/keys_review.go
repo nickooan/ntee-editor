@@ -24,9 +24,13 @@ func (m Model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if next, handled := m.handleReviewCommentingKey(k); handled {
 		return next, nil
 	}
-	// Any other key ends a selection: it would otherwise point at rows the
-	// key moved away from.
-	m.review.lineSelection = reviewLineSelection{}
+	// Esc clears a selection before it leaves anything; any other key ends
+	// one: it would otherwise point at rows the key moved away from.
+	if k == "esc" && m.review.textSelection.active {
+		m.review.textSelection = textSelection{}
+		return m, nil
+	}
+	m.review.textSelection = textSelection{}
 	switch {
 	case m.keys.Matches(keymap.Find, k):
 		if file, ok := m.selectedReviewFile(); ok && len(file.document.rows) > 0 {
@@ -122,7 +126,7 @@ func (m Model) handleReviewClick(x, y int) (Model, bool) {
 		return m, false
 	}
 	m = m.pauseAutoDrive()
-	m.review.position = m.review.position.clickedAt(row, column, span)
-	m.review.lineSelection = reviewLineSelection{}
+	m.review.position = m.review.position.pressedAt(row, column, span) // edge paging waits for the release
+	m.review.textSelection = textSelection{}
 	return m, true
 }

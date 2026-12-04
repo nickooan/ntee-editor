@@ -233,12 +233,12 @@ func TestLineNoteBoxStaysShortAndOffTheCursor(t *testing.T) {
 func TestShiftArrowsScrollATallNote(t *testing.T) {
 	m, _ := noteWorkspace(t)
 	m, _ = openWithNote(t, m, "long.go#L40", "short")
-	m.edit.selLineMode = true // an active line selection, which Shift+↓ extends
+	m.edit.selection = lineWiseSelection(m.edit.cy) // an active line selection, which Shift+↓ extends
 	m = key(m, shiftKey(tea.KeyDown))
-	if m.edit.cy != 40 || m.edit.sel == nil || m.lineNote.scroll != 0 {
+	if m.edit.cy != 40 || !m.edit.hasSelection() || m.lineNote.scroll != 0 {
 		t.Fatalf("a note that fits leaves Shift+↓ to the selection: cy=%d", m.edit.cy)
 	}
-	m.edit.selLineMode = false
+	m.edit.clearSelection()
 	m.mode = modeQuery // so the next open lands without the confirm dialog
 
 	var note []string
@@ -250,8 +250,8 @@ func TestShiftArrowsScrollATallNote(t *testing.T) {
 	cursor := m.edit.cy
 	m = key(m, shiftKey(tea.KeyDown))
 	m = key(m, shiftKey(tea.KeyDown))
-	if m.lineNote.scroll != 2 || m.edit.sel != nil || m.edit.cy != cursor {
-		t.Fatalf("Shift+↓ scrolls a tall note: scroll=%d sel=%v cy=%d", m.lineNote.scroll, m.edit.sel != nil, m.edit.cy)
+	if m.lineNote.scroll != 2 || m.edit.hasSelection() || m.edit.cy != cursor {
+		t.Fatalf("Shift+↓ scrolls a tall note: scroll=%d sel=%v cy=%d", m.lineNote.scroll, m.edit.hasSelection(), m.edit.cy)
 	}
 	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "note row 3") || strings.Contains(plain, "note row 2 ") {
 		t.Fatalf("the box shows from row 3:\n%s", plain)

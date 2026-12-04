@@ -33,7 +33,7 @@ func TestExecCopyCommand(t *testing.T) {
 	m.edit.cy, m.edit.cx = 0, 0
 	m = key(m, ctrlKey('a'))
 	m = key(m, ctrlKey('a'))
-	if !m.edit.selLineMode {
+	if !m.edit.selection.lineWise {
 		t.Fatal("expected line-mode selection after Ctrl+A twice")
 	}
 
@@ -42,7 +42,7 @@ func TestExecCopyCommand(t *testing.T) {
 	if m.mode != modeExec {
 		t.Fatalf("Ctrl+E should enter modeExec, got %v", m.mode)
 	}
-	if !m.edit.selLineMode || m.edit.cy != 0 {
+	if !m.edit.selection.lineWise || m.edit.cy != 0 {
 		t.Fatal("entering exec must leave the selection intact")
 	}
 
@@ -97,7 +97,7 @@ func TestExecEscRestoresModeKeepingSelection(t *testing.T) {
 	if m.mode != modeEdit {
 		t.Fatalf("Esc should restore edit mode, got %v", m.mode)
 	}
-	if m.edit.sel == nil {
+	if !m.edit.hasSelection() {
 		t.Fatal("Esc from exec must not clear the selection")
 	}
 }

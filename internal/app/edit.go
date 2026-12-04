@@ -11,8 +11,9 @@ import (
 )
 
 // Minimal multi-line editor state used by edit mode. Covers insert / delete /
-// newline / cursor movement / save, plus a single-line selection (used by the
-// progressive Ctrl+A select and selection-aware delete).
+// newline / cursor movement / save, plus a selection (the progressive Ctrl+A
+// select, Shift+↑/↓ line extension, a mouse drag) that typing and delete act
+// on.
 type editor struct {
 	lines []string
 	cx    int
@@ -25,22 +26,16 @@ type editor struct {
 	// setting dirty) or highlighting and snapshot dedupe go stale.
 	rev int
 
-	// sel, when non-nil, is a highlighted range [start,end) of rune columns on
-	// line cy. selLevel tracks how far the progressive Ctrl+A has expanded so
-	// repeated presses grow the range; selAnchor is the cursor column captured
-	// at the first press, so the expansion levels stay stable even though the
-	// cursor rides the selection end.
-	sel       *selRange
-	selLevel  int
-	selAnchor int
-
-	// selLineMode marks a whole-line (line-wise) selection: the selected lines
-	// are [min(selLineAnchor, cy), max(selLineAnchor, cy)] inclusive. It is
-	// entered by the whole-line level of the progressive Ctrl+A select and
-	// extended by Shift+↑/↓. sel still tracks the cursor line's span so the
-	// cursor-line highlight keeps drawing.
-	selLineMode   bool
-	selLineAnchor int
+	// selection is the active selection (text_selection.go); its moving end
+	// is the cursor. selLevel/selAnchor are the progressive Ctrl+A's
+	// bookkeeping: how far it has expanded, and the cursor column of its
+	// first press, so the levels stay stable while the cursor rides the
+	// selection end. selExpanding marks a selection Ctrl+A made — any other
+	// (a mouse drag) makes the next Ctrl+A start over.
+	selection    textSelection
+	selLevel     int
+	selAnchor    int
+	selExpanding bool
 
 	// contentJoined's and contentHashed's rev-keyed memo: burst boundaries
 	// need the joined buffer plus its hash (dedupe, snapshot write, LSP
@@ -54,7 +49,7 @@ type editor struct {
 	contentHash     string
 }
 
-// selRange is a half-open [start,end) span of rune columns on the cursor line.
+// selRange is a half-open [start,end) span of rune columns on one line.
 type selRange struct{ start, end int }
 
 func newEditor(content string) editor {
@@ -95,12 +90,32 @@ func (e *editor) clampCursor() {
 	e.cx = input.Clamp(e.cx, 0, len(e.line()))
 }
 
+func (e *editor) cursorPosition() textPosition { return textPosition{row: e.cy, column: e.cx} }
+
+func (e *editor) hasSelection() bool { return e.selection.active }
+
 // clearSelection drops any active selection and resets the Ctrl+A level.
 func (e *editor) clearSelection() {
-	e.sel = nil
+	e.selection = textSelection{}
 	e.selLevel = 0
-	e.selLineMode = false
-	e.selLineAnchor = 0
+	e.selExpanding = false
+}
+
+// selectTo moves the cursor to (row, column) with the selection running from
+// anchor to it — a mouse drag's selection.
+func (e *editor) selectTo(anchor textPosition, row, column int) {
+	e.cy = input.Clamp(row, 0, len(e.lines)-1)
+	e.cx = input.Clamp(column, 0, len(e.line()))
+	e.selection = draggedSelection(anchor, e.cursorPosition())
+	e.selLevel, e.selExpanding = 0, false
+}
+
+// lineText is line row, "" outside the buffer.
+func (e *editor) lineText(row int) string {
+	if row < 0 || row >= len(e.lines) {
+		return ""
+	}
+	return e.lines[row]
 }
 
 func (e *editor) insert(text string) {
@@ -180,52 +195,45 @@ func (e *editor) move(dx, dy int) {
 	e.cx = input.Clamp(e.cx+dx, 0, len(e.line()))
 }
 
-// selectedText returns the text of the active selection on the cursor line,
-// clamped like deleteSelection; "" when there is no selection.
+// selectedText returns the selected text when the selection sits on the
+// cursor line alone (the jump token); "" otherwise.
 func (e *editor) selectedText() string {
-	if e.sel == nil {
+	if !e.selection.active || !e.selection.singleRow(e.cursorPosition()) {
 		return ""
 	}
 	line := e.line()
-	s := input.Clamp(e.sel.start, 0, len(line))
-	end := input.Clamp(e.sel.end, 0, len(line))
-	if s > end {
-		s, end = end, s
-	}
-	return string(line[s:end])
+	span, _ := e.selection.columnsOn(e.cy, len(line), e.cursorPosition())
+	return string(line[span.start:span.end])
 }
 
-// deleteSelection removes the active selection's text on line cy (a whole-line
-// selection empties the line), moves the cursor to its start, and clears the
-// selection. Reports whether anything was selected.
+// deleteSelection removes the selected text — a line-wise selection leaves
+// one empty line in place of its lines — moves the cursor to where it
+// started, and clears the selection. Reports whether anything was selected.
 func (e *editor) deleteSelection() bool {
-	if e.selLineMode {
-		lo, hi := e.selLineAnchor, e.cy
-		if lo > hi {
-			lo, hi = hi, lo
-		}
-		lo = input.Clamp(lo, 0, len(e.lines)-1)
-		hi = input.Clamp(hi, 0, len(e.lines)-1)
-		rest := append([]string{""}, e.lines[hi+1:]...)
-		e.lines = append(e.lines[:lo], rest...)
-		e.cy = lo
-		e.cx = 0
-		e.clearSelection()
-		e.dirty = true
-		e.rev++
-		return true
-	}
-	if e.sel == nil {
+	if !e.selection.active {
 		return false
 	}
-	line := e.line()
-	s := input.Clamp(e.sel.start, 0, len(line))
-	end := input.Clamp(e.sel.end, 0, len(line))
-	if s > end {
-		s, end = end, s
+	cursor := e.cursorPosition()
+	last := len(e.lines) - 1
+	if e.selection.lineWise {
+		firstRow, lastRow := e.selection.rows(cursor)
+		firstRow, lastRow = input.Clamp(firstRow, 0, last), input.Clamp(lastRow, 0, last)
+		rest := append([]string{""}, e.lines[lastRow+1:]...)
+		e.lines = append(e.lines[:firstRow], rest...)
+		e.cy, e.cx = firstRow, 0
+	} else {
+		from, to := e.selection.bounds(cursor)
+		from.row, to.row = input.Clamp(from.row, 0, last), input.Clamp(to.row, 0, last)
+		head, tail := []rune(e.lines[from.row]), []rune(e.lines[to.row])
+		start := input.Clamp(from.column, 0, len(head))
+		end := input.Clamp(to.column, 0, len(tail))
+		if from.row == to.row {
+			end = max(start, end)
+		}
+		e.lines[from.row] = string(head[:start]) + string(tail[end:])
+		e.lines = slices.Delete(e.lines, from.row+1, to.row+1)
+		e.cy, e.cx = from.row, start
 	}
-	e.lines[e.cy] = string(line[:s]) + string(line[end:])
-	e.cx = s
 	e.clearSelection()
 	e.dirty = true
 	e.rev++
@@ -239,7 +247,8 @@ func (e *editor) deleteSelection() bool {
 // no-op.
 func (e *editor) expandSelection() {
 	line := e.line()
-	if e.sel == nil {
+	if !e.selection.active || !e.selExpanding {
+		e.clearSelection()
 		e.selAnchor = input.Clamp(e.cx, 0, len(line))
 	}
 	// Levels are computed from the stable anchor, not the moving cursor, so
@@ -251,7 +260,7 @@ func (e *editor) expandSelection() {
 	if len(cands) == 0 {
 		return
 	}
-	if e.sel == nil {
+	if !e.selExpanding {
 		e.selLevel = 0
 	} else if e.selLevel < len(cands)-1 {
 		e.selLevel++
@@ -260,15 +269,14 @@ func (e *editor) expandSelection() {
 		e.selLevel = len(cands) - 1
 	}
 	sel := cands[e.selLevel]
-	e.sel = &sel
+	e.selExpanding = true
 	e.cx = sel.end // cursor rides the end of the selection
 	// Reaching the whole-line span latches line-wise mode so Shift+↑/↓ can
 	// extend it across lines.
 	if sel.start == 0 && sel.end == len(line) {
-		e.selLineMode = true
-		e.selLineAnchor = e.cy
+		e.selection = lineWiseSelection(e.cy)
 	} else {
-		e.selLineMode = false
+		e.selection = charwiseSelection(textPosition{row: e.cy, column: sel.start})
 	}
 }
 
@@ -276,42 +284,17 @@ func (e *editor) expandSelection() {
 // cursor riding the moving end. It is a no-op unless a line-wise selection is
 // already active (entered via the whole-line level of Ctrl+A).
 func (e *editor) extendLineSelection(dy int) {
-	if !e.selLineMode {
+	if !e.selection.active || !e.selection.lineWise {
 		return
 	}
 	e.cy = input.Clamp(e.cy+dy, 0, len(e.lines)-1)
-	line := e.line()
-	e.sel = &selRange{0, len(line)}
-	e.cx = len(line)
+	e.cx = len(e.line())
 }
 
-// inLineSelection reports whether line i falls within an active line-wise
-// selection (used by rendering to highlight the whole range).
-func (e *editor) inLineSelection(i int) bool {
-	if !e.selLineMode {
-		return false
-	}
-	lo, hi := e.selLineAnchor, e.cy
-	if lo > hi {
-		lo, hi = hi, lo
-	}
-	return i >= lo && i <= hi
-}
-
-// selectionText returns the text to copy: the whole selected lines
-// (newline-joined with a trailing newline) in line-wise mode, else the
-// single-line selection.
+// selectionText returns the text to copy: the exact selected characters, or
+// the whole selected lines with a trailing newline for a line-wise selection.
 func (e *editor) selectionText() string {
-	if e.selLineMode {
-		lo, hi := e.selLineAnchor, e.cy
-		if lo > hi {
-			lo, hi = hi, lo
-		}
-		lo = input.Clamp(lo, 0, len(e.lines)-1)
-		hi = input.Clamp(hi, 0, len(e.lines)-1)
-		return strings.Join(e.lines[lo:hi+1], "\n") + "\n"
-	}
-	return e.selectedText()
+	return e.selection.text(e.cursorPosition(), e.lineText)
 }
 
 func isEditSpace(r rune) bool { return r == ' ' || r == '\t' }

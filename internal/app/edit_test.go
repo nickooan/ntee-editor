@@ -42,7 +42,7 @@ func TestProgressiveSelectionWordThenLine(t *testing.T) {
 	e := newEditor("foo bar baz")
 	e.cx = 5 // inside "bar"
 	e.expandSelection()
-	if e.sel == nil || e.selectedText() != "bar" {
+	if !e.hasSelection() || e.selectedText() != "bar" {
 		t.Fatalf("first press should select word, got %q", e.selectedText())
 	}
 	e.expandSelection()
@@ -63,7 +63,7 @@ func TestSelectionDeleteAndReplace(t *testing.T) {
 	if e.content() != "foo qux baz" {
 		t.Fatalf("replace: %q", e.content())
 	}
-	if e.sel != nil {
+	if e.hasSelection() {
 		t.Fatal("selection should clear after replace")
 	}
 }
@@ -72,11 +72,11 @@ func TestWordSelectionIsNotLineMode(t *testing.T) {
 	e := newEditor("foo bar baz")
 	e.cx = 5
 	e.expandSelection() // "bar" — a word, not the whole line
-	if e.selLineMode {
+	if e.selection.lineWise {
 		t.Fatal("word selection must not be line mode")
 	}
 	e.expandSelection() // whole line
-	if !e.selLineMode {
+	if !e.selection.lineWise {
 		t.Fatal("whole-line selection must be line mode")
 	}
 }
@@ -86,8 +86,8 @@ func TestLineSelectionExtendAndText(t *testing.T) {
 	e.cy, e.cx = 1, 0
 	e.expandSelection() // "two" fills its line → line mode
 	e.expandSelection() // idempotent at line level
-	if !e.selLineMode || e.selLineAnchor != 1 {
-		t.Fatalf("line mode should latch: mode=%v anchor=%d", e.selLineMode, e.selLineAnchor)
+	if !e.selection.lineWise || e.selection.anchor.row != 1 {
+		t.Fatalf("line mode should latch: %+v", e.selection)
 	}
 	if e.selectionText() != "two\n" {
 		t.Fatalf("single-line line selection: %q", e.selectionText())
@@ -107,8 +107,8 @@ func TestLineSelectionExtendAndText(t *testing.T) {
 	if e.selectionText() != "two\nthree\n" {
 		t.Fatalf("shrink: %q", e.selectionText())
 	}
-	if !e.inLineSelection(1) || !e.inLineSelection(2) || e.inLineSelection(0) || e.inLineSelection(3) {
-		t.Fatal("inLineSelection range wrong")
+	if from, to := e.selection.rows(e.cursorPosition()); from != 1 || to != 2 {
+		t.Fatalf("line selection rows = %d..%d, want 1..2", from, to)
 	}
 }
 
@@ -142,8 +142,8 @@ func TestLineSelectionDelete(t *testing.T) {
 	if e.content() != "one\n\nfour" {
 		t.Fatalf("line delete: %q", e.content())
 	}
-	if e.cy != 1 || e.cx != 0 || e.selLineMode {
-		t.Fatalf("after delete cy=%d cx=%d lineMode=%v", e.cy, e.cx, e.selLineMode)
+	if e.cy != 1 || e.cx != 0 || e.hasSelection() {
+		t.Fatalf("after delete cy=%d cx=%d selection=%+v", e.cy, e.cx, e.selection)
 	}
 }
 
@@ -226,5 +226,37 @@ func TestContentJoinedSkipsTheHashUntilAsked(t *testing.T) {
 	}
 	if _, hash := e.contentHashed(); hash != store.ContentHash("z\nb") {
 		t.Fatal("and hashes the new content when asked")
+	}
+}
+
+func TestSpanSelectionTextAndDelete(t *testing.T) {
+	e := newEditor("abcdef\nghi\njklmn")
+	e.selectTo(textPosition{row: 0, column: 2}, 2, 3)
+	if e.selectionText() != "cdef\nghi\njkl" {
+		t.Fatalf("span text: %q", e.selectionText())
+	}
+	if e.selectedText() != "" {
+		t.Fatal("the jump token is single-line only")
+	}
+	if !e.deleteSelection() || e.content() != "abmn" || e.cy != 0 || e.cx != 2 || e.hasSelection() {
+		t.Fatalf("span delete: %q at (%d,%d) selection=%+v", e.content(), e.cy, e.cx, e.selection)
+	}
+}
+
+func TestTypingReplacesASpanSelection(t *testing.T) {
+	e := newEditor("abcdef\nghi\njklmn")
+	e.selectTo(textPosition{row: 2, column: 3}, 0, 2) // dragged upward
+	e.insert("X")
+	if e.content() != "abXmn" || e.cx != 3 {
+		t.Fatalf("typing over a span: %q cx=%d", e.content(), e.cx)
+	}
+}
+
+func TestCtrlAAfterADragStartsOver(t *testing.T) {
+	e := newEditor("foo bar\nbaz qux")
+	e.selectTo(textPosition{row: 0, column: 1}, 1, 5)
+	e.expandSelection()
+	if e.selection.anchor.row != 1 || e.selectedText() != "qux" {
+		t.Fatalf("Ctrl+A after a drag selects the word under the cursor: %+v %q", e.selection, e.selectedText())
 	}
 }

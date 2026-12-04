@@ -178,7 +178,7 @@ func (m Model) renderReview(width, height int) string {
 				focused: m.review.search.focused,
 			}
 		}
-		marks := diffRowMarks{notes: file.noteMarkerRows(), selection: m.review.lineSelection.diffMarks(m.review.position.row)}
+		marks := diffRowMarks{notes: file.noteMarkerRows(), selection: m.review.textSelection}
 		body = renderDiffDocument(file.document, m.review.position, search, marks, m.reviewCodeFrame(file), width, rowsHeight, m.tabWidthFor(file.workspaceRel))
 		body = m.withReviewNote(file, body, width, rowsHeight)
 	}
@@ -346,8 +346,8 @@ func (m Model) reviewNoteBox(file reviewFile, width, height int) (lineNoteBox, b
 	// The box keeps the cursor clear, and the whole selection while there
 	// is one.
 	clearFrom, clearTo := m.review.position.row, m.review.position.row
-	if m.review.lineSelection.active {
-		clearFrom, clearTo = m.review.lineSelection.rows(m.review.position.row)
+	if m.review.textSelection.active {
+		clearFrom, clearTo = m.review.textSelection.rows(m.review.position.textPosition())
 	}
 	return note.overlay.geometryClearOf(file.noteRow(note)-start, clearFrom-start, clearTo-start, gutterWidth, max(1, width-gutterWidth-3), height)
 }
@@ -451,10 +451,12 @@ func (m Model) renderReviewStatus() string {
 	case m.review.threadsPanel.open:
 		// The pane takes the keys and names them itself.
 		commentHint = "comments pane: Esc closes · "
-	case m.reviewTakesComments() && m.review.lineSelection.lineMode:
+	case m.reviewTakesComments() && m.review.textSelection.active && m.review.textSelection.lineWise:
 		commentHint = "Enter comment · Shift+↑/↓ extend · Esc clear · "
-	case m.reviewTakesComments() && m.review.lineSelection.active:
+	case m.reviewTakesComments() && m.review.textSelection.active:
 		commentHint = "Enter comment · " + m.keys.Label(keymap.ExpandSelection) + " line · Esc clear · "
+	case m.review.textSelection.active:
+		commentHint = "Esc clear · "
 	case m.reviewTakesComments():
 		commentHint = "Enter comment · " + m.keys.Label(keymap.ExpandSelection) + " select · Ctrl+H comments · "
 	}

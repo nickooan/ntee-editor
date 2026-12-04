@@ -194,6 +194,9 @@ type Model struct {
 	fileScrollY int
 	fileLines   []string // view-mode line cache (rebuilt by refreshFileHighlights)
 
+	// drag is a left press held in edit or review mode (mouse.go).
+	drag mouseDrag
+
 	// Open tabs (persisted): rels in display order, plus which is active.
 	// draftSet caches which rels have a stashed unsaved draft (inactive tabs
 	// render red from it; the active tab's redness comes from edit.dirty).
@@ -1899,9 +1902,15 @@ func (m Model) hlInsertLines(i, n int) Model {
 
 // hlRemoveLine drops row i after a line join.
 func (m Model) hlRemoveLine(i int) Model {
-	if m.hlLines == nil || i < 0 || i >= len(m.hlLines) {
+	return m.hlRemoveLines(i, 1)
+}
+
+// hlRemoveLines drops n rows from i in one pass (a multi-line selection
+// delete).
+func (m Model) hlRemoveLines(i, n int) Model {
+	if m.hlLines == nil || i < 0 || i >= len(m.hlLines) || n < 1 {
 		return m
 	}
-	m.hlLines = append(m.hlLines[:i], m.hlLines[i+1:]...)
+	m.hlLines = slices.Delete(m.hlLines, i, min(i+n, len(m.hlLines)))
 	return m
 }

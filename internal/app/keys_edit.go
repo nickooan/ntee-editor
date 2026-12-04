@@ -72,6 +72,13 @@ func (m Model) handleEditKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 
+	if m.edit.hasSelection() && editKeyReplacesSelection(k, isText) {
+		m = m.deleteEditSelection()
+		if k == "backspace" || k == "delete" {
+			return m.afterEditBackspace()
+		}
+	}
+
 	switch k {
 	case "esc":
 		// Esc peels state in order: popup (consumed above by completionKey),
@@ -85,7 +92,7 @@ func (m Model) handleEditKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		// First Esc clears a selection; the next discards unsaved edits and
 		// returns to the query bar (the pane keeps showing the on-disk file).
-		if m.edit.sel != nil {
+		if m.edit.hasSelection() {
 			m.edit.clearSelection()
 			return m, nil
 		}
@@ -152,9 +159,8 @@ func (m Model) handleEditKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "backspace":
 		linesBefore := len(m.edit.lines)
 		cyBefore := m.edit.cy
-		hadSel := m.edit.sel != nil
 		var deleted rune
-		if line := m.edit.line(); !hadSel && m.edit.cx > 0 && m.edit.cx <= len(line) {
+		if line := m.edit.line(); m.edit.cx > 0 && m.edit.cx <= len(line) {
 			deleted = line[m.edit.cx-1]
 		}
 		m.edit.backspace()
@@ -164,22 +170,17 @@ func (m Model) handleEditKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 		m = m.hlMarkLine(m.edit.cy)
 		m.snapDirty = true
-		m = m.sigAfterBackspace(deleted, hadSel, joined)
+		m = m.sigAfterBackspace(deleted, joined)
 		return m.afterEditBackspace()
 
 	case "delete":
-		if m.edit.deleteSelection() {
-			m = m.hlMarkLine(m.edit.cy)
-			m.snapDirty = true
-			return m.sigUnpin(), nil
-		}
 		if m.edit.cx < len(m.edit.line()) {
 			deleted := m.edit.line()[m.edit.cx]
 			m.edit.cx++
 			m.edit.backspace()
 			m = m.hlMarkLine(m.edit.cy)
 			m.snapDirty = true
-			m = m.sigAfterBackspace(deleted, false, false)
+			m = m.sigAfterBackspace(deleted, false)
 		}
 		return m, nil
 
@@ -204,6 +205,33 @@ func (m Model) handleEditKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// editKeyReplacesSelection reports whether a key acts on the selection
+// instead of the cursor: typing and the editing keys replace it,
+// Backspace/Delete only remove it.
+func editKeyReplacesSelection(key string, isText bool) bool {
+	switch key {
+	case "enter", "backspace", "delete", "tab", "space":
+		return true
+	}
+	return isText
+}
+
+// deleteEditSelection deletes the selection and keeps the highlight cache
+// row-aligned with the buffer: the rows a multi-line delete removes leave
+// hlLines too.
+func (m Model) deleteEditSelection() Model {
+	linesBefore := len(m.edit.lines)
+	if !m.edit.deleteSelection() {
+		return m
+	}
+	if removed := linesBefore - len(m.edit.lines); removed > 0 {
+		m = m.hlRemoveLines(m.edit.cy+1, removed)
+	}
+	m = m.hlMarkLine(m.edit.cy)
+	m.snapDirty = true
+	return m.sigUnpin()
 }
 
 // handleEditAction runs an edit-mode action reached through its (rebindable)
@@ -273,6 +301,7 @@ func (m Model) editPaste(text string) (tea.Model, tea.Cmd) {
 		return m, nil
 	}
 	segments := strings.Split(s, "\n")
+	m = m.deleteEditSelection() // a paste replaces the selection
 	cy := m.edit.cy
 	m.edit.insertLines(segments)
 	m = m.hlMarkLine(cy)

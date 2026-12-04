@@ -177,7 +177,7 @@ func (m Model) acceptCompletion() Model {
 	start := identStart(m.edit.line(), m.edit.cx)
 	// Select the partial word so insert() replaces it (insert deletes the
 	// selection first).
-	m.edit.sel = &selRange{start: start, end: m.edit.cx}
+	m.edit.selection = charwiseSelection(textPosition{row: m.edit.cy, column: start})
 	m.edit.insert(text)
 	m = m.hlMarkLine(m.edit.cy)
 	m.snapDirty = true
@@ -348,14 +348,15 @@ func (m Model) sigCloseParen() Model {
 	return m
 }
 
-// sigAfterBackspace adjusts the pin after a delete: a selection delete or a
-// line join unpins outright; removing a "(" or ")" rebalances the depth; and
-// a delete that lands the cursor at or before the pinned "(" unpins.
-func (m Model) sigAfterBackspace(deleted rune, hadSel, joined bool) Model {
+// sigAfterBackspace adjusts the pin after a delete: a line join unpins
+// outright (a selection delete already did, deleteEditSelection); removing a
+// "(" or ")" rebalances the depth; and a delete that lands the cursor at or
+// before the pinned "(" unpins.
+func (m Model) sigAfterBackspace(deleted rune, joined bool) Model {
 	if m.sigPinned == nil {
 		return m
 	}
-	if hadSel || joined {
+	if joined {
 		return m.sigUnpin()
 	}
 	switch deleted {

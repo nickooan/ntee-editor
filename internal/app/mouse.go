@@ -2,6 +2,7 @@ package app
 
 import (
 	"strconv"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -85,72 +86,58 @@ func (m Model) tabStripVisible() bool {
 	return len(m.tabs) > 0 && !m.overlayOpen() && m.mode != modeInspect && !m.inListDetailView()
 }
 
+// editRowSpan and editRowCursor are the edit buffer seen as a row view, so
+// edit mode's mouse math is the shared row-view math (rowViewCellPosition,
+// rowCursor.pressedAt) rather than a mirror of it.
+func (m Model) editRowSpan() rowSpan {
+	lines := m.edit.lines
+	return rowSpan{
+		total:    len(lines),
+		height:   m.contentHeight() + 1, // rendered file rows in edit mode (single-line status)
+		rowWidth: func(row int) int { return utf8.RuneCountInString(lines[row]) },
+	}
+}
+
+func (m Model) editRowCursor() rowCursor {
+	return rowCursor{row: m.edit.cy, column: m.edit.cx, scrollY: m.fileScrollY}
+}
+
+// editGutterWidth is renderFile's line-number column width.
+func (m Model) editGutterWidth() int {
+	span := m.editRowSpan()
+	return len(strconv.Itoa(max(span.total, span.height)))
+}
+
 // editClickTarget maps a terminal cell (x, y) to a buffer position in edit
-// mode, mirroring View()/renderFile()'s layout math: header row, pane border,
-// tab strip, sidebar, line-number gutter, the viewport follow, and the cursor
-// line's horizontal window. ok=false when the click lands outside the file
-// content area (sidebar, chrome, below EOF).
+// mode. ok=false when the click lands outside the file content area
+// (sidebar, chrome, below EOF).
 func (m Model) editClickTarget(x, y int) (int, int, bool) {
-	height := m.contentHeight() + 1 // rendered file rows in edit mode (single-line status)
-	total := len(m.edit.lines)
-	if total == 0 {
-		return 0, 0, false
-	}
-
-	// Rows: header(1) + pane top border(1) + tab strip rows above the content.
-	paneRow := y - 2 - m.tabRows()
-	if paneRow < 0 || paneRow >= height {
-		return 0, 0, false
-	}
-	start := fileViewportTop(m.edit.cy, m.fileScrollY, height, total)
-	line := start + paneRow
-	if line >= total {
-		return 0, 0, false // pane background below the last line
-	}
-
-	// Columns: sidebar + pane left border, then the gutter ("NN │ ").
-	sidebar := m.sidebarWidth()
-	mainWidth := max(3, m.width-sidebar)
-	paneCol := x - (sidebar + 1)
-	if paneCol < 0 || paneCol >= mainWidth-2 {
-		return 0, 0, false
-	}
-	gutterWidth := len(strconv.Itoa(max(total, height)))
-	contentCol := max(0, paneCol-(gutterWidth+3)) // gutter click → column 0
-
-	// Only the cursor line renders with a horizontal window (renderEditLine);
-	// every other line starts at column 0 in edit mode.
-	off := 0
-	if line == m.edit.cy {
-		contentWidth := max(1, (mainWidth-4)-gutterWidth-3)
-		if at := input.Clamp(m.edit.cx, 0, len([]rune(m.edit.lines[line]))); at >= contentWidth {
-			off = at - contentWidth + 1
-		}
-	}
-	col := input.Clamp(off+contentCol, 0, len([]rune(m.edit.lines[line])))
-	return line, col, true
+	return m.rowViewClickTarget(x, y, m.editRowCursor(), m.editRowSpan(), m.editGutterWidth(), m.tabRows())
 }
 
 // wheelScrollLines is how many lines one wheel notch moves.
 const wheelScrollLines = 3
 
-// handleMouse routes mouse input: a left-click press places the cursor, the
-// vertical wheel scrolls (moving the cursor in edit mode, since the viewport
-// follows it). Every other event — horizontal wheel, other buttons, drag,
-// release — is intentionally ignored so a trackpad swipe never moves the
-// cursor or types anything.
+// handleMouse routes mouse input: a left-click press places the cursor, a
+// left drag in edit or review mode selects (handleMouseDrag), the vertical
+// wheel scrolls (moving the cursor in edit mode, since the viewport follows
+// it). Every other event — horizontal wheel, other buttons, motion and
+// release with no press of ours behind them — is intentionally ignored so a
+// trackpad swipe never moves the cursor or types anything.
 func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	if m.opMode.open {
 		return m.handleOpMouse(msg)
 	}
 	// Overlays own their own navigation.
 	if m.overlayOpen() {
+		m.drag = mouseDrag{}
 		return m, nil
 	}
-	// Only clicks and wheel notches act; motion (drag) and release messages
-	// fall through untouched so a trackpad swipe never moves the cursor.
 	switch msg := msg.(type) {
+	case tea.MouseMotionMsg, tea.MouseReleaseMsg:
+		return m.handleMouseDrag(msg), nil
 	case tea.MouseClickMsg:
+		m.drag = mouseDrag{} // a new press ends a drag whose release never came
 		mo := msg.Mouse()
 		if _, onNote := m.lineNoteHit(mo.X, mo.Y); onNote {
 			return m, nil // the box covers the code under it: no cursor jump there
@@ -185,7 +172,10 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				return next, nil
 			}
 			if m.mode == modeReview {
-				next, _ := m.handleReviewClick(mo.X, mo.Y)
+				next, hit := m.handleReviewClick(mo.X, mo.Y)
+				if hit && mo.Button == tea.MouseLeft {
+					next = next.armDrag(modeReview)
+				}
 				return next, nil
 			}
 			if m.mode == modeExternalHistory && mo.X >= m.sidebarWidth() {
@@ -202,12 +192,18 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if m.mode == modeConflict {
 				// Plain cursor placement only (no Ctrl+click jump): the click
 				// math is edit mode's, plus a popup realign for the new line.
-				next, _ := m.handleEditClick(mo.X, mo.Y)
+				next, hit := m.handleEditClick(mo.X, mo.Y)
+				if hit {
+					next = next.editEdgePageFlip()
+				}
 				return next.syncConflictChoice(), nil
 			}
 			next, hit := m.handleEditClick(mo.X, mo.Y)
 			if hit && ctrl {
-				return next.jumpToReference() // Ctrl+click = jump to definition
+				return next.editEdgePageFlip().jumpToReference() // Ctrl+click = jump to definition
+			}
+			if hit {
+				next = next.armDrag(modeEdit)
 			}
 			return next, nil
 		}
@@ -243,10 +239,9 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 // hit=false when the click misses the file content area (or we're not in edit
 // mode), so callers can tell a real landing from a no-op.
 //
-// The viewport is anchored explicitly so a click never drags the view along
-// with the cursor: an ordinary click freezes the window where it was, while
-// clicking the top visible line pages up (that line re-renders at the bottom)
-// and clicking the bottom visible line pages down (it re-renders at the top).
+// The window stays where it was rendered (rowCursor.pressedAt); the click's
+// edge paging (editEdgePageFlip) is the caller's — on release in edit mode,
+// so a drag that starts on an edge row is not yanked.
 func (m Model) handleEditClick(x, y int) (Model, bool) {
 	if (m.mode != modeEdit && m.mode != modeConflict) || m.openFile == nil {
 		return m, false
@@ -255,57 +250,175 @@ func (m Model) handleEditClick(x, y int) (Model, bool) {
 	if !ok {
 		return m, false
 	}
-	h := m.contentHeight() + 1
-	total := len(m.edit.lines)
-	top := fileViewportTop(m.edit.cy, m.fileScrollY, h, total) // window rendered when the user clicked
-	bottom := min(top+h-1, total-1)
-	switch {
-	case line == top && top > 0:
-		m.fileScrollY = max(0, line-h+1)
-	case line == bottom && bottom < total-1:
-		m.fileScrollY = line
-	default:
-		m.fileScrollY = top
-	}
 	if line != m.edit.cy {
 		m = m.flushBurst() // undo boundary on line change, like moveEditCursor
 	}
+	m.fileScrollY = m.editRowCursor().pressedAt(line, col, m.editRowSpan()).scrollY
 	m.edit.clearSelection()
 	m.edit.cy, m.edit.cx = line, col
 	m.edit.clampCursor()
 	return m.sigCheckCursor(), true
 }
 
+// editEdgePageFlip is rowCursor.edgePageFlip for the edit view.
+func (m Model) editEdgePageFlip() Model {
+	m.fileScrollY = m.editRowCursor().edgePageFlip(m.editRowSpan()).scrollY
+	return m
+}
+
+// mouseDrag is a left press held in a view that selects with the mouse
+// (edit, review): the view it went down in, the position it pressed (the
+// selection's anchor), the last position the pointer reached, and whether
+// it moved at all — a press released where it went down is a click.
+type mouseDrag struct {
+	active bool
+	view   mode
+	anchor textPosition
+	last   textPosition
+	moved  bool
+}
+
+// armDrag starts a drag at the view's cursor, where the press just put it.
+func (m Model) armDrag(view mode) Model {
+	anchor := m.review.position.textPosition()
+	if view == modeEdit {
+		anchor = m.edit.cursorPosition()
+	}
+	m.drag = mouseDrag{active: true, view: view, anchor: anchor, last: anchor}
+	return m
+}
+
+// handleMouseDrag drives an armed drag: motion selects from the press to the
+// pointer, release ends the drag and keeps the selection — nothing is
+// copied. A release that never moved finishes the click with its edge
+// paging. Motion and release with no armed drag are ignored.
+func (m Model) handleMouseDrag(msg tea.MouseMsg) Model {
+	if !m.drag.active {
+		return m
+	}
+	if m.mode != m.drag.view {
+		m.drag = mouseDrag{} // the view changed under the press
+		return m
+	}
+	mo := msg.Mouse()
+	if _, released := msg.(tea.MouseReleaseMsg); released {
+		drag := m.drag
+		m.drag = mouseDrag{}
+		if drag.moved {
+			return m
+		}
+		if drag.view == modeEdit {
+			return m.editEdgePageFlip()
+		}
+		m.review.position = m.review.position.edgePageFlip(m.reviewSpan())
+		return m
+	}
+	cursor, ok := m.dragCell(mo.X, mo.Y)
+	if !ok || cursor == m.drag.last {
+		return m
+	}
+	m.drag.last, m.drag.moved = cursor, true
+	return m.withDragSelection(cursor)
+}
+
+// dragCell is the drag view's position under a cell, clamped onto its rows
+// so the selection keeps following a pointer that left the pane.
+func (m Model) dragCell(x, y int) (textPosition, bool) {
+	if m.drag.view == modeEdit {
+		if m.openFile == nil {
+			return textPosition{}, false
+		}
+		row, column, _ := m.rowViewCellPosition(x, y, m.editRowCursor(), m.editRowSpan(), m.editGutterWidth(), m.tabRows())
+		return textPosition{row: row, column: column}, true
+	}
+	file, ok := m.selectedReviewFile()
+	if !ok {
+		return textPosition{}, false
+	}
+	span := m.reviewSpanFor(file)
+	if span.total == 0 {
+		return textPosition{}, false
+	}
+	row, column, _ := m.rowViewCellPosition(x, y, m.review.position, span, diffGutterWidth(file.document, span.height), 1)
+	return textPosition{row: row, column: column}, true
+}
+
+// withDragSelection moves the drag view's cursor to cursor, the selection
+// running from the press to it. The window stays put while the cursor is in
+// it and follows it a row at a time past an edge.
+func (m Model) withDragSelection(cursor textPosition) Model {
+	if m.drag.view == modeEdit {
+		span := m.editRowSpan()
+		top := m.editRowCursor().viewportTop(span)
+		if cursor.row != m.edit.cy {
+			m = m.flushBurst() // undo boundary on line change, like moveEditCursor
+		}
+		m.edit.selectTo(m.drag.anchor, cursor.row, cursor.column)
+		m.fileScrollY = fileViewportTop(m.edit.cy, top, span.height, span.total)
+		return m.sigCheckCursor()
+	}
+	span := m.reviewSpan()
+	position := m.review.position
+	position.scrollY = position.viewportTop(span)
+	position.row, position.column = cursor.row, cursor.column
+	position.scrollY = position.viewportTop(span)
+	m = m.pauseAutoDrive()
+	m.review.position = position
+	m.review.textSelection = draggedSelection(m.drag.anchor, cursor)
+	return m
+}
+
 // rowViewClickTarget maps a terminal cell (x, y) to a row and rune column of
-// a read-only row view in the main pane — editClickTarget's math over the
-// view's rows: same chrome offsets, a gutter of gutterWidth+3 columns, and
-// topRows lines (tab strip, view header) drawn above the rows. The horizontal
-// window applies only to the cursor's row, like the renderers.
+// a row view in the main pane; ok=false when the cell is off its rows (the
+// chrome, the sidebar, the pane background below the last row).
 func (m Model) rowViewClickTarget(x, y int, position rowCursor, span rowSpan, gutterWidth, topRows int) (int, int, bool) {
+	row, column, inside := m.rowViewCellPosition(x, y, position, span, gutterWidth, topRows)
+	return row, column, inside && span.total > 0
+}
+
+// rowViewCellPosition maps a terminal cell (x, y) to a row and rune column of
+// a row view in the main pane, mirroring the renderers: the header and pane
+// border, topRows lines (tab strip, view header) above the rows, the sidebar,
+// a gutter of gutterWidth+3 columns, and the horizontal window, which applies
+// only to the cursor's row. A cell off the rows is clamped onto them — above
+// the pane to the row above the window, below it to the row below (the last
+// row's end past the end), the gutter to column 0, past a row's end to its
+// end — with inside false, so a drag keeps selecting while the pointer
+// leaves the pane.
+func (m Model) rowViewCellPosition(x, y int, position rowCursor, span rowSpan, gutterWidth, topRows int) (row, column int, inside bool) {
 	if span.total == 0 {
 		return 0, 0, false
 	}
-	paneRow := y - 2 - topRows
-	if paneRow < 0 || paneRow >= span.height {
-		return 0, 0, false
+	inside = true
+	top := position.viewportTop(span)
+	switch paneRow := y - 2 - topRows; {
+	case paneRow < 0:
+		row, inside = top-1, false
+	case paneRow >= span.height:
+		row, inside = top+span.height, false
+	default:
+		row = top + paneRow
 	}
-	row := position.viewportTop(span) + paneRow
-	if row >= span.total {
-		return 0, 0, false // pane background below the last row
+	pastEnd := row >= span.total
+	if pastEnd {
+		inside = false // pane background below the last row
 	}
+	row = input.Clamp(row, 0, span.total-1)
 
-	sidebar := m.sidebarWidth()
 	mainWidth := m.mainPaneWidth()
-	paneCol := x - (sidebar + 1)
+	paneCol := x - (m.sidebarWidth() + 1)
 	if paneCol < 0 || paneCol >= mainWidth-2 {
-		return 0, 0, false
+		inside = false
 	}
 	if span.rowWidth == nil {
-		return row, 0, true
+		return row, 0, inside
 	}
-	contentCol := max(0, paneCol-(gutterWidth+3)) // gutter click → column 0
-
 	width := span.rowWidth(row)
+	if pastEnd {
+		return row, width, inside
+	}
+	contentCol := max(0, paneCol-(gutterWidth+3)) // gutter → column 0
+
 	off := 0
 	if row == position.row {
 		contentWidth := max(1, (mainWidth-4)-gutterWidth-3)
@@ -313,25 +426,36 @@ func (m Model) rowViewClickTarget(x, y int, position rowCursor, span rowSpan, gu
 			off = at - contentWidth + 1
 		}
 	}
-	return row, input.Clamp(off+contentCol, 0, width), true
+	return row, input.Clamp(off+contentCol, 0, width), inside
 }
 
-// clickedAt moves the cursor to a clicked row and column with
-// handleEditClick's viewport anchoring: an ordinary click freezes the window,
-// clicking the top visible row pages up, the bottom visible row pages down.
-func (c rowCursor) clickedAt(row, column int, span rowSpan) rowCursor {
+// pressedAt moves the cursor to a pressed row and column with the window
+// frozen where it was rendered, so a press never drags the view along.
+func (c rowCursor) pressedAt(row, column int, span rowSpan) rowCursor {
+	c.scrollY = c.viewportTop(span)
+	c.row, c.column = row, column
+	return c
+}
+
+// edgePageFlip is a click's paging: clicking the top visible row pages up
+// (that row re-renders at the bottom), the bottom visible row pages down (it
+// re-renders at the top).
+func (c rowCursor) edgePageFlip(span rowSpan) rowCursor {
 	top := c.viewportTop(span)
 	bottom := min(top+span.height-1, span.total-1)
 	switch {
-	case row == top && top > 0:
-		c.scrollY = max(0, row-span.height+1)
-	case row == bottom && bottom < span.total-1:
-		c.scrollY = row
-	default:
-		c.scrollY = top
+	case c.row == top && top > 0:
+		c.scrollY = max(0, c.row-span.height+1)
+	case c.row == bottom && bottom < span.total-1:
+		c.scrollY = c.row
 	}
-	c.row, c.column = row, column
 	return c
+}
+
+// clickedAt is a click that cannot become a drag (diff, blame): pressedAt,
+// then its edge paging at once.
+func (c rowCursor) clickedAt(row, column int, span rowSpan) rowCursor {
+	return c.pressedAt(row, column, span).edgePageFlip(span)
 }
 
 // handleDiffClick moves the review cursor to a clicked diff row.

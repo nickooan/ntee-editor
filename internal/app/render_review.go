@@ -312,6 +312,9 @@ func (m Model) reviewNoteLabels(file reviewFile, note reviewNote) noteBoxLabels 
 		}
 		labels.title = threadBoxTitle(note, state)
 		labels.highlighted, labels.dimmed = !note.outdated, note.outdated
+		if m.reviewTakesComments() {
+			labels.closeHints = [2]string{"click to chat", "click"}
+		}
 		return labels
 	}
 	title := " note"

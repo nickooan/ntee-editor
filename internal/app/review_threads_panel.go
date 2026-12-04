@@ -117,12 +117,23 @@ func (m Model) handleThreadsPanelKey(key string) (tea.Model, tea.Cmd) {
 		if len(threads) == 0 {
 			return m, nil
 		}
-		m.review.threadsPanel = panel
 		thread := threads[panel.index]
-		m = m.pauseAutoDrive().landOnThread(thread.Rel, thread.ID).openPaneChat(thread.ID)
+		m = m.pauseAutoDrive().landOnThread(thread.Rel, thread.ID).openThreadConversation(thread.ID)
 		return m, m.reviewLoadSelectedCmd()
 	}
 	return m, nil
+}
+
+// openThreadConversation opens the comments pane straight on thread id's
+// conversation — the list's Enter and a click on the thread's box. A
+// conversation being typed in is kept for its own thread first.
+func (m Model) openThreadConversation(id string) Model {
+	if m.review.comment.inPane {
+		m = m.keepPaneDraft()
+	}
+	index := max(0, slices.IndexFunc(reviewThreadsOf(m), func(thread store.ReviewThread) bool { return thread.ID == id }))
+	m.review.threadsPanel = reviewThreadsPanel{open: true, index: index}
+	return m.openPaneChat(id)
 }
 
 // openPaneChat opens a thread's conversation in the pane, its chat input

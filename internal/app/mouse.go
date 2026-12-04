@@ -143,6 +143,9 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m, nil // the box covers the code under it: no cursor jump there
 		}
 		if _, onNote := m.reviewNoteHit(mo.X, mo.Y); onNote {
+			if mo.Button == tea.MouseLeft {
+				return m.reviewNoteClick(), nil
+			}
 			return m, nil
 		}
 		switch mo.Button {

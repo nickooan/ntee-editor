@@ -454,6 +454,22 @@ func (m Model) landOnThread(rel, id string) Model {
 	return m
 }
 
+// reviewNoteClick answers a click on the review's note box: a comment
+// thread's box opens its conversation in the comments pane, ready to type.
+// Anything else stays inert, and so does a click while the status bar holds
+// a comment being written — the click must not throw it away.
+func (m Model) reviewNoteClick() Model {
+	file, ok := m.selectedReviewFile()
+	if !ok || !m.reviewTakesComments() || (m.review.comment.open && !m.review.comment.inPane) {
+		return m
+	}
+	note, ok := file.activeReviewNote()
+	if !ok || note.thread == "" {
+		return m
+	}
+	return m.pauseAutoDrive().openThreadConversation(note.thread)
+}
+
 // threadLinesLabel is "L15" or "L15–30".
 func threadLinesLabel(thread store.ReviewThread) string {
 	if thread.LineTo > thread.Line {

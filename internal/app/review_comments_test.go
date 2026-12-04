@@ -659,3 +659,91 @@ func TestDraggedCommentAnchors(t *testing.T) {
 		t.Fatalf("Enter comments on the dragged selection: %+v", m.review.comment)
 	}
 }
+
+// reviewNoteBoxCell is a screen cell inside the selected review file's note
+// box, mirroring reviewNoteHit.
+func reviewNoteBoxCell(t *testing.T, m Model) (int, int) {
+	t.Helper()
+	file, _ := m.selectedReviewFile()
+	box, ok := m.reviewNoteBox(file, m.mainPaneWidth()-4, m.reviewRowsHeight())
+	if !ok {
+		t.Fatal("no note box on screen")
+	}
+	x, y := m.sidebarWidth()+1+box.left+1, 2+1+max(0, box.top)+1
+	if _, onNote := m.reviewNoteHit(x, y); !onNote {
+		t.Fatalf("cell (%d,%d) is not on the box %+v", x, y, box)
+	}
+	return x, y
+}
+
+func TestClickingACommentBoxOpensItsChat(t *testing.T) {
+	m, _, _ := startedReviewSession(t)
+	m = keySettled(m, shiftKey(tea.KeyUp)) // main.go, its agent note shown
+	x, y := reviewNoteBoxCell(t, m)
+	if m = click(m, x, y); m.review.threadsPanel.open {
+		t.Fatal("an agent note's box stays inert")
+	}
+	if plain := ansi.Strip(m.View().Content); strings.Contains(plain, "click to chat") {
+		t.Fatalf("an agent note offers no chat:\n%s", plain)
+	}
+
+	m = writeComment(t, m, "first question")
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "click to chat") {
+		t.Fatalf("a comment's box says it opens the chat:\n%s", plain)
+	}
+	position := m.review.position
+	x, y = reviewNoteBoxCell(t, m)
+
+	dead := m
+	dead.review.session = "elsewhere" // a review that takes no comments
+	if dead = click(dead, x, y); dead.review.threadsPanel.open || dead.review.comment.open {
+		t.Fatal("outside a live review the box stays inert")
+	}
+	if plain := ansi.Strip(dead.View().Content); strings.Contains(plain, "click to chat") {
+		t.Fatalf("outside a live review the box offers no chat:\n%s", plain)
+	}
+
+	m = click(m, x, y)
+	panel := m.review.threadsPanel
+	if !panel.open || !panel.detail || panel.index != 0 {
+		t.Fatalf("the click opens the pane on the thread's conversation: %+v", panel)
+	}
+	if !m.review.comment.open || !m.review.comment.inPane || m.review.comment.thread != "c1" {
+		t.Fatalf("its chat input is focused: %+v", m.review.comment)
+	}
+	if m.review.position.row != position.row || m.drag.active || m.review.textSelection.active {
+		t.Fatalf("the click neither moves the cursor nor starts a drag: row %d → %d drag=%+v", position.row, m.review.position.row, m.drag)
+	}
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "first question") || !strings.Contains(plain, "Enter send") {
+		t.Fatalf("the conversation shows over its input:\n%s", plain)
+	}
+}
+
+func TestClickingACommentBoxKeepsWhatWasTyped(t *testing.T) {
+	m, _, _ := startedReviewSession(t)
+	m = keySettled(m, shiftKey(tea.KeyUp))
+	m = writeComment(t, m, "on main")
+	m = keySettled(m, shiftKey(tea.KeyDown)) // new.go
+	m = writeComment(t, m, "on new")
+	if threads := reviewThreads(m); len(threads) != 2 || threads[1].ID != "c2" || threads[1].Rel != "apps/web/new.go" {
+		t.Fatalf("two threads, c2 on new.go: %+v", threads)
+	}
+	x, y := reviewNoteBoxCell(t, m) // c2's box
+
+	m = commentKey(m, keyPress(tea.KeyEnter)) // a reply in the status bar
+	m = runes(m, "keep")
+	if m = click(m, x, y); !m.review.comment.open || m.review.comment.inPane || m.review.comment.input.text != "keep" || m.review.threadsPanel.open {
+		t.Fatalf("a click never throws away the comment being written: %+v", m.review.comment)
+	}
+	m = key(m, keyPress(tea.KeyEscape))
+
+	m = m.openThreadConversation("c1")
+	m = runes(m, "half")
+	m = click(m, x, y)
+	if m.threadDrafts["c1"].text != "half" {
+		t.Fatalf("the conversation being typed keeps its text: %+v", m.threadDrafts)
+	}
+	if m.review.comment.thread != "c2" || !m.review.comment.inPane || m.review.threadsPanel.index != 1 {
+		t.Fatalf("the clicked thread's conversation opens: %+v panel %+v", m.review.comment, m.review.threadsPanel)
+	}
+}

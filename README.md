@@ -635,6 +635,7 @@ replay compares against the same revision.
 | **mouse drag** | select text (any review); nothing is copied |
 | `Ctrl+A` / `Enter` | in a live review: select lines / comment on the selection (Shift+Enter or Ctrl+J for a new line) |
 | `Ctrl+H` | in a live review: the comments pane — every thread, and a chat on each |
+| **click a comment box** | in a live review: open that thread's chat in the comments pane |
 | `Esc` | clear the selection, then leave the review |
 
 In a live review, **auto-drive** follows the agent: each file it sends or edits
@@ -679,7 +680,7 @@ has the full syntax). While a session is open:
   any follow-ups in the same session. A comment never takes the decision
   from you: a session waiting for it stays yours (`a` / `x` still work)
   until the agent actually stages a change for your comment. `Ctrl+H` lists every
-  thread and lets you chat on one; a thread whose lines the agent changes
+  thread and lets you chat on one — or click a comment's box to open its chat; a thread whose lines the agent changes
   shows as outdated.
 - **Keep for later** (from the `Esc` prompt, or **Later** on the ready prompt)
   leaves everything staged; reopen it from `Ctrl+T` → agent edits.

@@ -13,39 +13,10 @@ import (
 	"github.com/nickooan/ntee-editor/internal/store"
 )
 
-// reviewLineSelection is the review's Ctrl+A selection, the editor's
-// progressive select on diff rows: the word under the cursor, then the
-// whole row (line mode), which Shift+↑/↓ extend. Only a live review that
-// takes comments has one.
-type reviewLineSelection struct {
-	active    bool
-	lineMode  bool
-	anchorRow int
-	// columnFrom/columnTo: the word on the cursor row (rune columns, end
-	// exclusive) before line mode.
-	columnFrom, columnTo int
-}
-
-// rows is the selection's row range with the cursor at cursorRow.
-func (selection reviewLineSelection) rows(cursorRow int) (from, to int) {
-	if !selection.lineMode {
-		return cursorRow, cursorRow
-	}
-	return min(selection.anchorRow, cursorRow), max(selection.anchorRow, cursorRow)
-}
-
-// diffMarks is the selection as the diff renderer draws it.
-func (selection reviewLineSelection) diffMarks(cursorRow int) diffRowSelection {
-	if !selection.active {
-		return diffRowSelection{}
-	}
-	from, to := selection.rows(cursorRow)
-	return diffRowSelection{active: true, lineMode: selection.lineMode, from: from, to: to, columnFrom: selection.columnFrom, columnTo: selection.columnTo}
-}
-
-// expandReviewSelection is Ctrl+A: the first press selects the word under
+// expandReviewSelection is Ctrl+A in a live review, the editor's
+// progressive select on diff rows: the first press selects the word under
 // the cursor (the whole row when that is all there is), the next the whole
-// row, latching line mode.
+// rows of the selection, latching line-wise mode for Shift+↑/↓.
 func (m Model) expandReviewSelection() Model {
 	file, ok := m.selectedReviewFile()
 	if !ok || !file.loaded() || len(file.document.rows) == 0 {
@@ -53,23 +24,24 @@ func (m Model) expandReviewSelection() Model {
 	}
 	row := m.review.position.row
 	text := []rune(file.document.rowText(row))
-	if !m.review.lineSelection.active {
+	current := m.review.textSelection
+	if !current.active {
 		word := wordRange(text, m.review.position.column)
 		if word.end > word.start && (word.start > 0 || word.end < len(text)) {
-			m.review.lineSelection = reviewLineSelection{active: true, anchorRow: row, columnFrom: word.start, columnTo: word.end}
+			m.review.textSelection = charwiseSelection(textPosition{row: row, column: word.start})
 			m.review.position.column = word.end
 			return m
 		}
 	}
 	anchor := row
-	if m.review.lineSelection.lineMode {
-		anchor = m.review.lineSelection.anchorRow
+	if current.active {
+		anchor = current.anchor.row
 	}
-	m.review.lineSelection = reviewLineSelection{active: true, lineMode: true, anchorRow: anchor}
+	m.review.textSelection = lineWiseSelection(anchor)
 	return m
 }
 
-// extendReviewSelection is Shift+↑/↓ over a line-mode selection: the
+// extendReviewSelection is Shift+↑/↓ over a line-wise selection: the
 // cursor moves and the selection follows it.
 func (m Model) extendReviewSelection(dy int) Model {
 	m.review.position = m.review.position.moved(dy, m.reviewSpan())
@@ -94,18 +66,23 @@ func (anchor reviewCommentAnchor) linesLabel() string {
 // reviewCommentAnchorAt is the anchor of the selection over the selected
 // file's rows. Removed rows are quoted as removed; the lines are those of
 // the rows still in the file (a selection of removed rows only sits on the
-// line after them).
+// line after them). A selection within one row anchors on its columns; one
+// across rows anchors on whole lines — the comment protocol keeps column
+// spans to one line.
 func (m Model) reviewCommentAnchorAt() (reviewCommentAnchor, bool) {
 	file, ok := m.selectedReviewFile()
 	if !ok || !file.loaded() || len(file.document.rows) == 0 {
 		return reviewCommentAnchor{}, false
 	}
-	cursorRow := m.review.position.row
-	selection := m.review.lineSelection
+	cursor := m.review.position.textPosition()
+	selection := m.review.textSelection
 	if !selection.active {
-		selection = reviewLineSelection{active: true, lineMode: true, anchorRow: cursorRow}
+		selection = lineWiseSelection(cursor.row)
 	}
-	from, to := selection.rows(cursorRow)
+	from, to := selection.rows(cursor)
+	if _, end := selection.bounds(cursor); !selection.lineWise && to > from && end.column == 0 {
+		to-- // a drag ending at the start of a row selects nothing on it
+	}
 	rows := file.document.rows
 	anchor := reviewCommentAnchor{rel: file.workspaceRel}
 	for row := from; row <= to && row < len(rows); row++ {
@@ -124,11 +101,11 @@ func (m Model) reviewCommentAnchorAt() (reviewCommentAnchor, bool) {
 		anchor.line = diffRowBufLine(rows, to) + 1
 		anchor.lineTo = anchor.line
 	}
-	if !selection.lineMode && selection.columnTo > selection.columnFrom {
-		runes := []rune(file.document.rowText(cursorRow))
-		end := min(selection.columnTo, len(runes))
-		start := min(selection.columnFrom, end)
-		anchor.columnFrom, anchor.columnTo, anchor.selected = start+1, end, string(runes[start:end])
+	if !selection.lineWise && selection.singleRow(cursor) {
+		runes := []rune(file.document.rowText(cursor.row))
+		if span, _ := selection.columnsOn(cursor.row, len(runes), cursor); span.end > span.start {
+			anchor.columnFrom, anchor.columnTo, anchor.selected = span.start+1, span.end, string(runes[span.start:span.end])
+		}
 	}
 	return anchor, true
 }
@@ -163,7 +140,7 @@ func (m Model) openReviewComment() Model {
 		return m
 	}
 	thread := ""
-	if !m.review.lineSelection.active {
+	if !m.review.textSelection.active {
 		thread = m.threadOnLine(anchor.rel, anchor.line)
 	}
 	// The bar at the bottom starts empty: a draft kept for the thread in
@@ -296,7 +273,7 @@ func (m Model) sendReviewComment() (Model, tea.Cmd) {
 		})
 	}
 	m.review.comment = reviewCommentDraft{}
-	m.review.lineSelection = reviewLineSelection{}
+	m.review.textSelection = textSelection{}
 	m = m.withThreadDraft(id, multiLineInput{})
 	m, save := m.withThreads(source, threads)
 	m = m.activateThreadNote(draft.anchor.rel, id)
@@ -332,8 +309,8 @@ func (m Model) sendReviewComment() (Model, tea.Cmd) {
 }
 
 // handleReviewCommentingKey takes the keys a live review gives to comments
-// — Ctrl+A, Shift+↑/↓ over a line selection, Enter, and Esc clearing the
-// selection — before the review's own. handled false leaves the key to
+// — Ctrl+A, Shift+↑/↓ over a line selection, Enter — before the review's
+// own. handled false leaves the key to
 // the review; in any other review these keys are never taken here.
 func (m Model) handleReviewCommentingKey(key string) (Model, bool) {
 	if !m.reviewTakesComments() {
@@ -346,10 +323,7 @@ func (m Model) handleReviewCommentingKey(key string) (Model, bool) {
 		return m.pauseAutoDrive().expandReviewSelection(), true
 	case key == "enter":
 		return m.pauseAutoDrive().openReviewComment(), true
-	case key == "esc" && m.review.lineSelection.active:
-		m.review.lineSelection = reviewLineSelection{}
-		return m, true
-	case (key == "shift+up" || key == "shift+down") && m.review.lineSelection.lineMode:
+	case (key == "shift+up" || key == "shift+down") && m.review.textSelection.active && m.review.textSelection.lineWise:
 		dy := map[string]int{"shift+up": -1, "shift+down": 1}[key]
 		return m.pauseAutoDrive().extendReviewSelection(dy), true
 	}

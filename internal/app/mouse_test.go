@@ -19,8 +19,23 @@ const (
 	testTextY = 4
 )
 
+// click is a real click: a left press and its release on the same cell.
 func click(m Model, x, y int) Model {
+	return mouseRelease(mousePress(m, x, y), x, y)
+}
+
+func mousePress(m Model, x, y int) Model {
 	next, _ := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseLeft})
+	return next.(Model)
+}
+
+func mouseMotion(m Model, x, y int) Model {
+	next, _ := m.Update(tea.MouseMotionMsg{X: x, Y: y, Button: tea.MouseLeft})
+	return next.(Model)
+}
+
+func mouseRelease(m Model, x, y int) Model {
+	next, _ := m.Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseLeft})
 	return next.(Model)
 }
 
@@ -154,11 +169,11 @@ func TestClickClearsSelection(t *testing.T) {
 	m := mouseFixture(t)
 	m.edit.cy, m.edit.cx = 0, 0
 	m = key(m, ctrlKey('a'))
-	if m.edit.sel == nil {
+	if !m.edit.hasSelection() {
 		t.Fatal("expected a selection")
 	}
 	m = click(m, testTextX, testTextY+2)
-	if m.edit.sel != nil || m.edit.selLineMode {
+	if m.edit.hasSelection() {
 		t.Fatal("click should clear the selection")
 	}
 }
@@ -676,5 +691,150 @@ func TestTheOverlayDrawnIsTheOneTheKeysReach(t *testing.T) {
 	m = key(m, keyPress(tea.KeyEnter))
 	if m.messageOverlay != "" || !m.fuzzyOpen {
 		t.Fatal("Enter closes the message it shows, and the finder is back")
+	}
+}
+
+func TestDragSelectsAcrossLines(t *testing.T) {
+	m := mouseFixture(t) // "package main\n\nfunc main() {\n}\n"
+	m = mousePress(m, testTextX+2, testTextY)
+	m = mouseMotion(m, testTextX+3, testTextY+1)
+	m = mouseMotion(m, testTextX+4, testTextY+2)
+	if !m.edit.hasSelection() || m.edit.cy != 2 || m.edit.cx != 4 {
+		t.Fatalf("drag: cursor (%d,%d) selection %+v", m.edit.cy, m.edit.cx, m.edit.selection)
+	}
+	if text := m.edit.selectionText(); text != "ckage main\n\nfunc" {
+		t.Fatalf("drag selected %q", text)
+	}
+	m = mouseRelease(m, testTextX+4, testTextY+2)
+	if !m.edit.hasSelection() || m.drag.active {
+		t.Fatal("release ends the drag and keeps the selection")
+	}
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "package main") {
+		t.Fatalf("the selection renders its rows:\n%s", plain)
+	}
+	m = click(m, testTextX, testTextY+3)
+	if m.edit.hasSelection() {
+		t.Fatal("the next click clears the selection")
+	}
+}
+
+func TestDragWithinOneLineAndBackToItsPress(t *testing.T) {
+	m := mouseFixture(t)
+	m = mousePress(m, testTextX, testTextY)
+	m = mouseMotion(m, testTextX+7, testTextY)
+	if m.edit.selectedText() != "package" {
+		t.Fatalf("one-line drag selected %q", m.edit.selectedText())
+	}
+	m = mouseMotion(m, testTextX, testTextY)
+	if m.edit.hasSelection() {
+		t.Fatal("a drag back on its press selects nothing")
+	}
+}
+
+func TestMotionAndReleaseWithoutAPressAreIgnored(t *testing.T) {
+	m := mouseFixture(t)
+	m.edit.cy, m.edit.cx = 2, 4
+	m = mouseMotion(m, testTextX, testTextY)
+	m = mouseRelease(m, testTextX, testTextY)
+	if m.edit.cy != 2 || m.edit.cx != 4 || m.edit.hasSelection() {
+		t.Fatal("motion without a press must not move the cursor or select")
+	}
+}
+
+func TestDragPastThePaneEdgeScrollsAndExtends(t *testing.T) {
+	m := tallFixture(t, 100)
+	h := m.contentHeight() + 1
+	total := len(m.edit.lines)
+	m = mousePress(m, testTextX, testTextY+1) // line 1
+	below := testTextY + h + 3
+	m = mouseMotion(m, testTextX, below)
+	if m.edit.cy != h || fileViewportTop(m.edit.cy, m.fileScrollY, h, total) != 1 {
+		t.Fatalf("past the bottom: cy=%d top=%d", m.edit.cy, fileViewportTop(m.edit.cy, m.fileScrollY, h, total))
+	}
+	m = mouseMotion(m, testTextX+1, below)
+	if m.edit.cy != h+1 {
+		t.Fatalf("each motion past the edge follows one more row: cy=%d", m.edit.cy)
+	}
+	if from, to := m.edit.selection.rows(m.edit.cursorPosition()); from != 1 || to != h+1 {
+		t.Fatalf("selection rows %d..%d", from, to)
+	}
+	m = mouseMotion(m, 5, testTextY+1) // into the sidebar: column 0 of the row under it
+	if m.edit.cx != 0 || !m.edit.hasSelection() {
+		t.Fatalf("left of the text clamps to column 0: cx=%d", m.edit.cx)
+	}
+}
+
+func TestDragFromAnEdgeRowDoesNotPage(t *testing.T) {
+	m := tallFixture(t, 100)
+	h := m.contentHeight() + 1
+	total := len(m.edit.lines)
+	m.edit.cy = 50
+	top := fileViewportTop(m.edit.cy, m.fileScrollY, h, total)
+	m = mousePress(m, testTextX, testTextY) // the top visible row would page on a click
+	m = mouseMotion(m, testTextX+2, testTextY+1)
+	m = mouseRelease(m, testTextX+2, testTextY+1)
+	if got := fileViewportTop(m.edit.cy, m.fileScrollY, h, total); got != top || m.edit.cy != top+1 {
+		t.Fatalf("a drag keeps the window: top %d → %d, cy=%d", top, got, m.edit.cy)
+	}
+}
+
+func TestCtrlClickAndOverlaysNeverDrag(t *testing.T) {
+	m := mouseFixture(t)
+	m, _ = ctrlClick(m, testTextX, testTextY)
+	m = mouseMotion(m, testTextX+4, testTextY+2)
+	if m.edit.hasSelection() || m.drag.active {
+		t.Fatal("Ctrl+click never arms a drag")
+	}
+
+	m = mouseFixture(t)
+	m = mousePress(m, testTextX, testTextY)
+	m.messageOverlay = "busy"
+	m = mouseMotion(m, testTextX+4, testTextY+2)
+	m.messageOverlay = ""
+	m = mouseMotion(m, testTextX+4, testTextY+2)
+	if m.edit.hasSelection() || m.drag.active {
+		t.Fatal("an overlay ends the drag under it")
+	}
+}
+
+func TestDragSelectionSurvivesCtrlEAndCopiesExactly(t *testing.T) {
+	m := mouseFixture(t)
+	var captured string
+	m.copyClipboard = func(text string) error { captured = text; return nil }
+	m = mousePress(m, testTextX+8, testTextY)
+	m = mouseMotion(m, testTextX+4, testTextY+2)
+	m = mouseRelease(m, testTextX+4, testTextY+2)
+	m = key(m, ctrlKey('e'))
+	if m.mode != modeExec || !m.edit.hasSelection() {
+		t.Fatal("Ctrl+E keeps the selection")
+	}
+	m = runes(m, "copy")
+	m = key(m, keyPress(tea.KeyEnter))
+	if captured != "main\n\nfunc" {
+		t.Fatalf("copy took %q", captured)
+	}
+	if !m.edit.hasSelection() {
+		t.Fatal("copying keeps the selection")
+	}
+}
+
+func TestTypingOverADragSelectionKeepsHighlightRowsAligned(t *testing.T) {
+	m := mouseFixture(t)
+	m = mousePress(m, testTextX+2, testTextY)
+	m = mouseMotion(m, testTextX+4, testTextY+2)
+	m = mouseRelease(m, testTextX+4, testTextY+2)
+	m = key(m, typeRune('X'))
+	if got := strings.Join(m.edit.lines, "\n"); got != "paX main() {\n}\n" {
+		t.Fatalf("typing replaced the selection with: %q", got)
+	}
+	if len(m.hlLines) != len(m.edit.lines) {
+		t.Fatalf("hlLines %d rows for %d lines", len(m.hlLines), len(m.edit.lines))
+	}
+	m = mousePress(m, testTextX, testTextY)
+	m = mouseMotion(m, testTextX, testTextY+1)
+	m = mouseRelease(m, testTextX, testTextY+1)
+	m = key(m, keyPress(tea.KeyBackspace))
+	if got := strings.Join(m.edit.lines, "\n"); got != "}\n" {
+		t.Fatalf("backspace over a drag removed only the selection: %q", got)
 	}
 }

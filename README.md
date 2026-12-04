@@ -306,6 +306,7 @@ select, exec) can be rebound (see [Custom keybindings](#custom-keybindings)).
 | Key | Action |
 |---|---|
 | **mouse click** | move the cursor to the clicked position (gutter click → column 0). Hold `Shift` for native terminal text selection |
+| **mouse drag** | select text, character by character, also in reviews. Nothing is copied: the selection stays highlighted until a click, a move or `Esc` (`copy` in `Ctrl+E` copies it) |
 | **`Ctrl`+click** | jump to definition at the clicked token (same as `Ctrl+J`). Some terminals capture Ctrl+click as a right-click; use `Ctrl+J` there |
 | **wheel / two-finger scroll** | scroll up/down (moves the cursor); horizontal scroll does nothing |
 | `Ctrl+S` | save (also clears the file's stashed draft) |
@@ -631,9 +632,11 @@ replay compares against the same revision.
 | `Ctrl+G` | search across the review's files |
 | ``Ctrl+` `` | **auto-drive** on/off in a live review (a review session, or an agent's staged edits) |
 | `a` / `x` | agent edit review: apply all / discard all |
-| `Ctrl+A` / `Enter` | in a live review: select lines / comment on them (Shift+Enter or Ctrl+J for a new line) |
+| **mouse drag** | select text (any review); nothing is copied |
+| `Ctrl+A` / `Enter` | in a live review: select lines / comment on the selection (Shift+Enter or Ctrl+J for a new line) |
 | `Ctrl+H` | in a live review: the comments pane — every thread, and a chat on each |
-| `Esc` | leave the review |
+| **click a comment box** | in a live review: open that thread's chat in the comments pane |
+| `Esc` | clear the selection, then leave the review |
 
 In a live review, **auto-drive** follows the agent: each file it sends or edits
 opens as it arrives, and the cursor lands on the change it just made. The
@@ -671,13 +674,13 @@ has the full syntax). While a session is open:
   Apply & new PR / Cancel**. The editor never runs git itself; the agent hears
   the request with the outcome and does the work (for a PR it agrees the
   branch name with you first).
-- **Questions or changes** are comments: select lines (`Ctrl+A`), press
+- **Questions or changes** are comments: select lines (`Ctrl+A` or a mouse drag), press
   `Enter`, write, `Enter` again. The agent hears it on its wait, answers
   beside the lines — `⠋ agent thinking…` shows while it works — and stages
   any follow-ups in the same session. A comment never takes the decision
   from you: a session waiting for it stays yours (`a` / `x` still work)
   until the agent actually stages a change for your comment. `Ctrl+H` lists every
-  thread and lets you chat on one; a thread whose lines the agent changes
+  thread and lets you chat on one — or click a comment's box to open its chat; a thread whose lines the agent changes
   shows as outdated.
 - **Keep for later** (from the `Esc` prompt, or **Later** on the ready prompt)
   leaves everything staged; reopen it from `Ctrl+T` → agent edits.

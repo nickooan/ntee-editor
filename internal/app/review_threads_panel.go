@@ -81,10 +81,8 @@ func (m Model) handleThreadsPanelKey(key string) (tea.Model, tea.Cmd) {
 	panel.index = input.Clamp(panel.index, 0, max(0, len(threads)-1))
 	if panel.detail && panel.index < len(threads) {
 		switch key {
-		case "esc", "left", "backspace":
+		case "esc", "left", "backspace", "ctrl+h":
 			panel.detail, panel.scroll = false, 0
-		case "ctrl+h":
-			panel = reviewThreadsPanel{}
 		case "up":
 			panel.scroll++
 		case "down":
@@ -117,12 +115,23 @@ func (m Model) handleThreadsPanelKey(key string) (tea.Model, tea.Cmd) {
 		if len(threads) == 0 {
 			return m, nil
 		}
-		m.review.threadsPanel = panel
 		thread := threads[panel.index]
-		m = m.pauseAutoDrive().landOnThread(thread.Rel, thread.ID).openPaneChat(thread.ID)
+		m = m.pauseAutoDrive().landOnThread(thread.Rel, thread.ID).openThreadConversation(thread.ID)
 		return m, m.reviewLoadSelectedCmd()
 	}
 	return m, nil
+}
+
+// openThreadConversation opens the comments pane straight on thread id's
+// conversation — the list's Enter and a click on the thread's box. A
+// conversation being typed in is kept for its own thread first.
+func (m Model) openThreadConversation(id string) Model {
+	if m.review.comment.inPane {
+		m = m.keepPaneDraft()
+	}
+	index := max(0, slices.IndexFunc(reviewThreadsOf(m), func(thread store.ReviewThread) bool { return thread.ID == id }))
+	m.review.threadsPanel = reviewThreadsPanel{open: true, index: index}
+	return m.openPaneChat(id)
 }
 
 // openPaneChat opens a thread's conversation in the pane, its chat input
@@ -181,20 +190,17 @@ func (m Model) releaseThreadDrafts(threads []store.ReviewThread) Model {
 }
 
 // handlePaneChatKey takes the conversation's own keys while its chat input
-// has focus: Esc back to the list and Ctrl+H out of the pane, both keeping
-// the thread's draft (keepPaneDraft),
+// has focus: Esc or Ctrl+H back to the list, keeping the thread's draft
+// (keepPaneDraft),
 // PgUp/PgDn scroll, ↑/↓ move in the input and scroll past its first or
 // last line. Everything else — typing, newlines, Enter to send — is the
 // comment bar's (handled false).
 func (m Model) handlePaneChatKey(key string) (Model, bool) {
 	page := max(1, m.reviewRowsHeight()/2)
 	switch key {
-	case "esc":
+	case "esc", "ctrl+h":
 		m = m.keepPaneDraft()
 		m.review.threadsPanel.detail, m.review.threadsPanel.scroll = false, 0
-	case "ctrl+h":
-		m = m.keepPaneDraft()
-		m.review.threadsPanel = reviewThreadsPanel{}
 	case "pgup":
 		m.review.threadsPanel.scroll += page
 	case "pgdown":

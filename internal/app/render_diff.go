@@ -178,15 +178,8 @@ func renderDiffRow(document diffDocument, i int, position rowCursor, search diff
 		}
 	}
 
-	if selection := marks.selection; selection.covers(i) {
-		if i == position.row {
-			span := selRange{0, len([]rune(text))}
-			if !selection.lineMode {
-				span = selRange{selection.columnFrom, selection.columnTo}
-			}
-			return number + renderEditLine(text, nil, position.column, contentWidth, &span, tabWidth)
-		}
-		return number + renderSelectedLine(text, contentWidth, tabWidth)
+	if selected, covered := renderSelectionRow(text, document.rowHighlights(i), i, position.textPosition(), marks.selection, diffRowBackground(row.kind), contentWidth, tabWidth); covered {
+		return number + selected
 	}
 	if matches := search.byLine[i]; len(matches) > 0 {
 		return number + renderSearchLine(text, document.rowHighlights(i), matches, nil, search.focused, 0, contentWidth, tabWidth)
@@ -212,22 +205,23 @@ func renderDiffRow(document diffDocument, i int, position rowCursor, search diff
 }
 
 // diffRowMarks are review mode's marks over a diff: the gutter ◆ of notes
-// and comments not on screen, and the rows a comment selection covers.
+// and comments not on screen, and the selection (its moving end the
+// review cursor).
 type diffRowMarks struct {
 	notes     map[int]diffNoteMark
-	selection diffRowSelection
+	selection textSelection
 }
 
-// diffRowSelection is a selection over diff rows: whole rows from..to in
-// line mode, else a column span (end exclusive) on the one row.
-type diffRowSelection struct {
-	active, lineMode     bool
-	from, to             int
-	columnFrom, columnTo int
-}
-
-func (selection diffRowSelection) covers(row int) bool {
-	return selection.active && row >= selection.from && row <= selection.to
+// diffRowBackground is a diff row's resting fill, under the unselected
+// part of a partly selected row.
+func diffRowBackground(kind diffRowKind) rowBackground {
+	switch kind {
+	case diffAdd:
+		return rowBackground{style: diffAddTextStyle, hex: hexDiffAddBg}
+	case diffDel:
+		return rowBackground{style: diffDelTextStyle, hex: hexDiffDelBg}
+	}
+	return plainRowBackground
 }
 
 // noteMarkStyle colors a gutter ◆: aqua for an agent's note, orange for a

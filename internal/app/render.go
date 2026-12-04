@@ -560,11 +560,15 @@ func (m Model) renderFile(width, height int) string {
 			number = renderStyledRun(gutterStyle, numText+" │ ")
 		}
 		var content string
+		if editing {
+			if selected, covered := renderSelectionRow(lines[i], m.lineSegments(i), i, m.edit.cursorPosition(), m.edit.selection, plainRowBackground, contentWidth, tabWidth); covered {
+				rows = append(rows, number+selected)
+				continue
+			}
+		}
 		switch {
 		case editing && i == m.edit.cy:
-			content = renderEditLine(lines[i], m.lineSegments(i), m.edit.cx, contentWidth, m.edit.sel, tabWidth)
-		case editing && m.edit.inLineSelection(i):
-			content = renderSelectedLine(lines[i], contentWidth, tabWidth)
+			content = renderEditLine(lines[i], m.lineSegments(i), m.edit.cx, contentWidth, nil, tabWidth)
 		default:
 			content = m.renderContentLine(i, lines[i], scrollX, contentWidth, tabWidth)
 		}
@@ -809,19 +813,69 @@ func renderSegmentsBg(segs []view.HighlightSegment, off, width int, bg string, p
 // segments (the line's syntax highlighting, or nil) keep their colours on the
 // cursor-line and selection backgrounds.
 func renderEditLine(line string, segments []view.HighlightSegment, cx, width int, sel *selRange, tabWidth int) string {
+	return renderSelectableLine(line, segments, max(0, cx), cursorRowBackground, width, sel, tabWidth)
+}
+
+// renderPartlySelectedLine draws a row a selection covers in part (the
+// first or last row of a multi-row selection): no cursor and no horizontal
+// scroll — only the cursor row scrolls — with the unselected runs on the
+// row's own background and syntax colours kept on both.
+func renderPartlySelectedLine(line string, segments []view.HighlightSegment, span selRange, background rowBackground, width, tabWidth int) string {
+	return renderSelectableLine(line, segments, -1, background, width, &span, tabWidth)
+}
+
+// rowBackground is a row's resting fill: the style of its unhighlighted runs
+// and padding, and the hex its syntax runs are tinted with.
+type rowBackground struct {
+	style lipgloss.Style
+	hex   string
+}
+
+var (
+	cursorRowBackground = rowBackground{style: cursorLineStyle, hex: hexLineHl}
+	plainRowBackground  = rowBackground{style: baseStyle, hex: hexBg}
+)
+
+// renderSelectionRow draws a row the selection covers, for every view on
+// the shared selection (edit, review): the cursor row with its share of the
+// selection, a wholly selected row on the selection fill, a partly selected
+// one on background. covered is false when the selection misses the row.
+func renderSelectionRow(text string, segments []view.HighlightSegment, row int, cursor textPosition, selection textSelection, background rowBackground, width, tabWidth int) (rendered string, covered bool) {
+	if !selection.active {
+		return "", false // every visible row asks, every frame: skip the rune count
+	}
+	length := utf8.RuneCountInString(text)
+	span, covered := selection.columnsOn(row, length, cursor)
+	switch {
+	case !covered:
+		return "", false
+	case row == cursor.row:
+		return renderEditLine(text, segments, cursor.column, width, &span, tabWidth), true
+	case span.start == 0 && span.end == length:
+		return renderSelectedLine(text, width, tabWidth), true
+	}
+	return renderPartlySelectedLine(text, segments, span, background, width, tabWidth), true
+}
+
+// renderSelectableLine is the one run renderer behind renderEditLine and
+// renderPartlySelectedLine. cursorColumn < 0 draws no cursor and no
+// horizontal window.
+func renderSelectableLine(line string, segments []view.HighlightSegment, cursorColumn int, background rowBackground, width int, sel *selRange, tabWidth int) string {
 	if width < 1 {
 		width = 1
 	}
 	runes := []rune(line)
 	n := len(runes)
-	at := input.Clamp(cx, 0, n)
 
-	off := 0
-	if at >= width {
-		off = at - width + 1 // keep the cursor at the right edge once past it
+	off, curCol := 0, -1
+	if cursorColumn >= 0 {
+		at := input.Clamp(cursorColumn, 0, n)
+		if at >= width {
+			off = at - width + 1 // keep the cursor at the right edge once past it
+		}
+		curCol = at - off // guaranteed within [0, width-1]
 	}
 	end := min(off+width, n)
-	curCol := at - off // guaranteed within [0, width-1]
 
 	selS, selE := -1, -1
 	if sel != nil {
@@ -861,7 +915,7 @@ func renderEditLine(line string, segments []view.HighlightSegment, cx, width int
 		if col < width && regionAt(col) == region && segmentAt[col] == segmentAt[runStart] {
 			continue
 		}
-		b.WriteString(renderRun(editRunStyle(region, segments, segmentAt[runStart]), string(window[runStart:col]), tabWidth))
+		b.WriteString(renderRun(editRunStyle(region, segments, segmentAt[runStart], background), string(window[runStart:col]), tabWidth))
 		runStart = col
 	}
 	return b.String()
@@ -905,18 +959,18 @@ func editLineSegmentColumns(segments []view.HighlightSegment, lineRunes, off, en
 	return segmentAt
 }
 
-func editRunStyle(region editLineRegion, segments []view.HighlightSegment, segmentIndex int) lipgloss.Style {
+func editRunStyle(region editLineRegion, segments []view.HighlightSegment, segmentIndex int, background rowBackground) lipgloss.Style {
 	switch {
 	case region == editRegionCursor:
 		return cursorStyle
 	case segmentIndex < 0 && region == editRegionSelection:
 		return selectionStyle
 	case segmentIndex < 0:
-		return cursorLineStyle
+		return background.style
 	case region == editRegionSelection:
 		return segStyleWithBg(segments[segmentIndex], hexSelection)
 	}
-	return segStyleWithBg(segments[segmentIndex], hexLineHl)
+	return segStyleWithBg(segments[segmentIndex], background.hex)
 }
 
 // renderSelectedLine draws a whole line covered by a line-wise selection: its

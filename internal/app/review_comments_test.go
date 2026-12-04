@@ -71,11 +71,11 @@ func TestReviewSelectionIsTheEditorsCtrlA(t *testing.T) {
 	m.review.position.column = 0
 
 	m = key(m, ctrlKey('a'))
-	if selection := m.review.lineSelection; !selection.active || selection.lineMode || selection.columnFrom != 0 || selection.columnTo != 4 {
-		t.Fatalf("the first Ctrl+A selects the word: %+v", selection)
+	if selection := m.review.textSelection; !selection.active || selection.lineWise || selection.anchor != (textPosition{row: row}) || m.review.position.column != 4 {
+		t.Fatalf("the first Ctrl+A selects the word: %+v cursor %+v", selection, m.review.position)
 	}
 	m = key(m, ctrlKey('a'))
-	if selection := m.review.lineSelection; !selection.lineMode || selection.anchorRow != row {
+	if selection := m.review.textSelection; !selection.lineWise || selection.anchor.row != row {
 		t.Fatalf("the second selects the row, in line mode: %+v", selection)
 	}
 	m = key(m, shiftKey(tea.KeyUp))
@@ -91,8 +91,8 @@ func TestReviewSelectionIsTheEditorsCtrlA(t *testing.T) {
 	}
 
 	m = key(m, keyPress(tea.KeyEscape))
-	if m.review.lineSelection.active || m.choice.open() {
-		t.Fatalf("Esc clears the selection first: %+v choice=%v", m.review.lineSelection, m.choice.open())
+	if m.review.textSelection.active || m.choice.open() {
+		t.Fatalf("Esc clears the selection first: %+v choice=%v", m.review.textSelection, m.choice.open())
 	}
 	m = keySettled(m, shiftKey(tea.KeyDown))
 	if selectedReviewPath(m) != "apps/web/new.go" {
@@ -100,7 +100,7 @@ func TestReviewSelectionIsTheEditorsCtrlA(t *testing.T) {
 	}
 	m = key(m, ctrlKey('a'))
 	m = key(m, keyPress(tea.KeyDown))
-	if m.review.lineSelection.active {
+	if m.review.textSelection.active {
 		t.Fatal("any other key ends the selection")
 	}
 }
@@ -132,7 +132,7 @@ func TestACommentReachesTheWaitingAgentAndItsAnswerJoinsTheThread(t *testing.T) 
 	if len(threads) != 1 || threads[0].State != store.ThreadDelivered || threads[0].Line != 3 {
 		t.Fatalf("the thread is delivered: %+v", threads)
 	}
-	if m.reviewSessionRunning() != true || m.review.comment.open || m.review.lineSelection.active {
+	if m.reviewSessionRunning() != true || m.review.comment.open || m.review.textSelection.active {
 		t.Fatal("the review goes on, the bar and selection cleared")
 	}
 	plain := ansi.Strip(m.View().Content)
@@ -275,8 +275,8 @@ func TestCommentKeysStayInertOutsideALiveReview(t *testing.T) {
 	m = key(m, ctrlKey('a'))
 	m = keySettled(m, shiftKey(tea.KeyDown))
 	m = key(m, keyPress(tea.KeyEnter))
-	if m.review.lineSelection.active || m.review.comment.open || m.errText != "" || m.notice != "" {
-		t.Fatalf("a plain review takes no comments: sel=%+v bar=%v err=%q notice=%q", m.review.lineSelection, m.review.comment.open, m.errText, m.notice)
+	if m.review.textSelection.active || m.review.comment.open || m.errText != "" || m.notice != "" {
+		t.Fatalf("a plain review takes no comments: sel=%+v bar=%v err=%q notice=%q", m.review.textSelection, m.review.comment.open, m.errText, m.notice)
 	}
 	if selectedReviewPath(m) == before {
 		t.Fatal("Shift+↓ walks files as it always did")
@@ -391,6 +391,11 @@ func TestCtrlHOpensTheCommentsPaneOnTheRight(t *testing.T) {
 	if m.review.comment.input.text != "draft" || !m.review.comment.inPane {
 		t.Fatalf("back in the conversation, its draft is there: %+v", m.review.comment)
 	}
+	m = key(m, ctrlKey('h'))
+	if !m.review.threadsPanel.open || m.review.threadsPanel.detail || m.review.comment.open || m.threadDrafts["c1"].text != "draft" {
+		t.Fatalf("Ctrl+H in a conversation goes back to the list, keeping its draft: %+v", m.review.threadsPanel)
+	}
+	m = keySettled(m, keyPress(tea.KeyEnter))
 	m = key(m, keyPress(tea.KeyEscape))
 	m = key(m, keyPress(tea.KeyEscape))
 	if m.review.threadsPanel.open || m.mode != modeReview || m.choice.open() {
@@ -521,8 +526,9 @@ func TestThreadDraftsEndWithTheirSession(t *testing.T) {
 	m = key(m, ctrlKey('h'))
 	m = keySettled(m, keyPress(tea.KeyEnter))
 	m = runes(m, "unsent")
-	m = key(m, ctrlKey('h')) // out of the pane, the draft kept
-	if m.threadDrafts["c1"].text != "unsent" {
+	m = key(m, ctrlKey('h')) // back to the list, the draft kept
+	m = key(m, ctrlKey('h')) // out of the pane
+	if m.threadDrafts["c1"].text != "unsent" || m.review.threadsPanel.open {
 		t.Fatalf("the thread keeps its draft while the session runs: %+v", m.threadDrafts)
 	}
 	m, save := m.quitReviewSession()
@@ -571,5 +577,182 @@ func TestACommentSentWhileTheAgentChecksReachesItOnceReady(t *testing.T) {
 	edited := receiver.Handle("replace --edit-session=e1 --agent=a1\nmain.go\n---\n" + extmsg.EncodeReplace(extmsg.ReplacePayload{Old: "println(1)", New: "println(9)"}))
 	if record, _ := registry.Snapshot("e1"); !strings.HasPrefix(edited, "ok ") || record.Phase() != store.PhaseEditing {
 		t.Fatalf("the agent can act on a comment it heard after the session went ready: %q", edited)
+	}
+}
+
+// reviewCell is the screen cell of a row and column of the selected
+// review file, mirroring rowViewCellPosition (short rows: no horizontal
+// window).
+func reviewCell(t *testing.T, m Model, row, column int) (int, int) {
+	t.Helper()
+	file, ok := m.selectedReviewFile()
+	if !ok {
+		t.Fatal("no review file selected")
+	}
+	span := m.reviewSpanFor(file)
+	top := m.review.position.viewportTop(span)
+	return m.sidebarWidth() + 1 + diffGutterWidth(file.document, span.height) + 3 + column, 2 + 1 + row - top
+}
+
+func dragInReview(t *testing.T, m Model, from, to textPosition) Model {
+	t.Helper()
+	x, y := reviewCell(t, m, from.row, from.column)
+	m = mousePress(m, x, y)
+	x, y = reviewCell(t, m, to.row, to.column)
+	m = mouseMotion(m, x, y)
+	return mouseRelease(m, x, y)
+}
+
+func selectReviewPath(t *testing.T, m Model, rel string) Model {
+	t.Helper()
+	for index, file := range m.review.files {
+		if file.workspaceRel == rel {
+			m, _ = m.selectReviewFile(index)
+			return m
+		}
+	}
+	t.Fatalf("%s is not in the review", rel)
+	return m
+}
+
+func TestDragSelectsInAPlainReviewAndEscClearsFirst(t *testing.T) {
+	m, _ := gitReviewWorkspace(t)
+	m = reviewOf(t, m, "apps/web/main.go")
+	// Rows: "package main", "", "- func main() {}", "+ func main() { run() }".
+	m = dragInReview(t, m, textPosition{row: 0, column: 8}, textPosition{row: 3, column: 4})
+	file, _ := m.selectedReviewFile()
+	cursor := m.review.position.textPosition()
+	if text := m.review.textSelection.text(cursor, file.document.rowText); text != "main\n\nfunc main() {}\nfunc" {
+		t.Fatalf("a drag in a plain review selected %q (cursor %+v)", text, cursor)
+	}
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "Esc clear") {
+		t.Fatalf("the hint says Esc clears:\n%s", plain)
+	}
+	m = key(m, keyPress(tea.KeyEscape))
+	if m.mode != modeReview || m.review.textSelection.active {
+		t.Fatalf("Esc clears the selection before leaving: mode=%v %+v", m.mode, m.review.textSelection)
+	}
+	m = key(m, keyPress(tea.KeyEscape))
+	if m.mode == modeReview {
+		t.Fatal("the next Esc leaves the review")
+	}
+}
+
+func TestDraggedCommentAnchors(t *testing.T) {
+	m, _, _ := startedReviewSession(t)
+	m = selectReviewPath(t, m, "apps/web/main.go")
+
+	m = dragInReview(t, m, textPosition{row: 3, column: 5}, textPosition{row: 3, column: 9})
+	anchor, _ := m.reviewCommentAnchorAt()
+	if anchor.line != 3 || anchor.lineTo != 3 || anchor.columnFrom != 6 || anchor.columnTo != 9 || anchor.selected != "main" {
+		t.Fatalf("a drag within a row anchors on its columns: %+v", anchor)
+	}
+
+	m = dragInReview(t, m, textPosition{row: 0, column: 2}, textPosition{row: 3, column: 4})
+	anchor, _ = m.reviewCommentAnchorAt()
+	if anchor.line != 1 || anchor.lineTo != 3 || anchor.columnFrom != 0 || anchor.selected != "" || len(anchor.code) != 4 {
+		t.Fatalf("a drag across rows anchors on whole lines: %+v", anchor)
+	}
+
+	m = dragInReview(t, m, textPosition{row: 0, column: 2}, textPosition{row: 1, column: 0})
+	anchor, _ = m.reviewCommentAnchorAt()
+	if anchor.line != 1 || anchor.lineTo != 1 || len(anchor.code) != 1 {
+		t.Fatalf("a drag ending at a row's start leaves that row out: %+v", anchor)
+	}
+
+	m = key(m, keyPress(tea.KeyEnter))
+	if !m.review.comment.open || m.review.comment.anchor.line != 1 {
+		t.Fatalf("Enter comments on the dragged selection: %+v", m.review.comment)
+	}
+}
+
+// reviewNoteBoxCell is a screen cell inside the selected review file's note
+// box, mirroring reviewNoteHit.
+func reviewNoteBoxCell(t *testing.T, m Model) (int, int) {
+	t.Helper()
+	file, _ := m.selectedReviewFile()
+	box, ok := m.reviewNoteBox(file, m.mainPaneWidth()-4, m.reviewRowsHeight())
+	if !ok {
+		t.Fatal("no note box on screen")
+	}
+	x, y := m.sidebarWidth()+1+box.left+1, 2+1+max(0, box.top)+1
+	if _, onNote := m.reviewNoteHit(x, y); !onNote {
+		t.Fatalf("cell (%d,%d) is not on the box %+v", x, y, box)
+	}
+	return x, y
+}
+
+func TestClickingACommentBoxOpensItsChat(t *testing.T) {
+	m, _, _ := startedReviewSession(t)
+	m = keySettled(m, shiftKey(tea.KeyUp)) // main.go, its agent note shown
+	x, y := reviewNoteBoxCell(t, m)
+	if m = click(m, x, y); m.review.threadsPanel.open {
+		t.Fatal("an agent note's box stays inert")
+	}
+	if plain := ansi.Strip(m.View().Content); strings.Contains(plain, "click to chat") {
+		t.Fatalf("an agent note offers no chat:\n%s", plain)
+	}
+
+	m = writeComment(t, m, "first question")
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "click to chat") {
+		t.Fatalf("a comment's box says it opens the chat:\n%s", plain)
+	}
+	position := m.review.position
+	x, y = reviewNoteBoxCell(t, m)
+
+	dead := m
+	dead.review.session = "elsewhere" // a review that takes no comments
+	if dead = click(dead, x, y); dead.review.threadsPanel.open || dead.review.comment.open {
+		t.Fatal("outside a live review the box stays inert")
+	}
+	if plain := ansi.Strip(dead.View().Content); strings.Contains(plain, "click to chat") {
+		t.Fatalf("outside a live review the box offers no chat:\n%s", plain)
+	}
+
+	m = click(m, x, y)
+	panel := m.review.threadsPanel
+	if !panel.open || !panel.detail || panel.index != 0 {
+		t.Fatalf("the click opens the pane on the thread's conversation: %+v", panel)
+	}
+	if !m.review.comment.open || !m.review.comment.inPane || m.review.comment.thread != "c1" {
+		t.Fatalf("its chat input is focused: %+v", m.review.comment)
+	}
+	if m.review.position.row != position.row || m.drag.active || m.review.textSelection.active {
+		t.Fatalf("the click neither moves the cursor nor starts a drag: row %d → %d drag=%+v", position.row, m.review.position.row, m.drag)
+	}
+	if listed := key(m, ctrlKey('h')); !listed.review.threadsPanel.open || listed.review.threadsPanel.detail {
+		t.Fatalf("Ctrl+H in the chat a click opened goes to the thread list: %+v", listed.review.threadsPanel)
+	}
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "first question") || !strings.Contains(plain, "Enter send") {
+		t.Fatalf("the conversation shows over its input:\n%s", plain)
+	}
+}
+
+func TestClickingACommentBoxKeepsWhatWasTyped(t *testing.T) {
+	m, _, _ := startedReviewSession(t)
+	m = keySettled(m, shiftKey(tea.KeyUp))
+	m = writeComment(t, m, "on main")
+	m = keySettled(m, shiftKey(tea.KeyDown)) // new.go
+	m = writeComment(t, m, "on new")
+	if threads := reviewThreads(m); len(threads) != 2 || threads[1].ID != "c2" || threads[1].Rel != "apps/web/new.go" {
+		t.Fatalf("two threads, c2 on new.go: %+v", threads)
+	}
+	x, y := reviewNoteBoxCell(t, m) // c2's box
+
+	m = commentKey(m, keyPress(tea.KeyEnter)) // a reply in the status bar
+	m = runes(m, "keep")
+	if m = click(m, x, y); !m.review.comment.open || m.review.comment.inPane || m.review.comment.input.text != "keep" || m.review.threadsPanel.open {
+		t.Fatalf("a click never throws away the comment being written: %+v", m.review.comment)
+	}
+	m = key(m, keyPress(tea.KeyEscape))
+
+	m = m.openThreadConversation("c1")
+	m = runes(m, "half")
+	m = click(m, x, y)
+	if m.threadDrafts["c1"].text != "half" {
+		t.Fatalf("the conversation being typed keeps its text: %+v", m.threadDrafts)
+	}
+	if m.review.comment.thread != "c2" || !m.review.comment.inPane || m.review.threadsPanel.index != 1 {
+		t.Fatalf("the clicked thread's conversation opens: %+v panel %+v", m.review.comment, m.review.threadsPanel)
 	}
 }

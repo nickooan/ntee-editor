@@ -145,9 +145,10 @@ type reviewState struct {
 	agentEditsRefreshing bool
 	agentEditsRefreshDue bool
 
-	// A live review's comments (review_selection.go): the Ctrl+A selection
-	// over the selected file's rows, and the comment bar.
-	lineSelection reviewLineSelection
+	// The selection over the selected file's rows (a mouse drag in any
+	// review, Ctrl+A in a live one; text_selection.go), and a live review's
+	// comment bar (review_selection.go).
+	textSelection textSelection
 	comment       reviewCommentDraft
 	// threadsPanel is the comments pane on the right (Ctrl+H,
 	// review_threads_panel.go); threadsTicking and threadsFrame drive its
@@ -734,7 +735,7 @@ func (m Model) selectReviewFile(index int) (Model, tea.Cmd) {
 	}
 	m.review.selection = listSelection{}.moved(index, len(m.review.files))
 	m.review.search = documentSearch{}
-	m.review.lineSelection = reviewLineSelection{}
+	m.review.textSelection = textSelection{}
 	file := m.review.files[m.review.selection.index]
 	m = m.unfoldReviewAncestors(file.workspaceRel)
 	m.review.position = rowCursor{}.anchoredAt(file.landingRow(), m.reviewSpanFor(file))

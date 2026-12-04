@@ -18,7 +18,7 @@ Three small, independent pieces:
 
 - `CreateSearchRegex(query)` — compiles the query as a case-sensitive regex, falling back to a quoted literal match when the query isn't valid regex. So users can type regex, but a broken pattern still searches for its literal text.
 - `CreateMultilineSearchRegex(query)` — the same fallback logic with `(?im)` prepended: case-insensitive, and `^`/`$` match at line boundaries. Needed when a caller matches whole file content in one pass and still wants anchors to behave line-at-a-time.
-- `FindSearchMatches(content, query)` — runs the search regex over every line and returns byte-offset `SearchMatch`es, skipping empty matches.
+- `FindSearchMatches(content, query)` — runs the search regex over every line and returns byte-offset `SearchMatch`es, skipping empty matches. `FindSearchMatchesInLines(lines, query)` is the same over content already split on `\n`, for callers that keep the split lines (the app's `matchCache`).
 - `BuildMatchesByLine(matches)` — buckets matches into a `map[line][]LineMatch`, tagging each with its global match index (so the renderer can style the focused match differently). Buckets inherit the input's order: `FindSearchMatches` already emits line by line with increasing starts, so no per-bucket sort.
 
 ### viewport.go

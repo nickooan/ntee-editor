@@ -11,18 +11,32 @@ import (
 )
 
 var (
-	lineNoteTextStyle         = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
-	lineNoteBorderStyle       = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
-	lineNoteTitleStyle        = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
-	lineNoteSessionTitleStyle = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBgChrome)
-	lineNoteDimTitleStyle     = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
-	lineNoteHeadingStyle      = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
-	lineNoteBoldStyle         = lipgloss.NewStyle().Foreground(colFg).Bold(true).Background(colBgChrome)
-	lineNoteCodeStyle         = lipgloss.NewStyle().Foreground(colYellow).Background(colBgChrome)
-	lineNoteCodeBlockStyle    = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
-	lineNoteMarkerStyle       = lipgloss.NewStyle().Foreground(colOrange).Background(colBgChrome)
-	lineNoteQuoteStyle        = lipgloss.NewStyle().Foreground(colComment).Italic(true).Background(colBgChrome)
+	lineNoteTextStyle         lipgloss.Style
+	lineNoteBorderStyle       lipgloss.Style
+	lineNoteTitleStyle        lipgloss.Style
+	lineNoteSessionTitleStyle lipgloss.Style
+	lineNoteDimTitleStyle     lipgloss.Style
+	lineNoteHeadingStyle      lipgloss.Style
+	lineNoteBoldStyle         lipgloss.Style
+	lineNoteCodeStyle         lipgloss.Style
+	lineNoteCodeBlockStyle    lipgloss.Style
+	lineNoteMarkerStyle       lipgloss.Style
+	lineNoteQuoteStyle        lipgloss.Style
 )
+
+func rebuildLineNoteStyles() {
+	lineNoteTextStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
+	lineNoteBorderStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+	lineNoteTitleStyle = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
+	lineNoteSessionTitleStyle = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBgChrome)
+	lineNoteDimTitleStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+	lineNoteHeadingStyle = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
+	lineNoteBoldStyle = lipgloss.NewStyle().Foreground(colFg).Bold(true).Background(colBgChrome)
+	lineNoteCodeStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBgChrome)
+	lineNoteCodeBlockStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
+	lineNoteMarkerStyle = lipgloss.NewStyle().Foreground(colOrange).Background(colBgChrome)
+	lineNoteQuoteStyle = lipgloss.NewStyle().Foreground(colComment).Italic(true).Background(colBgChrome)
+}
 
 // noteBoxLabels are what a note box says on its borders: the title (in
 // orange when highlighted, a session step), and the keys that close and

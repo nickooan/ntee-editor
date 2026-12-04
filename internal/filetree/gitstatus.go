@@ -26,7 +26,9 @@ func GitDirtySet(root string) (map[string]bool, bool) {
 	// --untracked-files=all lists every file inside an untracked directory
 	// individually (instead of one collapsed "dir/" record), so consumers like
 	// the Ctrl+U uncommitted-files finder see openable file paths.
-	out, err := gitcmd.Out(root, "status", "--porcelain", "-z", "--untracked-files=all")
+	// --no-optional-locks: the 3 s poll must never hold index.lock, or the
+	// user's (or an agent's) own git commit can fail on it.
+	out, err := gitcmd.Out(root, "--no-optional-locks", "status", "--porcelain", "-z", "--untracked-files=all")
 	if err != nil {
 		return nil, false
 	}

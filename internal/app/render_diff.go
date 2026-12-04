@@ -127,7 +127,11 @@ func drawDiffMotionRows(document diffDocument, position rowCursor, motion diffMo
 	return out
 }
 
-var diffGhostMarkStyle = lipgloss.NewStyle().Foreground(colRed).Bold(true)
+var diffGhostMarkStyle lipgloss.Style
+
+func rebuildDiffStyles() {
+	diffGhostMarkStyle = lipgloss.NewStyle().Foreground(colRed).Bold(true)
+}
 
 // renderGhostRow draws a row the newest load removed, while it collapses
 // out: struck through, its red fading into the editor background.
@@ -141,11 +145,8 @@ func renderGhostRow(text string, progress float64, gutterWidth, contentWidth, ta
 
 // Glow backgrounds a new or recolored row starts from before it fades to
 // its own (add / del / context) color.
-const (
-	hexDiffAddGlow = "#56661e"
-	hexDiffDelGlow = "#6a2c26"
-	hexCtxGlow     = "#504945"
-)
+// Set from the active uiPalette (theme.go).
+var hexDiffAddGlow, hexDiffDelGlow, hexCtxGlow string
 
 // renderDiffRow draws row i of a diff document. glow > 0 lights the row's
 // background for the motion frame, fading to its resting color.

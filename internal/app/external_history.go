@@ -179,13 +179,13 @@ func (m Model) activateExternalHistoryRow(rowIndex int) (Model, bool) {
 func externalStatusColor(status store.ExternalStatus) string {
 	switch status {
 	case store.ExternalOpened, store.ExternalReviewed:
-		return "#b8bb26"
+		return activePalette.green
 	case store.ExternalPending:
-		return "#fabd2f"
+		return activePalette.yellow
 	case store.ExternalFailed:
-		return "#fb4934"
+		return activePalette.red
 	default:
-		return "#928374"
+		return activePalette.comment
 	}
 }
 

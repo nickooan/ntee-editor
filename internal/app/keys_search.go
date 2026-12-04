@@ -9,7 +9,6 @@ import (
 	"github.com/nickooan/ntee-editor/internal/input"
 	"github.com/nickooan/ntee-editor/internal/keymap"
 	"github.com/nickooan/ntee-editor/internal/store"
-	"github.com/nickooan/ntee-editor/internal/syntax"
 	"github.com/nickooan/ntee-editor/internal/view"
 )
 
@@ -25,28 +24,62 @@ func (m Model) enterSearch(prev mode, content string) Model {
 	return m
 }
 
-// freezeSearchSnapshot (re)freezes the search view's content and re-tokenizes
-// its syntax colors — on search entry, and again after a searchReplace mutates
-// the buffer (the old snapshot would show pre-replace text and offsets).
+// freezeSearchSnapshot (re)freezes the search view's content and its syntax
+// colors — on search entry, and again after a searchReplace mutates the
+// buffer (the old snapshot would show pre-replace text and offsets).
 func (m Model) freezeSearchSnapshot(content string) Model {
 	m.searchContent = content
-	m.searchHl = nil
-	if m.openFile != nil {
-		if kb := m.cfg.Editor.MaxHighlightKB; kb <= 0 || len(content) <= kb*1024 {
-			m.searchHl = m.reusableHighlights(content)
-			if m.searchHl == nil {
-				m.searchHl = syntax.HighlightLines(m.openFile.FileName, content)
-			}
-		}
+	m.searchHl, m.searchContentHash = nil, ""
+	if m.openFile == nil {
+		return m
+	}
+	if kb := m.cfg.Editor.MaxHighlightKB; kb > 0 && len(content) > kb*1024 {
+		return m
+	}
+	hash, ok := m.edit.hashIfJoined(content)
+	if !ok {
+		hash = store.ContentHash(content)
+	}
+	m.searchContentHash = hash
+	return m.withSearchHighlights(content, hash, nil)
+}
+
+// withSearchHighlights fills searchHl for the frozen content: hlLines when
+// they are a complete highlight of it (a save or a replace just made them),
+// else a cached result, else a tokenize — here for a small file, by the
+// background job for a larger one, showing meanwhile the rows of previous
+// (or of hlLines) that spell their line.
+func (m Model) withSearchHighlights(content, hash string, previous [][]view.HighlightSegment) Model {
+	if rows := m.reusableHighlights(hash); rows != nil {
+		m.searchHl = rows
+		return m
+	}
+	key := m.highlightKeyFor(hash)
+	if rows, ok := m.highlightResults.get(key); ok {
+		m.searchHl = rows
+		return m
+	}
+	if len(content) <= synchronousHighlightLimitBytes {
+		rows := tokenizeHighlights(m.openFile.FileName, content)
+		m.highlightResults.put(key, rows, len(content))
+		m.searchHl = rows
+		return m
+	}
+	if previous == nil && m.hlPath == m.openRel {
+		previous = m.hlLines
+	}
+	m.searchHl = carriedHighlightRows(previous, m.searchMC.splitLines(content))
+	if !m.highlightJobFor(key) {
+		m.highlightSearchDue = &highlightRequest{key: key, fileName: m.openFile.FileName, content: content, contentBytes: len(content), editRevision: m.edit.rev}
 	}
 	return m
 }
 
 // reusableHighlights is a copy of hlLines when they are a complete rescan of
-// content — a save or a replace just highlighted it — so search need not
-// tokenize the whole file again; nil otherwise.
-func (m Model) reusableHighlights(content string) [][]view.HighlightSegment {
-	if m.hlLines == nil || m.hlRowsPending || m.hlPath != m.openRel || m.hlHash != store.ContentHash(content) {
+// the content hashing to hash, so search need not tokenize the whole file
+// again; nil otherwise.
+func (m Model) reusableHighlights(hash string) [][]view.HighlightSegment {
+	if m.hlLines == nil || m.hlRowsPending || m.hlPath != m.openRel || m.hlHash != hash {
 		return nil
 	}
 	return slices.Clone(m.hlLines)

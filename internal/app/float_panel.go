@@ -44,12 +44,20 @@ func (row floatPanelRow) segmentsWidth() int {
 }
 
 var (
-	floatPanelBorderStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
-	floatPanelTitleStyle  = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
-	floatPanelKeyStyle    = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBgChrome)
-	floatPanelLabelStyle  = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
-	floatPanelTextStyle   = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+	floatPanelBorderStyle lipgloss.Style
+	floatPanelTitleStyle  lipgloss.Style
+	floatPanelKeyStyle    lipgloss.Style
+	floatPanelLabelStyle  lipgloss.Style
+	floatPanelTextStyle   lipgloss.Style
 )
+
+func rebuildFloatPanelStyles() {
+	floatPanelBorderStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+	floatPanelTitleStyle = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
+	floatPanelKeyStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBgChrome)
+	floatPanelLabelStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
+	floatPanelTextStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+}
 
 const (
 	floatPanelRightMargin = 2

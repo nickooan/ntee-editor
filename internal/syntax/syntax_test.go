@@ -1,6 +1,7 @@
 package syntax
 
 import (
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -384,5 +385,29 @@ func TestSetStyleAppliesToNextHighlight(t *testing.T) {
 	SetStyle("monokai")
 	if got := keywordColor(t, HighlightLines("x.go", source)); got != "#66d9ef" {
 		t.Fatalf("after SetStyle(monokai) keyword = %q", got)
+	}
+}
+
+// BenchmarkHighlightLines measures a whole-file tokenize at the sizes that
+// decide whether the editor highlights synchronously or off the UI goroutine.
+func BenchmarkHighlightLines(b *testing.B) {
+	sources := map[string]string{
+		"big.go":   "func handler%d(w http.ResponseWriter, r *http.Request) {\n\tvalue := compute(%d, \"text\") // comment\n\tif value > 3 { return }\n}\n",
+		"big.ts":   "export function handler%d(request: Request): number {\n  const value = compute(%d, 'text'); // comment\n  return value > 3 ? 1 : 0;\n}\n",
+		"big.yaml": "service%d:\n  image: \"repo/name:%d\"\n  ports: [80, 443]\n  enabled: true\n",
+	}
+	for _, kilobytes := range []int{16, 32, 64, 128, 512} {
+		for name, template := range sources {
+			var builder strings.Builder
+			for index := 0; builder.Len() < kilobytes<<10; index++ {
+				fmt.Fprintf(&builder, template, index, index)
+			}
+			content := builder.String()
+			b.Run(fmt.Sprintf("%s/%dKB", name, kilobytes), func(b *testing.B) {
+				for b.Loop() {
+					HighlightLines(name, content)
+				}
+			})
+		}
 	}
 }

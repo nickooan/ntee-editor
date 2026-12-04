@@ -84,18 +84,23 @@ func TestReboundGlobalChord(t *testing.T) {
 func TestReboundQuit(t *testing.T) {
 	m, _ := newTestModel(t, nil)
 	m = withKeybinds(t, m, map[string]string{"quit": "alt+q"})
-	if _, cmd := m.Update(ctrlKey('q')); cmd != nil {
-		t.Fatal("Ctrl+Q must not quit once quit is rebound")
+	if next, cmd := m.Update(ctrlKey('q')); cmd != nil || next.(Model).quitConfirm.open() {
+		t.Fatal("Ctrl+Q must not quit, or ask to, once quit is rebound")
+	}
+	next, _ := m.Update(tea.KeyPressMsg{Code: 'q', Mod: tea.ModAlt})
+	if m = next.(Model); !m.quitConfirm.open() {
+		t.Fatal("Alt+Q should ask to quit")
 	}
 	_, cmd := m.Update(tea.KeyPressMsg{Code: 'q', Mod: tea.ModAlt})
 	if cmd == nil {
-		t.Fatal("Alt+Q should quit")
+		t.Fatal("Alt+Q again should quit")
 	}
 	if _, isQuit := cmd().(tea.QuitMsg); !isQuit {
 		t.Fatal("Alt+Q should end in tea.QuitMsg")
 	}
-	if _, cmd := m.Update(ctrlKey('c')); cmd == nil {
-		t.Fatal("Ctrl+C always quits")
+	m.quitConfirm = choiceOverlay{}
+	if next, cmd := m.Update(ctrlKey('c')); cmd != nil || !next.(Model).quitConfirm.open() {
+		t.Fatal("Ctrl+C still asks to quit whatever quit is bound to")
 	}
 }
 
@@ -256,8 +261,11 @@ func TestKeybindCaptureTakesGlobalChords(t *testing.T) {
 		t.Fatalf("capture should take ctrl+q instead of quitting: grep=%q err=%q", m.keys.Key(keymap.Grep), m.errText)
 	}
 	m = key(m, keyPress(tea.KeyEnter))
-	if _, cmd := m.Update(ctrlKey('c')); cmd == nil {
-		t.Fatal("Ctrl+C must still quit while capturing")
+	if m = key(m, ctrlKey('c')); !m.quitConfirm.open() {
+		t.Fatal("Ctrl+C must still ask to quit while capturing")
+	}
+	if _, cmd := m.Update(keyPress(tea.KeyEnter)); cmd == nil {
+		t.Fatal("Enter answers the quit question, it is not captured as a binding")
 	}
 }
 

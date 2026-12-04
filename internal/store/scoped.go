@@ -87,6 +87,11 @@ func (s *scopedBackend) SaveDraft(d Draft) error {
 	return s.Backend.SaveDraft(d)
 }
 
+func (s *scopedBackend) StashDraft(stash DraftStash) error {
+	stash.Draft.Path = s.wrap(stash.Draft.Path)
+	return StashDraft(s.Backend, stash)
+}
+
 func (s *scopedBackend) LoadDraft(path string) (Draft, bool) {
 	d, ok := s.Backend.LoadDraft(s.wrap(path))
 	if ok {

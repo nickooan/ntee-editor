@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"io"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -37,7 +38,21 @@ func runIn(root string, stdin io.Reader, args ...string) ([]byte, error) {
 	cmd.WaitDelay = 2 * time.Second // reclaim the pipes even if a grandchild inherits them
 	out, err := cmd.Output()
 	if err != nil && ctx.Err() != nil {
-		return nil, fmt.Errorf("git %s: timed out after %s", args[0], Timeout)
+		return nil, fmt.Errorf("git %s: timed out after %s", subcommandOf(args), Timeout)
 	}
 	return out, err
+}
+
+// subcommandOf is the first argument that is not a global option
+// ("--no-optional-locks status" names "status").
+func subcommandOf(args []string) string {
+	for _, argument := range args {
+		if !strings.HasPrefix(argument, "-") {
+			return argument
+		}
+	}
+	if len(args) > 0 {
+		return args[0]
+	}
+	return ""
 }

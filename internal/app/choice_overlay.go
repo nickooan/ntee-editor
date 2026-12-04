@@ -24,6 +24,7 @@ const (
 	choiceLeaveAgentEditReview                   // Esc on a staged review: apply, discard or keep for later — same payload
 	choiceForceEndAgentEdits                     // stop waiting for a session's agents still editing — same payload
 	choiceAgentEditsUnsaved                      // before applying: replace or skip files with unsaved work — same payload
+	choiceQuitEditor                             // Ctrl+C / Ctrl+Q: quit or cancel — in quitConfirm, above every other overlay
 )
 
 // overlayLineStyle is how one body line of a choice overlay is drawn.
@@ -54,11 +55,18 @@ type choiceOverlay struct {
 }
 
 var (
-	choiceButtonStyle         = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
-	choiceButtonSelectedStyle = lipgloss.NewStyle().Bold(true).Foreground(colBg).Background(colAqua)
-	overlayHighlightStyle     = lipgloss.NewStyle().Bold(true).Foreground(colOrange).Background(colBg)
-	overlayPlainStyle         = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
+	choiceButtonStyle         lipgloss.Style
+	choiceButtonSelectedStyle lipgloss.Style
+	overlayHighlightStyle     lipgloss.Style
+	overlayPlainStyle         lipgloss.Style
 )
+
+func rebuildChoiceStyles() {
+	choiceButtonStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
+	choiceButtonSelectedStyle = lipgloss.NewStyle().Bold(true).Foreground(colBg).Background(colAqua)
+	overlayHighlightStyle = lipgloss.NewStyle().Bold(true).Foreground(colOrange).Background(colBg)
+	overlayPlainStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
+}
 
 func (c choiceOverlay) open() bool {
 	return c.kind != choiceNone

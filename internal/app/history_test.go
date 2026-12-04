@@ -116,34 +116,80 @@ func TestContentHashedMemoizesPerRev(t *testing.T) {
 // The stash reads only the kept window of the timeline; a long editing
 // session must still produce the same trailing draftMaxSteps steps.
 func TestStashDraftWindowMatchesOldLogic(t *testing.T) {
-	db := store.NewMemory()
-	m, _ := newTestModel(t, db)
-	m = m.openFileAt("main.go")
+	backends := map[string]func() store.Backend{
+		"memory":       func() store.Backend { return store.NewMemory() },
+		"async writes": func() store.Backend { return store.NewAsyncWrites(store.NewMemory()) },
+	}
+	for name, newBackend := range backends {
+		t.Run(name, func(t *testing.T) {
+			db := newBackend()
+			m, _ := newTestModel(t, db)
+			m = m.openFileAt("main.go")
 
-	for i := 0; i < draftMaxSteps+5; i++ {
-		m.edit.insert(string(rune('a' + i%26)))
+			for i := 0; i < draftMaxSteps+5; i++ {
+				m.edit.insert(string(rune('a' + i%26)))
+				m.snapDirty = true
+				m = m.flushBurst()
+			}
+			m = m.stashDraftIfDirty()
+
+			d, ok := db.LoadDraft(m.openRel)
+			if !ok {
+				t.Fatal("no draft stashed")
+			}
+			if len(d.Steps) != draftMaxSteps {
+				t.Fatalf("steps = %d, want %d", len(d.Steps), draftMaxSteps)
+			}
+			// The trailing step is the live buffer, and steps replay the newest
+			// snapshots in order (old logic: read everything, keep the last 15).
+			if d.Steps[len(d.Steps)-1].Content != m.edit.content() {
+				t.Fatal("last step must be the live buffer")
+			}
+			want := m.undoSeqs[m.undoCursor+1-draftMaxSteps : m.undoCursor+1]
+			for i, seq := range want {
+				snap, _ := db.SnapshotGet(seq)
+				if d.Steps[i].Content != snap.Content {
+					t.Fatalf("step %d does not match snapshot %d", i, seq)
+				}
+			}
+		})
+	}
+}
+
+// snapshotReadCounter counts SnapshotGet calls made through it. It forwards
+// StashDraft, which embedding the Backend interface would not promote.
+type snapshotReadCounter struct {
+	store.Backend
+	reads int
+}
+
+func (counter *snapshotReadCounter) SnapshotGet(seq int64) (store.Snapshot, bool) {
+	counter.reads++
+	return counter.Backend.SnapshotGet(seq)
+}
+
+func (counter *snapshotReadCounter) StashDraft(stash store.DraftStash) error {
+	return store.StashDraft(counter.Backend, stash)
+}
+
+// TestStashDraftReadsNoSnapshotsOnTheCaller: switching away from unsaved
+// edits hands the snapshot reads (a full file copy each) to the store's
+// writer instead of reading them on the UI goroutine.
+func TestStashDraftReadsNoSnapshotsOnTheCaller(t *testing.T) {
+	counter := &snapshotReadCounter{Backend: store.NewAsyncWrites(store.NewMemory())}
+	m, _ := newTestModel(t, counter)
+	m = m.openFileAt("main.go")
+	for i := range 5 {
+		m.edit.insert(string(rune('a' + i)))
 		m.snapDirty = true
 		m = m.flushBurst()
 	}
+	counter.reads = 0
 	m = m.stashDraftIfDirty()
-
-	d, ok := db.LoadDraft(m.openRel)
-	if !ok {
-		t.Fatal("no draft stashed")
+	if counter.reads != 0 {
+		t.Fatalf("the stash read %d snapshots on the caller", counter.reads)
 	}
-	if len(d.Steps) != draftMaxSteps {
-		t.Fatalf("steps = %d, want %d", len(d.Steps), draftMaxSteps)
-	}
-	// The trailing step is the live buffer, and steps replay the newest
-	// snapshots in order (old logic: read everything, keep the last 15).
-	if d.Steps[len(d.Steps)-1].Content != m.edit.content() {
-		t.Fatal("last step must be the live buffer")
-	}
-	want := m.undoSeqs[m.undoCursor+1-draftMaxSteps : m.undoCursor+1]
-	for i, seq := range want {
-		snap, _ := db.SnapshotGet(seq)
-		if d.Steps[i].Content != snap.Content {
-			t.Fatalf("step %d does not match snapshot %d", i, seq)
-		}
+	if d, ok := counter.LoadDraft(m.openRel); !ok || len(d.Steps) != 5 {
+		t.Fatalf("the queued stash lands whole: %+v %v", d, ok)
 	}
 }

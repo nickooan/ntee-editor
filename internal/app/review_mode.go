@@ -13,6 +13,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickooan/ntee-editor/internal/filetree"
+	"github.com/nickooan/ntee-editor/internal/gitcmd"
 	"github.com/nickooan/ntee-editor/internal/syntax"
 	"github.com/nickooan/ntee-editor/internal/view"
 )
@@ -96,13 +97,16 @@ func (file reviewFile) loaded() bool {
 // where the user was. gen stays monotonic across reviews so in-flight loads
 // of an older review are dropped.
 type reviewState struct {
-	files        []reviewFile  // in tree order (filetree.BuildPathTreeEntries)
-	selection    listSelection // index into files
-	position     rowCursor
-	search       documentSearch
-	base         string // "" = HEAD
-	gen          int
-	preparing    bool // repos are being resolved; files is the unsorted request
+	files     []reviewFile  // in tree order (filetree.BuildPathTreeEntries)
+	selection listSelection // index into files
+	position  rowCursor
+	search    documentSearch
+	base      string // "" = HEAD
+	gen       int
+	preparing bool // repos are being resolved; files is the unsorted request
+	// styleEpoch is the highlightStyleEpoch the files were last checked
+	// against: a color style switch reloads them (withReviewStyleRefresh).
+	styleEpoch   int
 	previousMode mode
 
 	// The left pane's folder tree. entries are rebuilt only when the file set
@@ -261,6 +265,7 @@ func (m Model) enterReview(requests []reviewRequest, base string) (Model, tea.Cm
 		files = append(files, m.newReviewFile(request))
 	}
 	m.review = reviewState{
+		styleEpoch:   m.highlightStyleEpoch,
 		files:        files,
 		base:         base,
 		gen:          m.review.gen + 1,
@@ -457,7 +462,9 @@ func (m Model) reviewLoadSelectedCmd() tea.Cmd {
 // reviewLoadCmd loads files[start:end] in parallel, skipping any already
 // loaded (the selected file may have been loaded ahead of its batch). The
 // base is resolved once per repo of the batch, not per file — and only per
-// batch, since an agent may commit while a review session runs.
+// batch, since an agent may commit while a review session runs. The same
+// one git process per repo reads every file's old version
+// (prefetchReviewBases).
 func (m Model) reviewLoadCmd(start, end, nextStart int) tea.Cmd {
 	gen, base, workspaceRoot := m.review.gen, m.review.base, m.workspaceRoot
 	threadRels := m.threadRels()
@@ -473,7 +480,7 @@ func (m Model) reviewLoadCmd(start, end, nextStart int) tea.Cmd {
 		tabWidths[i] = m.tabWidthFor(file.workspaceRel)
 	}
 	return func() tea.Msg {
-		revisions := resolveReviewRevisions(base, pending)
+		bases := prefetchReviewBases(base, pending)
 		forEachParallel(len(pending), func(i int) {
 			withReviewLoadSlot(func() {
 				previous, reloading := pending[i].document, pending[i].reloading
@@ -482,7 +489,7 @@ func (m Model) reviewLoadCmd(start, end, nextStart int) tea.Cmd {
 				if fresh.staged != nil {
 					fresh = loadStagedReviewFile(fresh, highlightLimit, tabWidths[i])
 				} else {
-					fresh = loadReviewFile(workspaceRoot, revisions[fresh.repoRoot], fresh, highlightLimit, tabWidths[i])
+					fresh = loadReviewFile(workspaceRoot, bases[fresh.repoRoot], fresh, highlightLimit, tabWidths[i])
 				}
 				if reloading {
 					fresh.motion = compareReviewDocuments(previous, fresh.document)
@@ -497,31 +504,85 @@ func (m Model) reviewLoadCmd(start, end, nextStart int) tea.Cmd {
 	}
 }
 
-// resolveReviewRevisions resolves base in each distinct repo of files.
-func resolveReviewRevisions(base string, files []reviewFile) map[string]diffRevision {
+// reviewRepoBases is one repo's part of a review batch: the base resolved
+// there and, when the batch read went through, each file's old version by
+// repo-relative path. A file without one reads it with git show.
+type reviewRepoBases struct {
+	revision diffRevision
+	objects  map[string]gitcmd.CatFileObject
+}
+
+// baseFor returns repoRel's old version from the batch read, ok=false when
+// the file must read it itself.
+func (bases reviewRepoBases) baseFor(repoRel string) (baseVersion, bool) {
+	if !bases.revision.exists {
+		return baseVersion{}, true // unborn HEAD: everything is new
+	}
+	object, ok := bases.objects[repoRel]
+	if !ok {
+		return baseVersion{}, false
+	}
+	return baseVersionFromObject(object, maxReviewFileBytes)
+}
+
+// prefetchReviewBases resolves base in each distinct repo of files and reads
+// all their old versions there, one `git cat-file --batch` per repo.
+func prefetchReviewBases(base string, files []reviewFile) map[string]reviewRepoBases {
 	var repoRoots []string
-	seen := map[string]bool{}
+	relsByRepo := map[string][]string{}
+	requested := map[[2]string]bool{}
 	for _, file := range files {
-		if file.repoRoot != "" && !seen[file.repoRoot] {
-			seen[file.repoRoot] = true
+		if file.repoRoot == "" || file.staged != nil {
+			continue
+		}
+		if _, seen := relsByRepo[file.repoRoot]; !seen {
 			repoRoots = append(repoRoots, file.repoRoot)
 		}
+		if key := [2]string{file.repoRoot, file.repoRel}; !requested[key] {
+			requested[key] = true
+			relsByRepo[file.repoRoot] = append(relsByRepo[file.repoRoot], file.repoRel)
+		}
 	}
-	resolved := make([]diffRevision, len(repoRoots))
+	resolved := make([]reviewRepoBases, len(repoRoots))
 	forEachParallel(len(repoRoots), func(i int) {
-		withReviewLoadSlot(func() { resolved[i] = resolveDiffRevision(repoRoots[i], base) })
+		withReviewLoadSlot(func() { resolved[i] = prefetchRepoBases(repoRoots[i], base, relsByRepo[repoRoots[i]]) })
 	})
-	revisions := make(map[string]diffRevision, len(repoRoots))
+	bases := make(map[string]reviewRepoBases, len(repoRoots))
 	for i, repoRoot := range repoRoots {
-		revisions[repoRoot] = resolved[i]
+		bases[repoRoot] = resolved[i]
 	}
-	return revisions
+	return bases
+}
+
+// prefetchRepoBases asks one cat-file for the base commit, then every
+// file's old version. Anything short of a resolved commit falls back to
+// resolveDiffRevision, which words a bad base exactly as before and tells
+// an unborn HEAD apart.
+func prefetchRepoBases(repoRoot, base string, repoRels []string) reviewRepoBases {
+	name := base
+	if name == "" {
+		name = "HEAD"
+	}
+	names := make([]string, 0, len(repoRels)+1)
+	names = append(names, name+"^{commit}")
+	for _, repoRel := range repoRels {
+		names = append(names, name+":"+repoRel)
+	}
+	objects, err := gitcmd.CatFileBatch(repoRoot, names, maxReviewFileBytes)
+	if err != nil || len(objects) != len(names) || objects[0].Missing || objects[0].Type != "commit" {
+		return reviewRepoBases{revision: resolveDiffRevision(repoRoot, base)}
+	}
+	byRel := make(map[string]gitcmd.CatFileObject, len(repoRels))
+	for index, repoRel := range repoRels {
+		byRel[repoRel] = objects[index+1]
+	}
+	return reviewRepoBases{revision: diffRevision{name: name, exists: true}, objects: byRel}
 }
 
 // loadReviewFile reads the working-tree side through the workspace file jail
 // and diffs it against the base, already resolved in the file's own repo.
 // It is safe to run concurrently.
-func loadReviewFile(workspaceRoot string, revision diffRevision, file reviewFile, highlightLimit, tabWidth int) reviewFile {
+func loadReviewFile(workspaceRoot string, bases reviewRepoBases, file reviewFile, highlightLimit, tabWidth int) reviewFile {
 	data, binary, err := filetree.ReadContainedFile(workspaceRoot, file.workspaceRel)
 	exists := err == nil
 	switch {
@@ -553,9 +614,13 @@ func loadReviewFile(workspaceRoot string, revision diffRevision, file reviewFile
 		}
 		file.problem = "not in a git repository"
 	} else {
-		errText := revision.problem
+		errText := bases.revision.problem
 		if errText == "" {
-			document, errText = diffAgainstRevision(file.repoRoot, revision, file.repoRel, current, exists, maxReviewFileBytes)
+			base, ok := bases.baseFor(file.repoRel)
+			if !ok {
+				base = readBaseWithShow(file.repoRoot, bases.revision, file.repoRel, maxReviewFileBytes)
+			}
+			document, errText = diffAgainstBase(bases.revision.name, base, current, exists)
 		}
 		if errText != "" {
 			file.status, file.problem = reviewFailed, errText
@@ -771,6 +836,22 @@ func (m Model) reviewRepos() []string {
 	return repos
 }
 
+// reviewHasSeveralRepos reports whether the review spans more than one repo.
+// The status line asks every frame, so it stops at the second repo instead
+// of collecting and sorting them all.
+func (m Model) reviewHasSeveralRepos() bool {
+	if len(m.review.files) < 2 {
+		return false
+	}
+	first := m.reviewFileRepo(m.review.files[0])
+	for _, file := range m.review.files[1:] {
+		if m.reviewFileRepo(file) != first {
+			return true
+		}
+	}
+	return false
+}
+
 // selectReviewRepo moves to the first file (by path) of the next (step 1)
 // or previous (step -1) repo; at either end it stays.
 func (m Model) selectReviewRepo(step int) (Model, tea.Cmd) {
@@ -848,4 +929,32 @@ func (m Model) exitReview() Model {
 	m.mode = m.review.previousMode
 	m.review = reviewState{gen: m.review.gen}
 	return m
+}
+
+// withReviewStyleRefresh reloads the review's loaded files in place once
+// review mode is on screen after a color style switch: their documents hold
+// the old style's syntax colors. It runs after every Update, like
+// withHighlightJob, because the switch happens in the inspect dashboard,
+// where review results are not taken. Each file keeps its diff on screen
+// until its reload lands.
+func withReviewStyleRefresh(model tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
+	m, ok := model.(Model)
+	if !ok || m.mode != modeReview || m.review.styleEpoch == m.highlightStyleEpoch {
+		return model, cmd
+	}
+	m.review.styleEpoch = m.highlightStyleEpoch
+	files := slices.Clone(m.review.files)
+	reloading := false
+	for index := range files {
+		if files[index].loaded() {
+			files[index].loadGen++
+			files[index].reloading = true
+			reloading = true
+		}
+	}
+	if !reloading {
+		return m, cmd
+	}
+	m.review.files = files
+	return m, tea.Batch(cmd, m.reviewLoadBatchCmd(0))
 }

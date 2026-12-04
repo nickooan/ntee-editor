@@ -1,6 +1,7 @@
 package app
 
 import (
+	"image/color"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -11,20 +12,28 @@ import (
 // and a legend. Op-commands and the info panels (ntee-db, lsp, system) all
 // draw through it so they read as one design.
 
-var (
-	colBlue   = lipgloss.Color("#83a598")
-	colPurple = lipgloss.Color("#d3869b")
-)
+// Set from the active uiPalette (theme.go).
+var colBlue, colPurple color.Color
 
 var (
-	panelBorderStyle   = lipgloss.NewStyle().Foreground(colGutter).Background(colBg)
-	panelRuleStyle     = lipgloss.NewStyle().Foreground(colSelection).Background(colBg)
-	panelTitleStyle    = lipgloss.NewStyle().Bold(true).Foreground(colAqua).Background(colBg)
-	panelSubtitleStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
-	panelHeaderStyle   = lipgloss.NewStyle().Bold(true).Foreground(colComment).Background(colBg)
-	panelLabelStyle    = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
-	panelCommandStyle  = lipgloss.NewStyle().Bold(true).Foreground(colAqua).Background(colBg)
+	panelBorderStyle   lipgloss.Style
+	panelRuleStyle     lipgloss.Style
+	panelTitleStyle    lipgloss.Style
+	panelSubtitleStyle lipgloss.Style
+	panelHeaderStyle   lipgloss.Style
+	panelLabelStyle    lipgloss.Style
+	panelCommandStyle  lipgloss.Style
 )
+
+func rebuildPanelStyles() {
+	panelBorderStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colBg)
+	panelRuleStyle = lipgloss.NewStyle().Foreground(colSelection).Background(colBg)
+	panelTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(colAqua).Background(colBg)
+	panelSubtitleStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	panelHeaderStyle = lipgloss.NewStyle().Bold(true).Foreground(colComment).Background(colBg)
+	panelLabelStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
+	panelCommandStyle = lipgloss.NewStyle().Bold(true).Foreground(colAqua).Background(colBg)
+}
 
 // panelTable holds a table's column widths. A row is
 // "│ [m ]key… │ [middle… │ ]value… │": with marker, the key cell gains a

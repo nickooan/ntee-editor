@@ -67,3 +67,47 @@ func BenchmarkGrepPerLine(b *testing.B) {
 		}
 	}
 }
+
+// grepLargeBenchFiles fakes a snapshot of big source files (~200 KB each),
+// where regexp leaves its backtracker for the slower general matcher.
+func grepLargeBenchFiles(count int) []grepFile {
+	var builder strings.Builder
+	for line := 0; builder.Len() < 200<<10; line++ {
+		fmt.Fprintf(&builder, "\tresult%d := service.HandleRequest(ctx, request%d) // keep going, line %d\n", line, line, line)
+	}
+	content := builder.String()
+	starts := buildLineStarts(content)
+	files := make([]grepFile, count)
+	for index := range files {
+		files[index] = grepFile{rel: fmt.Sprintf("pkg%d/big%d.go", index%10, index), content: content, lineStarts: starts}
+	}
+	return files
+}
+
+// BenchmarkGrepLargeFiles scans 40 MB for a rare literal — the worst case a
+// debounced query pays on a big repo.
+func BenchmarkGrepLargeFiles(b *testing.B) {
+	files := grepLargeBenchFiles(200)
+	re := view.CreateMultilineSearchRegex("NeverPresentToken")
+	b.ReportAllocs()
+	for b.Loop() {
+		var hits []grepHit
+		for _, file := range files {
+			hits = appendGrepHits(hits, file, re, maxGrepResults)
+		}
+	}
+}
+
+// BenchmarkGrepLargeFilesLiteral is BenchmarkGrepLargeFiles through the
+// case-folded literal search a plain query now takes.
+func BenchmarkGrepLargeFilesLiteral(b *testing.B) {
+	files := grepLargeBenchFiles(200)
+	literal, _ := grepLiteralFor("NeverPresentToken")
+	b.ReportAllocs()
+	for b.Loop() {
+		var hits []grepHit
+		for _, file := range files {
+			hits = appendGrepLiteralHits(hits, file, literal, maxGrepResults)
+		}
+	}
+}

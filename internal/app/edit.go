@@ -78,6 +78,16 @@ func (e *editor) contentHashed() (content, hash string) {
 	return content, e.contentHash
 }
 
+// hashIfJoined returns contentHashed's hash when content is the buffer's
+// memoized join, without joining when it is not.
+func (e *editor) hashIfJoined(content string) (string, bool) {
+	if !e.contentCacheOK || e.contentCacheRev != e.rev || e.contentCache != content {
+		return "", false
+	}
+	_, hash := e.contentHashed()
+	return hash, true
+}
+
 func (e *editor) line() []rune { return []rune(e.lines[e.cy]) }
 
 func (e *editor) clampCursor() {

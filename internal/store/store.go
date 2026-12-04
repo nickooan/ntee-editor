@@ -95,6 +95,47 @@ type Draft struct {
 	At      int64       `json:"at"`
 }
 
+// DraftStash is a draft to save whose undo steps are still named by their
+// snapshot seqs (oldest first): reading those snapshots is the slow part of
+// a stash, so AssembleDraft does it where the save runs.
+type DraftStash struct {
+	Draft    Draft // Steps is left empty; AssembleDraft fills it
+	StepSeqs []int64
+}
+
+// AssembleDraft reads the stash's snapshots through read and returns the
+// draft to save: one step per snapshot found, then the live content as a
+// last "edit" step unless the newest snapshot already holds it.
+func AssembleDraft(read func(seq int64) (Snapshot, bool), stash DraftStash) Draft {
+	draft := stash.Draft
+	var steps []DraftStep
+	for _, seq := range stash.StepSeqs {
+		if snapshot, ok := read(seq); ok {
+			steps = append(steps, DraftStep{Kind: snapshot.Kind, Content: snapshot.Content})
+		}
+	}
+	if len(steps) == 0 || steps[len(steps)-1].Content != draft.Content {
+		steps = append(steps, DraftStep{Kind: "edit", Content: draft.Content})
+	}
+	draft.Steps = steps
+	return draft
+}
+
+// draftStasher is a Backend that saves a stash later, off the caller's
+// goroutine (AsyncWrites, and Scoped over it).
+type draftStasher interface {
+	StashDraft(stash DraftStash) error
+}
+
+// StashDraft saves stash through backend: queued when backend queues its
+// writes, else read and saved now.
+func StashDraft(backend Backend, stash DraftStash) error {
+	if stasher, ok := backend.(draftStasher); ok {
+		return stasher.StashDraft(stash)
+	}
+	return backend.SaveDraft(AssembleDraft(backend.SnapshotGet, stash))
+}
+
 // TabCursor is a tab's last cursor position (rune line/column).
 type TabCursor struct {
 	Cy int `json:"cy"`

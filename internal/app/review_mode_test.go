@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -392,4 +393,140 @@ func TestReviewMergesARepeatedFilesNotes(t *testing.T) {
 	if file.notes[0].contentHash != file.contentHash || file.noteIsEarlier(file.notes[0]) {
 		t.Fatal("notes shown with the loaded content take its hash")
 	}
+}
+
+// TestReviewPrefetchedBasesMatchPerFileShow pins the batch read to the
+// per-file `git show` it replaced: every kind of file loads identically.
+func TestReviewPrefetchedBasesMatchPerFileShow(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	workspace := t.TempDir()
+	repo := filepath.Join(workspace, "repo")
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", append([]string{"-C", repo, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(rel, content string) {
+		t.Helper()
+		path := filepath.Join(repo, filepath.FromSlash(rel))
+		must(t, os.MkdirAll(filepath.Dir(path), 0o755))
+		must(t, os.WriteFile(path, []byte(content), 0o644))
+	}
+	oversized := strings.Repeat("line of text\n", maxReviewFileBytes/13+1)
+	committed := map[string]string{
+		"modified.go":                     "package main\n\nfunc a() {}\n",
+		"deleted.go":                      "package main\n",
+		"binary-base.dat":                 "a\x00b\n",
+		"oversized.txt":                   oversized,
+		"oversized-bin.dat":               oversized + "\x00",
+		"dir with space/ünïcode file.txt": "old\r\ncontent\n",
+		"unchanged.txt":                   "same\n",
+	}
+	must(t, os.MkdirAll(repo, 0o755))
+	git("init", "-q")
+	for rel, content := range committed {
+		write(rel, content)
+	}
+	must(t, os.Symlink("unchanged.txt", filepath.Join(repo, "link.txt")))
+	git("add", "-A")
+	git("commit", "-q", "-m", "base")
+
+	write("modified.go", "package main\n\nfunc a() { b() }\n")
+	must(t, os.Remove(filepath.Join(repo, "deleted.go")))
+	write("binary-base.dat", "now text\n")
+	write("oversized.txt", "short now\n")
+	write("oversized-bin.dat", "short now\n")
+	write("dir with space/ünïcode file.txt", "new\ncontent\n")
+	write("added.go", "package main\n")
+
+	rels := []string{"modified.go", "deleted.go", "binary-base.dat", "oversized.txt", "oversized-bin.dat",
+		"dir with space/ünïcode file.txt", "unchanged.txt", "link.txt", "added.go", "dir with space"}
+	files := make([]reviewFile, len(rels))
+	for index, rel := range rels {
+		files[index] = reviewFile{workspaceRel: "repo/" + rel, repoRoot: repo, repoRel: rel}
+	}
+	for _, base := range []string{"", "HEAD"} {
+		prefetched := prefetchReviewBases(base, files)[repo]
+		if prefetched.objects == nil {
+			t.Fatalf("base %q: the batch read failed", base)
+		}
+		perFile := reviewRepoBases{revision: resolveDiffRevision(repo, base)}
+		for _, file := range files {
+			got := loadReviewFile(workspace, prefetched, file, 1<<20, 4)
+			want := loadReviewFile(workspace, perFile, file, 1<<20, 4)
+			if !reflect.DeepEqual(got, want) {
+				t.Errorf("base %q, %s: prefetched status=%v problem=%q, per-file status=%v problem=%q",
+					base, file.repoRel, got.status, got.problem, want.status, want.problem)
+			}
+		}
+	}
+}
+
+// TestReviewUnbornHeadShowsEverythingAdded: a repo without a commit has no
+// base, so every file is new, as before the batch read.
+func TestReviewUnbornHeadShowsEverythingAdded(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	workspace := t.TempDir()
+	repo := filepath.Join(workspace, "repo")
+	must(t, os.MkdirAll(repo, 0o755))
+	if out, err := exec.Command("git", "-C", repo, "init", "-q").CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v\n%s", err, out)
+	}
+	must(t, os.WriteFile(filepath.Join(repo, "new.go"), []byte("package main\n"), 0o644))
+	files := []reviewFile{{workspaceRel: "repo/new.go", repoRoot: repo, repoRel: "new.go"}}
+	bases := prefetchReviewBases("", files)[repo]
+	if bases.revision.exists || bases.revision.problem != "" {
+		t.Fatalf("an unborn HEAD resolves to no revision: %+v", bases.revision)
+	}
+	if loaded := loadReviewFile(workspace, bases, files[0], 1<<20, 4); loaded.status != reviewAdded {
+		t.Fatalf("status = %v (%s)", loaded.status, loaded.problem)
+	}
+}
+
+// BenchmarkReviewBaseRead reads 100 files' old versions: one cat-file per
+// repo against one git show per file.
+func BenchmarkReviewBaseRead(b *testing.B) {
+	if _, err := exec.LookPath("git"); err != nil {
+		b.Skip("git not installed")
+	}
+	repo := b.TempDir()
+	files := make([]reviewFile, 100)
+	for index := range files {
+		rel := fmt.Sprintf("pkg/file%03d.go", index)
+		path := filepath.Join(repo, filepath.FromSlash(rel))
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			b.Fatal(err)
+		}
+		if err := os.WriteFile(path, []byte(strings.Repeat("package pkg\n", 50)), 0o644); err != nil {
+			b.Fatal(err)
+		}
+		files[index] = reviewFile{workspaceRel: rel, repoRoot: repo, repoRel: rel}
+	}
+	for _, args := range [][]string{{"init", "-q"}, {"add", "-A"}, {"commit", "-q", "-m", "base"}} {
+		if out, err := exec.Command("git", append([]string{"-C", repo, "-c", "user.email=t@t", "-c", "user.name=t"}, args...)...).CombinedOutput(); err != nil {
+			b.Fatalf("git %v: %v\n%s", args, err, out)
+		}
+	}
+	b.Run("cat-file batch", func(b *testing.B) {
+		for b.Loop() {
+			bases := prefetchReviewBases("", files)[repo]
+			for _, file := range files {
+				bases.baseFor(file.repoRel)
+			}
+		}
+	})
+	b.Run("show per file", func(b *testing.B) {
+		for b.Loop() {
+			revision := resolveDiffRevision(repo, "")
+			forEachParallel(len(files), func(index int) {
+				withReviewLoadSlot(func() { readBaseWithShow(repo, revision, files[index].repoRel, maxReviewFileBytes) })
+			})
+		}
+	})
 }

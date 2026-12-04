@@ -5,6 +5,7 @@ import (
 	"path"
 	"regexp"
 	"runtime"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -31,6 +32,9 @@ type grepFile struct {
 	rel        string
 	content    string  // CRLF-normalized; line boundaries match view.NormalizeLines
 	lineStarts []int32 // byte offset of each line start; [0] == 0
+	// hasNonASCIIFoldRunes: the content holds K or ſ, which (?i) folds onto
+	// k and s, so a literal query naming those letters uses the regexp here.
+	hasNonASCIIFoldRunes bool
 }
 
 type grepHit struct {
@@ -70,10 +74,12 @@ type grepBatchMsg struct {
 // grepTickMsg fires when the debounce window after a query change elapses.
 type grepTickMsg struct{ gen int }
 
-// grepResultsMsg delivers a background scan's hits.
+// grepResultsMsg delivers a background scan's hits. coveredFiles is how many
+// snapshot files (a prefix, in corpus order) the hits were searched over.
 type grepResultsMsg struct {
-	gen     int
-	results []grepHit
+	gen          int
+	results      []grepHit
+	coveredFiles int
 }
 
 // openGrep opens the overlay immediately and kicks off the snapshot load in
@@ -124,8 +130,9 @@ func (m Model) beginGrep(target grepTarget) Model {
 	m.grep.loading = true
 	m.grep.loadBytes = 0
 	m.grep.gen++
-	m.grep.searchGen++ // invalidates any tick left over from a prior session
+	m.grep.nextSearchGen() // invalidates any tick left over from a prior session
 	m.grep.resultsGen = m.grep.searchGen
+	m.grep.resultsCoverFiles = 0
 	return m
 }
 
@@ -149,7 +156,7 @@ func (m Model) openGrepOver(files []grepFile, target grepTarget) Model {
 // starts indexed.
 func newGrepFile(rel, content string) grepFile {
 	content = strings.ReplaceAll(content, "\r\n", "\n")
-	return grepFile{rel: rel, content: content, lineStarts: buildLineStarts(content)}
+	return grepFile{rel: rel, content: content, lineStarts: buildLineStarts(content), hasNonASCIIFoldRunes: containsNonASCIIFoldRunes(content)}
 }
 
 // closeGrep hides the overlay and releases the snapshot — grep.files can hold
@@ -236,8 +243,18 @@ func (m Model) handleGrepBatch(msg grepBatchMsg) (tea.Model, tea.Cmd) {
 	}
 	if len([]rune(m.grep.query)) >= 2 {
 		searchIdle := m.grep.resultsGen == m.grep.searchGen
-		if done || (searchIdle && len(msg.files) > 0) {
-			m.grep.searchGen++
+		switch {
+		case searchIdle && len(m.grep.results) >= maxGrepResults:
+			// The first maxGrepResults hits in corpus order are already
+			// known; files appended after them cannot change that.
+			m.grep.resultsCoverFiles = len(m.grep.files)
+		case searchIdle && (done || len(msg.files) > 0):
+			// The displayed hits cover a prefix for this same query: scan
+			// only the files added since and append.
+			m.grep.nextSearchGen()
+			cmds = append(cmds, m.grepSearchCmdFrom(m.grep.resultsCoverFiles, m.grep.results))
+		case done:
+			m.grep.nextSearchGen()
 			cmds = append(cmds, m.grepSearchCmd())
 		}
 	}
@@ -262,6 +279,7 @@ func (m Model) handleGrepResults(msg grepResultsMsg) (tea.Model, tea.Cmd) {
 	}
 	m.grep.results = msg.results
 	m.grep.resultsGen = msg.gen
+	m.grep.resultsCoverFiles = msg.coveredFiles
 	m.grep.index = 0
 	return m.refreshGrepPreview()
 }
@@ -271,7 +289,7 @@ func (m Model) handleGrepResults(msg grepResultsMsg) (tea.Model, tea.Cmd) {
 // earlier pending tick, so only the last keystroke's tick fires a search. Old
 // results stay displayed until the new ones land (no flicker).
 func (m Model) queueGrepSearch() (Model, tea.Cmd) {
-	m.grep.searchGen++
+	m.grep.nextSearchGen()
 	if len([]rune(m.grep.query)) < 2 {
 		m.grep.results = nil
 		m.grep.index = 0
@@ -283,20 +301,43 @@ func (m Model) queueGrepSearch() (Model, tea.Cmd) {
 	return m, tea.Tick(grepDebounce, func(time.Time) tea.Msg { return grepTickMsg{gen: gen} })
 }
 
-// grepSearchCmd scans the snapshot off the UI goroutine. Contiguous chunks go
-// to a bounded worker pool — per-worker hit slices need no locks, and merging
-// in worker order keeps results in corpus order, identical to a sequential
-// scan. The workers share one compiled regex: since Go 1.12 regexp pools its
-// match state internally, so concurrent use scales without Copy.
+// nextSearchGen moves to a new search generation and tells scans still
+// running for an older one to stop.
+func (state *grepState) nextSearchGen() {
+	state.searchGen++
+	if state.latestSearchGen != nil {
+		state.latestSearchGen.Store(int64(state.searchGen))
+	}
+}
+
+// grepSearchCmd scans the whole snapshot for the current query.
 func (m Model) grepSearchCmd() tea.Cmd {
+	return m.grepSearchCmdFrom(0, nil)
+}
+
+// grepSearchCmdFrom scans the snapshot from file index from on, off the UI
+// goroutine, and appends the hits to base (the hits over files[:from] for
+// the same query). Contiguous chunks go to a bounded worker pool — per-worker
+// hit slices need no locks, and merging in worker order keeps results in
+// corpus order, identical to a sequential scan. The workers share one
+// compiled regex: since Go 1.12 regexp pools its match state internally, so
+// concurrent use scales without Copy. Workers stop early once a newer search
+// generation started: its result would be dropped anyway.
+func (m Model) grepSearchCmdFrom(from int, base []grepHit) tea.Cmd {
 	gen := m.grep.searchGen
 	query := m.grep.query
-	files := m.grep.files
+	allFiles := m.grep.files
+	latest := m.grep.latestSearchGen
+	base = slices.Clone(base)
 	return func() tea.Msg {
 		re := view.CreateMultilineSearchRegex(query)
-		if re == nil || len(files) == 0 {
-			return grepResultsMsg{gen: gen}
+		files := allFiles[min(from, len(allFiles)):]
+		if re == nil || len(files) == 0 || len(base) >= maxGrepResults {
+			return grepResultsMsg{gen: gen, results: base, coveredFiles: len(allFiles)}
 		}
+		literal, isLiteral := grepLiteralFor(query)
+		superseded := func() bool { return latest != nil && latest.Load() != int64(gen) }
+		limit := maxGrepResults - len(base)
 		workers := min(runtime.NumCPU(), len(files))
 		chunk := (len(files) + workers - 1) / workers
 		hitsByWorker := make([][]grepHit, workers)
@@ -311,8 +352,15 @@ func (m Model) grepSearchCmd() tea.Cmd {
 				defer wg.Done()
 				var hits []grepHit
 				for _, f := range files[lo:hi] {
-					hits = appendGrepHits(hits, f, re, maxGrepResults)
-					if len(hits) >= maxGrepResults {
+					if superseded() {
+						return
+					}
+					if isLiteral && literal.appliesTo(f) {
+						hits = appendGrepLiteralHits(hits, f, literal, limit)
+					} else {
+						hits = appendGrepHits(hits, f, re, limit)
+					}
+					if len(hits) >= limit {
 						break
 					}
 				}
@@ -320,7 +368,7 @@ func (m Model) grepSearchCmd() tea.Cmd {
 			}(w, lo, hi)
 		}
 		wg.Wait()
-		var results []grepHit
+		results := base
 		for _, hits := range hitsByWorker {
 			take := min(len(hits), maxGrepResults-len(results))
 			results = append(results, hits[:take]...)
@@ -328,7 +376,7 @@ func (m Model) grepSearchCmd() tea.Cmd {
 				break
 			}
 		}
-		return grepResultsMsg{gen: gen, results: results}
+		return grepResultsMsg{gen: gen, results: results, coveredFiles: len(allFiles)}
 	}
 }
 

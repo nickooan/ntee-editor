@@ -15,6 +15,7 @@ import (
 	"flag"
 	"fmt"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"slices"
 	"sort"
@@ -220,7 +221,10 @@ func runEditor(absRoot, startFile string, startLine int) int {
 		model = model.WithOnlyFile(startFile).WithStartFile(startFile, startLine)
 	}
 
-	program := tea.NewProgram(model)
+	// The editor takes its own termination signals (signals.go), so they quit
+	// through Update and keep unsaved edits instead of ending the program
+	// before it saves anything.
+	program := tea.NewProgram(model, tea.WithoutSignalHandler())
 	if receiver != nil {
 		receiver.SetSink(func(msg any) { program.Send(msg) })
 	}
@@ -228,9 +232,22 @@ func runEditor(absRoot, startFile string, startLine int) int {
 		manager.SetSink(func(msg any) { program.Send(msg) })
 		defer manager.ShutdownAll()
 	}
-	if _, err := program.Run(); err != nil {
+	signals := make(chan os.Signal, 2)
+	signal.Notify(signals, terminationSignals...)
+	forwarder, forwarding := &signalForwarder{}, make(chan struct{})
+	go forwarder.run(signals, program, forwarding)
+	_, err := program.Run()
+	// Taken until the terminal is restored, so a signal then can't kill the
+	// process with the terminal still in raw mode; the deferred cleanup
+	// after it is interruptible again.
+	close(forwarding)
+	signal.Stop(signals)
+	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
 		return 1
+	}
+	if received := forwarder.received(); received != nil {
+		return exitCodeForSignal(received)
 	}
 	return 0
 }

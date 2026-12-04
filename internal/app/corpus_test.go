@@ -3,6 +3,7 @@ package app
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -189,15 +190,16 @@ func TestWarmStartLoadsPersistedCorpus(t *testing.T) {
 	}
 }
 
-// findCorpusMsg executes cmd and digs the corpusMsg out of the result,
-// unwrapping tea.BatchMsg nesting.
-func findCorpusMsg(t *testing.T, cmd tea.Cmd) (corpusMsg, bool) {
+// findCorpusMsg executes cmd and digs the rebuild's result out of it — a
+// fresh corpusMsg, or corpusUnchangedMsg when the signature held — unwrapping
+// tea.BatchMsg nesting.
+func findCorpusMsg(t *testing.T, cmd tea.Cmd) (tea.Msg, bool) {
 	t.Helper()
 	if cmd == nil {
-		return corpusMsg{}, false
+		return nil, false
 	}
 	switch msg := cmd().(type) {
-	case corpusMsg:
+	case corpusMsg, corpusUnchangedMsg:
 		return msg, true
 	case tea.BatchMsg:
 		for _, sub := range msg {
@@ -206,7 +208,7 @@ func findCorpusMsg(t *testing.T, cmd tea.Cmd) (corpusMsg, bool) {
 			}
 		}
 	}
-	return corpusMsg{}, false
+	return nil, false
 }
 
 // TestQueryKeyBranchesPropagateCorpusRebuild is the regression test for the
@@ -231,11 +233,11 @@ func TestQueryKeyBranchesPropagateCorpusRebuild(t *testing.T) {
 		}
 		rebuilt, ok := findCorpusMsg(t, cmd)
 		if !ok {
-			t.Fatalf("%s: returned cmd does not deliver a corpusMsg", name)
+			t.Fatalf("%s: returned cmd does not deliver the rebuild's result", name)
 		}
 		next, _ = m.Update(rebuilt)
 		m = next.(Model)
-		if m.corpusRebuilding || time.Since(m.corpusBuiltAt) > corpusTTL {
+		if m.corpusRebuilding || time.Since(m.corpusFreshAt()) > corpusTTL {
 			t.Fatalf("%s: delivering the rebuild must clear the latch", name)
 		}
 	}
@@ -302,5 +304,85 @@ func TestCorpusMsgRefreshesOpenGotoFinder(t *testing.T) {
 	}
 	if got := m.fuzzySelectedPath(); got != selected {
 		t.Fatalf("selection moved across the rebuild: %q → %q", selected, got)
+	}
+}
+
+// TestCorpusRebuildSkipsWalkWhileSignatureHolds: a TTL rebuild over an
+// unchanged tree stat-sweeps instead of walking, restarts the TTL, and leaves
+// the corpus identity (and every memo keyed on it) alone.
+func TestCorpusRebuildSkipsWalkWhileSignatureHolds(t *testing.T) {
+	m, root := corpusModel(t)
+	m = rebuildCorpusNow(m)
+	builtAt := m.corpusBuiltAt
+	// Editing a file's content changes nothing the corpus holds.
+	must(t, os.WriteFile(filepath.Join(root, "keep.go"), []byte("package changed\n"), 0o644))
+
+	msg := m.rebuildCorpusCmd()()
+	unchanged, ok := msg.(corpusUnchangedMsg)
+	if !ok {
+		t.Fatalf("an unchanged tree must skip the walk, got %T", msg)
+	}
+	m.corpusRebuilding = true
+	next, _ := m.Update(unchanged)
+	m = next.(Model)
+	if m.corpusRebuilding || !m.corpusBuiltAt.Equal(builtAt) || m.corpusVerifiedAt.IsZero() {
+		t.Fatalf("rebuilding=%v builtAt moved=%v verifiedAt=%v", m.corpusRebuilding, !m.corpusBuiltAt.Equal(builtAt), m.corpusVerifiedAt)
+	}
+
+	// The verification restarts the TTL.
+	m.corpusBuiltAt = time.Now().Add(-time.Minute)
+	if _, cmd := m.ensureCorpus(); cmd != nil {
+		t.Fatal("a fresh verification keeps the corpus within its TTL")
+	}
+	m.corpusVerifiedAt = time.Now().Add(-time.Minute)
+	if _, cmd := m.ensureCorpus(); cmd == nil {
+		t.Fatal("past the TTL a rebuild fires")
+	}
+}
+
+// TestCorpusRebuildWalksWhenTheTreeChanged: an added file, a .gitignore
+// edited in place, a changed ignore config, and a truncated corpus all walk.
+func TestCorpusRebuildWalksWhenTheTreeChanged(t *testing.T) {
+	later := time.Now().Add(time.Hour)
+	cases := map[string]func(t *testing.T, m Model, root string) Model{
+		"file added": func(t *testing.T, m Model, root string) Model {
+			must(t, os.WriteFile(filepath.Join(root, "added.go"), []byte("x\n"), 0o644))
+			must(t, os.Chtimes(root, later, later))
+			return m
+		},
+		"gitignore edited in place": func(t *testing.T, m Model, root string) Model {
+			must(t, os.WriteFile(filepath.Join(root, ".gitignore"), []byte("*.log\nkeep.go\n"), 0o644))
+			must(t, os.Chtimes(filepath.Join(root, ".gitignore"), later, later))
+			return m
+		},
+		"ignore config changed": func(t *testing.T, m Model, root string) Model {
+			m.cfg.Tree.Ignore = append(slices.Clone(m.cfg.Tree.Ignore), "vendor")
+			return m
+		},
+		"truncated corpus": func(t *testing.T, m Model, root string) Model {
+			m.corpusSignature.walk.Truncated = true
+			return m
+		},
+	}
+	for name, change := range cases {
+		t.Run(name, func(t *testing.T) {
+			m, root := corpusModel(t)
+			m = rebuildCorpusNow(m)
+			m = change(t, m, root)
+			if msg, ok := m.rebuildCorpusCmd()().(corpusMsg); !ok {
+				t.Fatalf("a changed tree must walk, got %T", msg)
+			}
+		})
+	}
+}
+
+// TestStaleCorpusUnchangedMsgIsDropped: a verification for a root the user
+// has since left must not restart the new root's TTL.
+func TestStaleCorpusUnchangedMsgIsDropped(t *testing.T) {
+	m, _ := corpusModel(t)
+	m = rebuildCorpusNow(m)
+	next, _ := m.Update(corpusUnchangedMsg{verifiedAt: time.Now(), rootGen: m.rootGen + 1})
+	if !next.(Model).corpusVerifiedAt.IsZero() {
+		t.Fatal("a stale verification is dropped")
 	}
 }

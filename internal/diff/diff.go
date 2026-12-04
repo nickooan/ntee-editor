@@ -19,7 +19,7 @@ type Op struct {
 }
 
 // maxD bounds the Myers search depth. The backtracking trace costs
-// O(maxD²) ints (~16MB at 1024), and a real review diff — after common
+// O(maxD²) ints (~8MB at 1024), and a real review diff — after common
 // prefix/suffix trimming — sits far below it. Past the bound the middle is
 // split at lines unique to both sides (anchoredDiff) and each piece diffed
 // on its own; only a piece with no such line degrades to "everything
@@ -97,6 +97,9 @@ func myers(a, b []int, aOff, bOff int) []Op {
 	bound := min(n+m, maxD)
 	size := 2*bound + 1
 	v := make([]int, size) // furthest x per diagonal k, index k+bound
+	// trace[d] keeps only diagonals -d..d of v after step d (index k+d): the
+	// backtrack from step d+1 reads no others, and copying all 2*bound+1
+	// every step cost ~16 MB when the bound was hit.
 	var trace [][]int
 	found, dFound := false, 0
 	for d := 0; d <= bound && !found; d++ {
@@ -117,7 +120,7 @@ func myers(a, b []int, aOff, bOff int) []Op {
 				found, dFound = true, d
 			}
 		}
-		trace = append(trace, append([]int(nil), v...))
+		trace = append(trace, append([]int(nil), v[bound-d:bound+d+1]...))
 	}
 	if !found {
 		return anchoredDiff(a, b, aOff, bOff) // bound exceeded: a big rewrite
@@ -127,15 +130,15 @@ func myers(a, b []int, aOff, bOff int) []Op {
 	rev := make([]Op, 0, n+m)
 	x, y := n, m
 	for d := dFound; d > 0; d-- {
-		prev := trace[d-1]
+		prev, prevOffset := trace[d-1], d-1
 		k := x - y
 		var prevK int
-		if k == -d || (k != d && prev[k-1+bound] < prev[k+1+bound]) {
+		if k == -d || (k != d && prev[k-1+prevOffset] < prev[k+1+prevOffset]) {
 			prevK = k + 1
 		} else {
 			prevK = k - 1
 		}
-		prevX := prev[prevK+bound]
+		prevX := prev[prevK+prevOffset]
 		prevY := prevX - prevK
 		for x > prevX && y > prevY { // the snake into this frontier
 			rev = append(rev, Op{Kind: Equal, AIdx: aOff + x - 1, BIdx: bOff + y - 1})

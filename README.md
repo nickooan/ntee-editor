@@ -287,7 +287,7 @@ select, exec) can be rebound (see [Custom keybindings](#custom-keybindings)).
 | `Ctrl+T` | **Inspection dashboard**: store stats, LSP control, op-commands, keybinds, code style, external messages, agent edits ([below](#inspection-mode-ctrlt)) |
 | `Ctrl+R` | **Run an op-command** on the open file: pick a saved command, fill its `{$1}` `{$2}` args, watch the output stream ([below](#op-commands-ctrlr)) |
 | `Shift+Tab` | Cycle the focused tab (wraps) |
-| `Ctrl+Q` / `Ctrl+C` | Quit (session saved). `Ctrl+C` always quits, whatever the bindings |
+| `Ctrl+Q` / `Ctrl+C` | Quit, after a **Quit / Cancel** box that says what quitting does; press it again to quit at once. Unsaved edits are kept as drafts and the session is saved. `Ctrl+C` always asks, whatever the bindings. Closing the terminal or a `kill` (SIGHUP, SIGTERM, SIGINT) quits the same way without asking, keeping unsaved edits |
 
 ### Query bar (home)
 
@@ -873,7 +873,7 @@ Saving from the pane rewrites the whole file, so comments are lost (the
 previous version is kept as `config.yaml.bak`).
 
 - A key must be a `ctrl+…` / `alt+…` chord, `f1`–`f12`, or `shift+tab`, and
-  each key can belong to one action. `ctrl+c` is reserved (always quits).
+  each key can belong to one action. `ctrl+c` is reserved (it always asks to quit).
 - Actions you leave out keep their defaults. A bad entry (unknown action,
   invalid or duplicate key) keeps the default too and is reported in the
   status bar at startup.

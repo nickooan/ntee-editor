@@ -188,23 +188,64 @@ func resolveDiffRevision(repoRoot, base string) diffRevision {
 // maxBaseBytes > 0 refuses an old version larger than it, as the caller
 // refuses a current one.
 func diffAgainstRevision(repoRoot string, revision diffRevision, repoRel string, current []string, currentExists bool, maxBaseBytes int) (diffDocument, string) {
-	doc := diffDocument{lines: current}
-	rev, revisionExists := revision.name, revision.exists
-	var old []string
-	inBase := false
-	if revisionExists {
-		out, err := gitcmd.Out(repoRoot, "show", rev+":"+repoRel)
-		switch {
-		case err != nil:
-			// path absent in that revision: a new file
-		case bytes.IndexByte(out, 0) >= 0:
-			return diffDocument{}, "old version is binary"
-		case maxBaseBytes > 0 && len(out) > maxBaseBytes:
-			return diffDocument{}, fmt.Sprintf("old version is larger than %d MB — not shown", maxBaseBytes>>20)
-		default:
-			old, inBase = splitBufferLines(string(out)), true
-		}
+	return diffAgainstBase(revision.name, readBaseWithShow(repoRoot, revision, repoRel, maxBaseBytes), current, currentExists)
+}
+
+// baseVersion is a file's old version at a diff's base revision. inBase is
+// false when the path is absent there (a new file); problem refuses it.
+type baseVersion struct {
+	lines   []string
+	inBase  bool
+	problem string
+}
+
+// readBaseWithShow reads one file's old version with `git show`.
+func readBaseWithShow(repoRoot string, revision diffRevision, repoRel string, maxBaseBytes int) baseVersion {
+	if !revision.exists {
+		return baseVersion{}
 	}
+	out, err := gitcmd.Out(repoRoot, "show", revision.name+":"+repoRel)
+	switch {
+	case err != nil:
+		return baseVersion{} // path absent in that revision: a new file
+	case bytes.IndexByte(out, 0) >= 0:
+		return baseVersion{problem: binaryBaseProblem}
+	case maxBaseBytes > 0 && len(out) > maxBaseBytes:
+		return baseVersion{problem: oversizedBaseProblem(maxBaseBytes)}
+	}
+	return baseVersion{lines: splitBufferLines(string(out)), inBase: true}
+}
+
+// baseVersionFromObject is readBaseWithShow's result from a batch-read
+// object (the same raw blob `git show` prints). ok is false for an object
+// git show treats differently (a tree): the caller reads it with git show.
+func baseVersionFromObject(object gitcmd.CatFileObject, maxBaseBytes int) (baseVersion, bool) {
+	switch {
+	case object.Missing:
+		return baseVersion{}, true
+	case object.Type != "blob":
+		return baseVersion{}, false
+	case object.ContainsNul:
+		return baseVersion{problem: binaryBaseProblem}, true
+	case object.Oversized || (maxBaseBytes > 0 && object.Size > int64(maxBaseBytes)):
+		return baseVersion{problem: oversizedBaseProblem(maxBaseBytes)}, true
+	}
+	return baseVersion{lines: splitBufferLines(string(object.Content)), inBase: true}, true
+}
+
+const binaryBaseProblem = "old version is binary"
+
+func oversizedBaseProblem(maxBaseBytes int) string {
+	return fmt.Sprintf("old version is larger than %d MB — not shown", maxBaseBytes>>20)
+}
+
+// diffAgainstBase diffs the current lines against a file's old version.
+func diffAgainstBase(revisionName string, base baseVersion, current []string, currentExists bool) (diffDocument, string) {
+	if base.problem != "" {
+		return diffDocument{}, base.problem
+	}
+	doc := diffDocument{lines: current}
+	rev, old, inBase := revisionName, base.lines, base.inBase
 	switch {
 	case !currentExists && !inBase:
 		return diffDocument{}, "not in the working tree or " + rev

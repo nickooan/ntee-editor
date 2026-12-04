@@ -14,13 +14,22 @@ import (
 )
 
 var (
-	opSuccessStyle  = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Background(colBg)
-	opFailureStyle  = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colBg)
-	opRunningStyle  = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBg)
-	opInputStyle    = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
-	opLinkStyle     = lipgloss.NewStyle().Foreground(colBlue).Underline(true).Background(colBg)
-	opLinkHintStyle = lipgloss.NewStyle().Foreground(colBlue).Background(colBg)
+	opSuccessStyle  lipgloss.Style
+	opFailureStyle  lipgloss.Style
+	opRunningStyle  lipgloss.Style
+	opInputStyle    lipgloss.Style
+	opLinkStyle     lipgloss.Style
+	opLinkHintStyle lipgloss.Style
 )
+
+func rebuildOpModeStyles() {
+	opSuccessStyle = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Background(colBg)
+	opFailureStyle = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colBg)
+	opRunningStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBg)
+	opInputStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
+	opLinkStyle = lipgloss.NewStyle().Foreground(colBlue).Underline(true).Background(colBg)
+	opLinkHintStyle = lipgloss.NewStyle().Foreground(colBlue).Background(colBg)
+}
 
 const opPreviewMaxLines = 4
 

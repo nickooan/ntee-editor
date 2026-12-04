@@ -79,3 +79,17 @@ func TestTimeoutKillsHungGit(t *testing.T) {
 		t.Fatalf("took %s, timeout not enforced", elapsed)
 	}
 }
+
+func TestSubcommandOfSkipsGlobalOptions(t *testing.T) {
+	cases := map[string][]string{
+		"status": {"--no-optional-locks", "status", "--porcelain"},
+		"show":   {"show", "HEAD:a"},
+		"-c":     {"-c"},
+		"":       nil,
+	}
+	for want, args := range cases {
+		if got := subcommandOf(args); got != want {
+			t.Errorf("subcommandOf(%q) = %q, want %q", args, got, want)
+		}
+	}
+}

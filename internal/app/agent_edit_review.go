@@ -81,6 +81,7 @@ func (m *Model) canEnterAgentEditReview(record store.AgentEditSession) bool {
 
 func (m Model) startAgentEditReview(record store.AgentEditSession, trace bool) (Model, tea.Cmd) {
 	m.review = reviewState{
+		styleEpoch:      m.highlightStyleEpoch,
 		gen:             m.review.gen + 1,
 		preparing:       true,
 		previousMode:    m.mode,

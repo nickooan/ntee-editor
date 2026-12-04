@@ -430,7 +430,7 @@ func TestInspectSystemPane(t *testing.T) {
 func TestInspectSyscolorPersistsAndApplies(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	t.Cleanup(func() { syntax.SetStyle("gruvbox") }) // SetStyle is package-global
+	restoreDefaultColorStyle(t) // the style and palette are package-global
 
 	m, _ := newTestModel(t, nil)
 	m = m.openFileAt("main.go")
@@ -478,7 +478,7 @@ func TestInspectSyscolorRejectsUnknown(t *testing.T) {
 	for _, cmd := range []string{"syscolor", "syscolor nope"} {
 		next, _ := m.runInspectCommand(cmd)
 		m = next.(Model)
-		if !strings.HasPrefix(m.errText, "usage: syscolor <") || !strings.Contains(m.errText, "monokai") {
+		if !strings.HasPrefix(m.errText, "usage: syscolor <style>") || !strings.Contains(m.errText, "press → to pick") {
 			t.Fatalf("%q: errText = %q", cmd, m.errText)
 		}
 	}
@@ -489,7 +489,7 @@ func TestInspectSyscolorRejectsUnknown(t *testing.T) {
 
 func TestInspectSyscolorKeepsDirtyBuffer(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Cleanup(func() { syntax.SetStyle("gruvbox") })
+	restoreDefaultColorStyle(t)
 
 	m, _ := newTestModel(t, nil)
 	m = m.openFileAt("main.go")
@@ -556,7 +556,7 @@ func TestStylePickerFocus(t *testing.T) {
 }
 
 func TestStylePickerBrowsingDoesNotApply(t *testing.T) {
-	t.Cleanup(func() { syntax.SetStyle("gruvbox") })
+	restoreDefaultColorStyle(t)
 	m := systemPanel(t)
 	m = m.openFileAt("main.go")
 	m = key(m, ctrlKey('t'))
@@ -583,7 +583,7 @@ func TestStylePickerBrowsingDoesNotApply(t *testing.T) {
 func TestStylePickerEnterAppliesAndPersists(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	t.Cleanup(func() { syntax.SetStyle("gruvbox") })
+	restoreDefaultColorStyle(t)
 	m := systemPanel(t)
 	m = key(m, keyPress(tea.KeyRight))
 	for syntaxStyles[m.stylePicker.index] != "dracula" {
@@ -597,7 +597,7 @@ func TestStylePickerEnterAppliesAndPersists(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "dracula") {
 		t.Fatalf("style should persist to the user config: %v %q", err, data)
 	}
-	if frame := ansi.Strip(m.render()); !strings.Contains(frame, "dracula  current") {
+	if frame := ansi.Strip(m.render()); !frameHasRow(frame, "▸ dracula", "current") {
 		t.Fatalf("the applied style should become current:\n%s", frame)
 	}
 }

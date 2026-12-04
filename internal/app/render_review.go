@@ -16,23 +16,24 @@ import (
 	"github.com/nickooan/ntee-editor/internal/view"
 )
 
-// reviewBadge is a file's one-letter status and its color in the left list.
+// reviewBadge is a file's one-letter status and its color in the left list
+// (from the active palette).
 func reviewBadge(status reviewFileStatus) (badge, color string) {
 	switch status {
 	case reviewModified:
-		return "M", "#fabd2f"
+		return "M", activePalette.yellow
 	case reviewAdded:
-		return "A", "#b8bb26"
+		return "A", activePalette.green
 	case reviewDeleted:
-		return "D", "#fb4934"
+		return "D", activePalette.red
 	case reviewUnchanged:
-		return "=", "#928374"
+		return "=", activePalette.comment
 	case reviewBinary, reviewTooLarge:
-		return "B", "#928374"
+		return "B", activePalette.comment
 	case reviewMissing, reviewFailed:
-		return "!", "#fb4934"
+		return "!", activePalette.red
 	default:
-		return "…", "#928374"
+		return "…", activePalette.comment
 	}
 }
 
@@ -91,8 +92,8 @@ func (m Model) reviewSidebarRow(row int) sidebarRow {
 }
 
 // hexInjectGlow is the background a row injected into the review list starts
-// from, before it fades into the pane.
-const hexInjectGlow = "#4b5a1c"
+// from, before it fades into the pane (set from the active uiPalette).
+var hexInjectGlow string
 
 // injectingReviewRow draws a left-pane row that just joined the list: it
 // slides in from a few cells right and its glow fades out. Any other row is
@@ -130,13 +131,22 @@ func (m Model) activateReviewRow(rowIndex int) (Model, bool) {
 }
 
 var (
-	reviewHeaderPathStyle = lipgloss.NewStyle().Bold(true).Foreground(colFg).Background(colBg)
-	reviewHeaderDimStyle  = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
-	reviewHeaderAddStyle  = lipgloss.NewStyle().Foreground(colGreen).Background(colBg)
-	reviewHeaderDelStyle  = lipgloss.NewStyle().Foreground(colRed).Background(colBg)
-	reviewUnseenStyle     = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBgChrome)
-	reviewNoteCountStyle  = lipgloss.NewStyle().Foreground(colAqua).Background(colBgChrome)
+	reviewHeaderPathStyle lipgloss.Style
+	reviewHeaderDimStyle  lipgloss.Style
+	reviewHeaderAddStyle  lipgloss.Style
+	reviewHeaderDelStyle  lipgloss.Style
+	reviewUnseenStyle     lipgloss.Style
+	reviewNoteCountStyle  lipgloss.Style
 )
+
+func rebuildReviewStyles() {
+	reviewHeaderPathStyle = lipgloss.NewStyle().Bold(true).Foreground(colFg).Background(colBg)
+	reviewHeaderDimStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	reviewHeaderAddStyle = lipgloss.NewStyle().Foreground(colGreen).Background(colBg)
+	reviewHeaderDelStyle = lipgloss.NewStyle().Foreground(colRed).Background(colBg)
+	reviewUnseenStyle = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBgChrome)
+	reviewNoteCountStyle = lipgloss.NewStyle().Foreground(colAqua).Background(colBgChrome)
+}
 
 // renderReview draws the main pane: a one-line header naming the selected
 // file, its repo, and its change counts, above the shared diff renderer.
@@ -446,7 +456,7 @@ func (m Model) renderReviewStatus() string {
 		noteHint = "[/] note · "
 	}
 	repoHint := ""
-	if len(m.reviewRepos()) > 1 {
+	if m.reviewHasSeveralRepos() {
 		repoHint = "{/} repo · "
 	}
 	commentHint := ""

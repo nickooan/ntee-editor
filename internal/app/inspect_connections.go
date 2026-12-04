@@ -6,6 +6,7 @@ import (
 	"time"
 
 	tea "charm.land/bubbletea/v2"
+	"charm.land/lipgloss/v2"
 
 	"github.com/nickooan/ntee-editor/internal/store"
 )
@@ -79,10 +80,12 @@ func connectionsSection(statuses []store.ConnectionStatus, now time.Time) panelS
 	return section
 }
 
-var (
+var connectionPerCallStyle, connectionOpenStyle lipgloss.Style
+
+func rebuildConnectionStyles() {
 	connectionPerCallStyle = panelGoodStyle.Foreground(colBlue)
-	connectionOpenStyle    = panelGoodStyle.Bold(true)
-)
+	connectionOpenStyle = panelGoodStyle.Bold(true)
+}
 
 // connectionPieces are a connection's lines: its state with the times that
 // matter for it, how much a lease saved, and its last error.

@@ -208,7 +208,7 @@ Shared pieces of the bars and list overlays. `multiLineInput` (multiline_input.g
 #### keys_inspect.go
 
 - `enterInspect` (Ctrl+T) opens the dashboard and fires `fetchDBInfoCmd` — store statistics involve real I/O (`BlobUsage` does per-record preads), so they load async.
-- `runInspectCommand` dispatches the `@inspection >` bar: `db compact|relieve` (run via `maintCmd` in the background, guarded by `inspectBusy` against duplicates; completion re-fetches stats), `lsp enable|disable <lang|all>`, `syscolor <style>`, `keybind …` (keys_keybinds.go), `tab …` (keys_codestyle.go), `ext …` (keys_inspect_external.go), and `edits …` (keys_inspect_agent_edits.go).
+- `runInspectCommand` dispatches the `@inspection >` bar: `db compact|relieve` (run via `maintCmd` in the background, guarded by `inspectBusy` against duplicates; completion re-fetches stats), `lsp enable|disable <lang|all>`, `syscolor <style>` (an unknown or missing name points to the picker), `keybind …` (keys_keybinds.go), `tab …` (keys_codestyle.go), `ext …` (keys_inspect_external.go), and `edits …` (keys_inspect_agent_edits.go).
 - `inspectLSPCommand` persists the config change *first* (nothing half-applied on a failed write) and then applies it live through the registry — `m.cfg` itself is never mutated because its Languages map is shared with server goroutines.
 - `inspectSyscolorCommand` validates against the curated style list, persists, applies via `syntax.SetStyle`, and invalidates every highlight cache so the new colors show immediately.
 
@@ -220,10 +220,12 @@ Shared pieces of the bars and list overlays. `multiLineInput` (multiline_input.g
   - In `handleLSPPickerKey`, ↑/↓ choose a language and Enter opens a dropdown of the actions that fit its state (`lspActionsFor`), most likely first: running → stop · restart · disable; stopped → start · disable; disabled → start · enable. ↑/↓ choose the action, Enter applies it through `applyLSPAction` and closes the dropdown with focus kept on the row. Esc/← close the dropdown, then release the list. The action index is re-clamped every key because the list follows the live state.
   - Statuses are re-read on every key and frame, since a server can start or exit at any time.
   - `renderLSPState` draws a status line (marked `▸` on the selection bar when picked), and `renderLSPActions` the dropdown lines.
-- The style picker (`stylePickerState`) is the system panel's colour-style list:
+- The style picker (`stylePickerState`) is the system panel's colour-style list. It offers `syntaxStyles`: 21 dark chroma styles, related ones next to each other, each with a UI palette in theme.go.
   - `focusStylePicker` starts on the current style.
+  - `renderInspectSystem` draws each style as an aligned row: the name, a note column ("current"), and a `paletteSwatch`, the style's accents as dots on its own background. A pane too narrow for that shows just the name and the note.
+  - The list scrolls: `styleListWindow` shows the part around the highlighted (or current) style that fits beside the panel's other rows, with "▲ n more" / "▼ n more" markers. At either end the unused marker's row goes to the list.
   - In `handleStylePickerKey`, ↑/↓ browse and Enter calls `applySyntaxStyle`; focus stays, so you can keep trying styles. ←/Esc go back to the menu.
-  - `refreshStylePreview` re-highlights a 4-line Go sample (`stylePreviewSample`) in the highlighted style with `syntax.HighlightLinesWithStyle`. It runs only when the selection moves, and never changes the active style.
+  - `refreshStylePreview` re-highlights a 4-line Go sample (`stylePreviewSample`) in the highlighted style with `syntax.HighlightLinesWithStyle`. It runs only when the selection moves, and never changes the active style. `stylePreviewPieces` draws the sample as a block on that style's own background and foreground, so the preview looks the way the editor would.
   - `applySyntaxStyle` is shared with `syscolor`: it persists first, then calls `syntax.SetStyle` and `applyUIPalette(uiPaletteFor(name))`, so the whole UI takes the style's palette (theme.go), not just the code. It then sets `m.cfg.Theme.Syntax`, invalidates the highlight caches, and drops the note box's laid-out lines. An open review reloads its documents in their new syntax colors once review mode is back on screen (`withReviewStyleRefresh`).
   - A sidebar click on another section releases the picker (and the lsp and keybind pickers).
 

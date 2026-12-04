@@ -478,7 +478,7 @@ func TestInspectSyscolorRejectsUnknown(t *testing.T) {
 	for _, cmd := range []string{"syscolor", "syscolor nope"} {
 		next, _ := m.runInspectCommand(cmd)
 		m = next.(Model)
-		if !strings.HasPrefix(m.errText, "usage: syscolor <") || !strings.Contains(m.errText, "monokai") {
+		if !strings.HasPrefix(m.errText, "usage: syscolor <style>") || !strings.Contains(m.errText, "press → to pick") {
 			t.Fatalf("%q: errText = %q", cmd, m.errText)
 		}
 	}
@@ -597,7 +597,7 @@ func TestStylePickerEnterAppliesAndPersists(t *testing.T) {
 	if err != nil || !strings.Contains(string(data), "dracula") {
 		t.Fatalf("style should persist to the user config: %v %q", err, data)
 	}
-	if frame := ansi.Strip(m.render()); !strings.Contains(frame, "dracula  current") {
+	if frame := ansi.Strip(m.render()); !frameHasRow(frame, "▸ dracula", "current") {
 		t.Fatalf("the applied style should become current:\n%s", frame)
 	}
 }

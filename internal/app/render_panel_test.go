@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickooan/ntee-editor/internal/lsp"
@@ -115,7 +116,7 @@ func TestInspectSystemPanelListsOneStylePerLine(t *testing.T) {
 	m := inspectPanelModel(t, inspectMenuSystem)
 	m.cfg.Theme.Syntax = "nord"
 	for _, width := range []int{120, 50} {
-		out := ansi.Strip(m.renderInspectMain(width, 30))
+		out := ansi.Strip(m.renderInspectMain(width, 60)) // tall enough for the whole list
 		if !frameHasRow(out, "│ available", "gruvbox") || !frameHasRow(out, "│ ", "● nord", "current") {
 			t.Fatalf("width %d: available should start on its row and mark the current style:\n%s", width, out)
 		}
@@ -127,6 +128,56 @@ func TestInspectSystemPanelListsOneStylePerLine(t *testing.T) {
 		if strings.Contains(out, "● gruvbox") {
 			t.Fatal("only the current style is marked")
 		}
+	}
+}
+
+// TestStyleListScrollsInAShortPane: a list taller than the pane shows a
+// window around the highlighted style, with how many are above and below.
+func TestStyleListScrollsInAShortPane(t *testing.T) {
+	m := inspectPanelModel(t, inspectMenuSystem)
+	m = m.focusStylePicker()
+	for range 12 {
+		m = key(m, keyPress(tea.KeyDown))
+	}
+	highlighted := syntaxStyles[m.stylePicker.index]
+	out := ansi.Strip(m.renderInspectMain(100, 30))
+	if lines := strings.Count(out, "\n") + 1; lines > 30 {
+		t.Fatalf("panel drew %d lines in 30", lines)
+	}
+	if !frameHasRow(out, "▸ "+highlighted) || !strings.Contains(out, "▲ ") || !strings.Contains(out, "▼ ") || !strings.Contains(out, "more") {
+		t.Fatalf("the highlighted style stays in view between the markers:\n%s", out)
+	}
+	for _, testCase := range []struct{ count, focus, room, first, last int }{
+		{21, 0, 10, 0, 9},    // at the top: no marker above, so one more row
+		{21, 20, 10, 12, 21}, // at the bottom
+		{21, 10, 10, 6, 14},  // in the middle: markers on both sides
+		{6, 3, 10, 0, 6},     // fits whole
+		{21, 0, 1, 0, 4},     // never smaller than a usable few
+	} {
+		first, last := styleListWindow(testCase.count, testCase.focus, testCase.room)
+		if first != testCase.first || last != testCase.last {
+			t.Errorf("window(%d, %d, %d) = [%d, %d), want [%d, %d)", testCase.count, testCase.focus, testCase.room, first, last, testCase.first, testCase.last)
+		}
+	}
+}
+
+// TestStylePreviewDrawsOnTheStylesOwnBackground: the preview and each row's
+// swatch show the style's own colors, whatever the current palette.
+func TestStylePreviewDrawsOnTheStylesOwnBackground(t *testing.T) {
+	m := inspectPanelModel(t, inspectMenuSystem)
+	m = m.focusStylePicker()
+	for syntaxStyles[m.stylePicker.index] != "catppuccin-mocha" {
+		m = key(m, keyPress(tea.KeyDown))
+	}
+	mocha := uiPalettes["catppuccin-mocha"]
+	pieces := stylePreviewPieces(m.stylePicker.preview, mocha)
+	for index, piece := range pieces {
+		if !strings.Contains(piece, backgroundEscape(mocha.background)) || strings.Contains(piece, backgroundEscape("#282828")) {
+			t.Fatalf("preview line %d is not on mocha's background: %q", index, piece)
+		}
+	}
+	if swatch := paletteSwatch(mocha); !strings.Contains(swatch, foregroundEscape(mocha.red)) || !strings.Contains(swatch, backgroundEscape(mocha.background)) {
+		t.Fatalf("the swatch shows the palette: %q", swatch)
 	}
 }
 

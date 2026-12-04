@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -34,7 +35,16 @@ const (
 // syntaxStyles is the curated set of chroma styles offered by `syscolor`.
 // syntax.SetStyle silently falls back to gruvbox for unknown names, so
 // validation happens here, against this list.
-var syntaxStyles = []string{"gruvbox", "monokai", "dracula", "nord", "solarized-dark", "github-dark"}
+// Each has a UI palette in theme.go; related styles sit together.
+var syntaxStyles = []string{
+	"gruvbox", "monokai", "dracula", "nord", "nordic", "solarized-dark", "github-dark",
+	"onedark", "doom-one", "darcula",
+	"catppuccin-mocha", "catppuccin-macchiato", "catppuccin-frappe",
+	"tokyonight-night", "tokyonight-storm", "tokyonight-moon",
+	"rose-pine", "rose-pine-moon",
+	"kanagawa-wave", "kanagawa-dragon",
+	"aura-theme-dark",
+}
 
 type inspectStatsMsg struct {
 	info store.DBInfo
@@ -387,7 +397,10 @@ func (m Model) setLSPEnabled(langs []string, enable, all bool) (Model, bool) {
 func (m Model) inspectSyscolorCommand(name string) (tea.Model, tea.Cmd) {
 	name = strings.ToLower(strings.TrimSpace(name))
 	if !slices.Contains(syntaxStyles, name) {
-		m.errText = "usage: syscolor <" + strings.Join(syntaxStyles, "|") + ">"
+		m.errText = "usage: syscolor <style> — press → to pick one from the list"
+		if name != "" {
+			m.errText = "usage: syscolor <style> — no style " + strconv.Quote(name) + "; press → to pick one from the list"
+		}
 		return m, nil
 	}
 	m = m.applySyntaxStyle(name)

@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"charm.land/lipgloss/v2"
+	"github.com/alecthomas/chroma/v2/styles"
 
 	"github.com/nickooan/ntee-editor/internal/syntax"
 )
@@ -196,5 +197,15 @@ func TestStyleSwitchReloadsReviewDocumentsInPlace(t *testing.T) {
 	}
 	if next, cmd := m.Update(highlightKickMsg{}); cmd != nil && next.(Model).review.files[selected].reloading {
 		t.Fatal("one switch reloads once")
+	}
+}
+
+// TestEveryOfferedStyleIsAChromaStyle: a name chroma does not know would
+// silently fall back to gruvbox's code colors under its own UI palette.
+func TestEveryOfferedStyleIsAChromaStyle(t *testing.T) {
+	for _, name := range syntaxStyles {
+		if _, ok := styles.Registry[name]; !ok {
+			t.Errorf("chroma has no style %q", name)
+		}
 	}
 }

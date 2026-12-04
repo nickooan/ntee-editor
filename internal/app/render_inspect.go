@@ -3,6 +3,7 @@ package app
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -12,6 +13,7 @@ import (
 	"github.com/nickooan/ntee-editor/internal/input"
 	"github.com/nickooan/ntee-editor/internal/lsp"
 	"github.com/nickooan/ntee-editor/internal/store"
+	"github.com/nickooan/ntee-editor/internal/view"
 )
 
 // renderInspectMain draws the right info pane for the selected menu item.
@@ -64,25 +66,58 @@ const usageBarCells = 10
 func (m Model) renderInspectSystem(width, height int) string {
 	picker := m.stylePicker
 	available := panelRow{label: "available", stacked: true}
-	for index, name := range syntaxStyles {
+	focus := max(0, slices.Index(syntaxStyles, m.cfg.Theme.Syntax))
+	if picker.focused {
+		focus = picker.index
+	}
+	// The panel's other rows, borders, the preview and the legend take
+	// about this many lines; the list scrolls in what is left.
+	reserved := 14
+	if picker.focused {
+		reserved += len(strings.Split(stylePreviewSample, "\n")) + 1
+	}
+	first, last := styleListWindow(len(syntaxStyles), focus, height-reserved)
+	nameWidth := 0
+	for _, name := range syntaxStyles {
+		nameWidth = max(nameWidth, len(name))
+	}
+	// The value column (the table's borders and "color style" key take the
+	// rest) shows aligned names, the note, and the swatch when they fit;
+	// a narrow pane gets just the name and the note.
+	const noteWidth, swatchWidth = 9, 13
+	withSwatches := panelInnerWidth(width)-len("color style")-7 >= 2+nameWidth+noteWidth+2+swatchWidth
+	if first > 0 {
+		available.pieces = append(available.pieces, panelDimStyle.Render(fmt.Sprintf("  ▲ %d more", first)))
+	}
+	for index := first; index < last; index++ {
+		name := syntaxStyles[index]
 		current := name == m.cfg.Theme.Syntax
 		highlighted := picker.focused && index == picker.index
-		marker, nameStyle, noteStyle := "  ", panelDimStyle, panelDimStyle
+		marker, nameStyle, noteStyle := "  ", panelLabelStyle, panelDimStyle
 		switch {
 		case highlighted:
 			marker, nameStyle, noteStyle = "▸ ", panelPickedStyle, panelPickedNoteStyle
-			available.selectedPiece = index + 1
+			available.selectedPiece = len(available.pieces) + 1
 		case current:
-			nameStyle = panelCurrentStyle
+			marker, nameStyle = "● ", panelCurrentStyle
 		}
-		if current && !highlighted {
-			marker = "● "
-		}
-		piece := nameStyle.Render(marker + name)
-		if current {
-			piece += noteStyle.Render("  current")
+		var piece string
+		switch {
+		case withSwatches:
+			note := strings.Repeat(" ", noteWidth)
+			if current {
+				note = "  current"
+			}
+			piece = nameStyle.Render(marker+padRight(name, nameWidth)) + noteStyle.Render(note+"  ") + paletteSwatch(uiPaletteFor(name))
+		case current:
+			piece = nameStyle.Render(marker+name) + noteStyle.Render("  current")
+		default:
+			piece = nameStyle.Render(marker + name)
 		}
 		available.pieces = append(available.pieces, piece)
+	}
+	if last < len(syntaxStyles) {
+		available.pieces = append(available.pieces, panelDimStyle.Render(fmt.Sprintf("  ▼ %d more", len(syntaxStyles)-last)))
 	}
 	panel := infoPanel{
 		title:       "system",
@@ -91,27 +126,73 @@ func (m Model) renderInspectSystem(width, height int) string {
 		valueHeader: "VALUE",
 		rows: []panelRow{
 			{label: "version", pieces: []string{panelStrongStyle.Render(versionTag())}},
-			{label: "color style", pieces: []string{panelCurrentStyle.Render(m.cfg.Theme.Syntax)}},
+			{label: "color style", pieces: []string{panelCurrentStyle.Render(m.cfg.Theme.Syntax+"  ") + paletteSwatch(activePalette)}},
 			available,
 		},
 		legend: []panelLegendEntry{
-			{"syscolor <name>", panelCommandStyle, "switch the grammar colors (chrome stays gruvbox)"},
+			{"syscolor <name>", panelCommandStyle, "switch the editor's color style"},
 		},
 	}
 	if picker.focused {
-		preview := panelRow{label: "preview", stacked: true}
-		for index, line := range strings.Split(stylePreviewSample, "\n") {
-			piece := panelLabelStyle.Render(line)
-			if index < len(picker.preview) && picker.preview[index] != nil {
-				piece = renderSegments(picker.preview[index], 0, len([]rune(line)), config.DefaultTabWidth)
-			}
-			preview.pieces = append(preview.pieces, piece)
-		}
-		panel.rows = append(panel.rows, preview)
+		panel.rows = append(panel.rows, panelRow{label: "preview", stacked: true, pieces: stylePreviewPieces(picker.preview, uiPaletteFor(syntaxStyles[picker.index]))})
 	} else {
 		panel.titleHint = "press → to choose a style"
 	}
 	return panel.render(width, height)
+}
+
+// styleListWindow is the [first, last) slice of a count-long list shown in
+// room rows, keeping focus in view and leaving a row for each "more" marker
+// it needs. room never drops below a usable few.
+func styleListWindow(count, focus, room int) (first, last int) {
+	room = max(room, 5)
+	if count <= room {
+		return 0, count
+	}
+	visible := room - 2 // a marker above and below
+	first = input.Clamp(focus-visible/2, 0, count-visible)
+	last = first + visible
+	// At either end a marker is not needed: give its row to the list.
+	if first == 0 {
+		last++
+	} else if last == count {
+		first--
+	}
+	return first, last
+}
+
+// paletteSwatch is a small strip of a palette: its accents as dots on its
+// own background, so the list shows what each style looks like.
+func paletteSwatch(palette uiPalette) string {
+	background := lipgloss.Color(palette.background)
+	var builder strings.Builder
+	builder.WriteString(lipgloss.NewStyle().Background(background).Render(" "))
+	for _, accent := range []string{palette.aqua, palette.green, palette.yellow, palette.orange, palette.red, palette.purple} {
+		builder.WriteString(lipgloss.NewStyle().Foreground(lipgloss.Color(accent)).Background(background).Render("● "))
+	}
+	return builder.String()
+}
+
+// stylePreviewPieces draws the sample on the previewed style's own
+// background and foreground, as one block, so the preview looks like the
+// editor would.
+func stylePreviewPieces(preview [][]view.HighlightSegment, palette uiPalette) []string {
+	lines := strings.Split(stylePreviewSample, "\n")
+	blockWidth := 0
+	for _, line := range lines {
+		blockWidth = max(blockWidth, len([]rune(line)))
+	}
+	blockWidth += 2 // a cell of margin on each side
+	fill := lipgloss.NewStyle().Foreground(lipgloss.Color(palette.foreground)).Background(lipgloss.Color(palette.background))
+	pieces := make([]string, 0, len(lines))
+	for index, line := range lines {
+		body := fill.Render(padRight(line, blockWidth-2))
+		if index < len(preview) && preview[index] != nil {
+			body = renderSegmentsBg(preview[index], 0, blockWidth-2, palette.background, fill, config.DefaultTabWidth)
+		}
+		pieces = append(pieces, fill.Render(" ")+body+fill.Render(" "))
+	}
+	return pieces
 }
 
 func (m Model) renderInspectDB(width, height int) string {

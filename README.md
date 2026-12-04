@@ -74,9 +74,11 @@ editor asks before it moves you anywhere.
 
 ### 🧪 Sandbox before disk
 When the agent finishes, ntee builds a **sandbox**: a copy of every repo the
-change touches, with the staged edits in place (an instant APFS clone on
-macOS). The agent runs its build and tests there and reports **pass / fail**,
-which you see before you decide.
+change touches, with the staged edits in place (an instant copy-on-write
+clone: APFS on macOS, btrfs on Linux — Fedora's and openSUSE's default). The
+agent runs its build and tests there and reports **pass / fail**, which you see
+before you decide. On other filesystems (such as ext4) there is no sandbox:
+the agent is told why and reports its check as skipped.
 
 </td>
 <td width="50%" valign="top">

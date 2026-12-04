@@ -3,8 +3,6 @@ package staging
 import (
 	"errors"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"path"
 	"path/filepath"
@@ -19,9 +17,12 @@ import (
 	"github.com/nickooan/ntee-editor/internal/store"
 )
 
-// maxSandboxCopyBytes caps a sandbox built by copying (no copy-on-write
-// clone): past it the copy gives up rather than fill the disk.
-var maxSandboxCopyBytes int64 = 2 << 30
+// sandboxCloner is how sandboxes are copied: whether a folder can be
+// cloned into the sandbox folder, and the clone itself.
+type sandboxCloner struct {
+	supported func(source, targetDir string) error
+	clone     func(source, target string) error
+}
 
 // sandboxTrashPrefix names a sandbox being deleted: renamed out of the way
 // at once, removed in the background, swept at the next start if that was
@@ -55,6 +56,13 @@ func (r *Registry) WithSandboxDir(dir string) *Registry {
 	return r
 }
 
+// WithSandboxCloner replaces how sandboxes are cloned — for tests on a
+// filesystem that cannot clone. The editor always uses treeclone.
+func (r *Registry) WithSandboxCloner(supported func(source, targetDir string) error, clone func(source, target string) error) *Registry {
+	r.cloner = sandboxCloner{supported: supported, clone: clone}
+	return r
+}
+
 // Sandbox builds or refreshes the session's sandbox: a copy of every repo
 // the session's staged files are in (plus include, workspace-relative), laid
 // out like the workspace, with the staged contents in place. fresh rebuilds
@@ -66,6 +74,12 @@ func (r *Registry) Sandbox(session string, fresh bool, include []string) (Sandbo
 	}
 	if _, ok := r.pendingSet(session); !ok {
 		return SandboxResult{}, r.noSession(session)
+	}
+	if err := os.MkdirAll(r.sandboxDir, 0o755); err != nil {
+		return SandboxResult{}, fmt.Errorf("cannot make the sandbox folder: %w", err)
+	}
+	if err := r.cloner.supported(r.workspaceRoot, r.sandboxDir); err != nil {
+		return SandboxResult{}, fmt.Errorf("this system cannot build sandboxes — %w; report the check as skip with that note", err)
 	}
 	state := r.sandboxStateFor(session)
 	state.mu.Lock()
@@ -243,10 +257,9 @@ func (r *Registry) trashSandbox(box string) {
 	go os.RemoveAll(trash)
 }
 
-// copyUnit copies one workspace unit into the box at the same relative
-// path: a copy-on-write clone where the filesystem has one, else a plain
-// copy that skips .git and stops at maxSandboxCopyBytes. It lands under a
-// temporary name first, so a failed copy leaves nothing half-built.
+// copyUnit clones one workspace unit into the box at the same relative
+// path (treeclone: APFS or btrfs copy-on-write). It lands under a
+// temporary name first, so a failed clone leaves nothing half-built.
 func (r *Registry) copyUnit(box, unit string) error {
 	source := filepath.Join(r.workspaceRoot, filepath.FromSlash(unit))
 	target := filepath.Join(box, filepath.FromSlash(unit))
@@ -258,73 +271,15 @@ func (r *Registry) copyUnit(box, unit string) error {
 	}
 	staging := target + ".building"
 	os.RemoveAll(staging)
-	if err := cloneTree(source, staging); err != nil {
+	if err := r.cloner.clone(source, staging); err != nil {
 		os.RemoveAll(staging)
-		budget := maxSandboxCopyBytes
-		if err := copyTree(source, staging, &budget); err != nil {
-			os.RemoveAll(staging)
-			return fmt.Errorf("cannot copy %s into the sandbox: %w", unitName(unit), err)
-		}
+		return fmt.Errorf("cannot clone %s into the sandbox: %w", unitName(unit), err)
 	}
 	if err := os.Rename(staging, target); err != nil {
 		os.RemoveAll(staging)
 		return fmt.Errorf("cannot make the sandbox: %w", err)
 	}
 	return nil
-}
-
-// errTooLargeToCopy stops a plain copy past its budget.
-var errTooLargeToCopy = errors.New("too large to copy without copy-on-write — pass include for only what the build needs, or build after the edits are applied")
-
-// copyTree copies source to target without .git folders, keeping symlinks
-// as links, and charges every file's size to budget.
-func copyTree(source, target string, budget *int64) error {
-	return filepath.WalkDir(source, func(current string, entry fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		rel, _ := filepath.Rel(source, current)
-		destination := filepath.Join(target, rel)
-		info, err := entry.Info()
-		if err != nil {
-			return err
-		}
-		switch {
-		case entry.IsDir() && entry.Name() == ".git" && current != source:
-			return filepath.SkipDir
-		case entry.IsDir():
-			return os.MkdirAll(destination, info.Mode().Perm()|0o700)
-		case info.Mode()&fs.ModeSymlink != 0:
-			link, err := os.Readlink(current)
-			if err != nil {
-				return err
-			}
-			return os.Symlink(link, destination)
-		case !info.Mode().IsRegular():
-			return nil
-		}
-		if *budget -= info.Size(); *budget < 0 {
-			return errTooLargeToCopy
-		}
-		return copyFile(current, destination, info.Mode().Perm())
-	})
-}
-
-func copyFile(source, target string, mode fs.FileMode) error {
-	in, err := os.Open(source)
-	if err != nil {
-		return err
-	}
-	defer in.Close()
-	out, err := os.OpenFile(target, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, mode)
-	if err != nil {
-		return err
-	}
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		return err
-	}
-	return out.Close()
 }
 
 // repoOf is the unit a file belongs to in a sandbox: its git repo inside

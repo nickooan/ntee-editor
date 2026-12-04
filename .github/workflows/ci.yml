@@ -1,6 +1,8 @@
 # Continuous integration for every push to main and every pull request:
 # formatting, vet, build, and the test suite under the race detector (the
 # codebase is heavily concurrent — LSP clients, background walks, git polls).
+# linux-btrfs runs the agent sandbox (internal/treeclone's btrfs adaptor) on
+# a real btrfs: the test job's ext4 only proves the refusal.
 #
 # Actions are pinned to commit SHAs; see release.yml for the bump procedure.
 name: ci
@@ -40,6 +42,42 @@ jobs:
 
       - name: Test
         run: go test -race ./...
+
+  linux-btrfs:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+
+      - uses: actions/setup-go@40f1582b2485089dde7abd97c1529aa768e1baff # v5.6.0
+        with:
+          go-version-file: go.mod
+
+      - name: Mount a btrfs scratch filesystem
+        shell: bash
+        run: |
+          sudo apt-get update -q
+          sudo apt-get install -y -q btrfs-progs
+          truncate -s 2G "$RUNNER_TEMP/btrfs.img"
+          mkfs.btrfs -q "$RUNNER_TEMP/btrfs.img"
+          sudo mkdir -p /mnt/btrfs
+          sudo mount -o loop "$RUNNER_TEMP/btrfs.img" /mnt/btrfs
+          sudo chown "$(id -u):$(id -g)" /mnt/btrfs
+          mkdir /mnt/btrfs/tmp
+          test "$(stat -f -c %T /mnt/btrfs)" = btrfs
+
+      - name: Test the sandbox on btrfs
+        shell: bash
+        env:
+          TMPDIR: /mnt/btrfs/tmp # every t.TempDir — source and sandbox — on btrfs
+        run: |
+          go test -race -count=1 -v ./internal/treeclone ./internal/staging 2>&1 | tee "$RUNNER_TEMP/btrfs-test.log"
+          go test -race -count=1 -v -run Sandbox ./internal/app 2>&1 | tee -a "$RUNNER_TEMP/btrfs-test.log"
+          # A skip would pass silently: insist the real clones ran.
+          grep -q -- '--- PASS: TestCloneOnThisSystem' "$RUNNER_TEMP/btrfs-test.log"
+          if grep -q 'copying instead of cloning' "$RUNNER_TEMP/btrfs-test.log"; then
+            echo "staging's sandbox tests fell back to copying instead of cloning on btrfs" >&2
+            exit 1
+          fi
 
   govulncheck:
     runs-on: ubuntu-latest

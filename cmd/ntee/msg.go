@@ -278,7 +278,9 @@ Edit sessions — stage your file edits in the editor instead of writing them:
       it; fresh rebuilds it from the disk as it is now; extra folders (a
       sibling repo the build needs) are copied in too; drop deletes it.
       Never edit files in the sandbox: they are not staged. It is deleted
-      when the session is applied or discarded. Report what you found with
+      when the session is applied or discarded. Sandboxes are copy-on-write
+      clones, so they need APFS (macOS) or btrfs (Linux); elsewhere sandbox
+      says so, and you report skip with that note. Report what you found with
       check pass, fail or skip (the note says what you ran); the user is
       asked to review once every agent reported, and sees the notes. To fix
       a failure, stage the fix — the session goes back to editing, its

@@ -28,6 +28,7 @@ This directory contains one document per internal package. Each follows the same
 | `internal/staging` | Agent edit sessions: edits staged on a copy of each file, saved as one traceable record per session, stacked across sessions (any agent reads the latest content), applied all at once unless a file changed on disk | [staging.md](staging.md) |
 | `internal/store` | Per-project persistence on ntee-db: recents, undo snapshots, drafts, session, corpus cache | [store.md](store.md) |
 | `internal/syntax` | Syntax highlighting: tokenizers and themes producing per-line styled segments | [syntax.md](syntax.md) |
+| `internal/treeclone` | Copy-on-write folder clones for agent sandboxes: one API, an APFS (macOS) and a btrfs (Linux) adaptor, refused elsewhere | [treeclone.md](treeclone.md) |
 | `internal/view` | Shared view primitives: search regexes, match finding, highlight segment types | [view.md](view.md) |
 
 ## How the pieces fit

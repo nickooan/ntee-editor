@@ -12,6 +12,7 @@ import (
 
 	"github.com/nickooan/ntee-editor/internal/extmsg"
 	"github.com/nickooan/ntee-editor/internal/store"
+	"github.com/nickooan/ntee-editor/internal/treeclone/treeclonetest"
 )
 
 func agentReplace(session, agent, path string, payload extmsg.ReplacePayload) string {
@@ -188,7 +189,8 @@ func TestASharedSessionRowNamesEachAgentsPart(t *testing.T) {
 
 func TestTheReceiverBuildsSandboxesAndNamesSessionsInTheRepo(t *testing.T) {
 	_, root, receiver, registry, _ := agentEditsModel(t, store.AgentEditPolicyReview)
-	registry.WithSandboxDir(t.TempDir())
+	boxes := t.TempDir()
+	registry.WithSandboxDir(boxes).WithSandboxCloner(treeclonetest.Cloner(t, boxes))
 	must(t, os.WriteFile(filepath.Join(root, "lib", "other.ts"), []byte("export const other = 1\n"), 0o644))
 	receiver.Handle(agentReplace("S", "agent-a", "lib/util.ts", extmsg.ReplacePayload{Old: "= 1", New: "= 2"}))
 

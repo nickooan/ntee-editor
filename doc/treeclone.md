@@ -31,4 +31,8 @@ Callers see only `Clone` and `Supported`. Each system has an **adaptor** (`adapt
 
 - `ficloneFile` — opens the source, creates the target exclusively with the source's mode, and clones the extents with `unix.IoctlFileClone`; no byte is copied. `EXDEV` becomes an `ErrUnsupported` refusal (two different btrfs filesystems).
 
+### treeclonetest
+
+A helper package that only `_test.go` files import. `Cloner(t, dir)` returns treeclone's `Supported`/`Clone` where `dir` can clone. Otherwise it returns a stand-in that accepts every folder and copies it exactly (`CopyTree`: `.git`, links and modes included), logging `copying instead of cloning — <reason>`. Staging's and app's sandbox tests pass it to `Registry.WithSandboxCloner`, so they still run on CI's ext4. CI's `linux-btrfs` job fails if that line appears on its btrfs.
+
 *Plus: `linuxFilesystemName` (names ext4, XFS, tmpfs, overlayfs, NFS and ZFS in a refusal), and the adaptors' `supports` / `clone`.*

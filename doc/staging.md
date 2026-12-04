@@ -49,7 +49,7 @@ Builds, tests and searches see staged edits only once they are applied, so a ses
 - `DropSandbox` — deletes it: renamed to `.trash-…` at once and removed in the background (`trashSandbox`). It never waits for a build in progress (its callers hold the session's `saveMu`): it marks the box `stale`, and the box is trashed the moment that build lets go (`dropStaleSandbox`), or by the next `Sandbox` before it builds. `Sandbox` refuses a session that is not pending before it makes any build state. `finish` drops it when the session is applied or discarded; `Load` sweeps the trash and every sandbox no pending session owns (`sweepSandboxes`).
 - `SessionsInRepo` — the sessions still open for edits that have staged files in a file's repo, with who still edits them, so an agent about to change that repo can join one (the receiver puts them in `read`'s detail and in a new session's first reply).
 
-*Plus: `RepoName`, `unitName`, `unitContains`, `outermostUnits`, `sandboxStateFor`, `sandboxPath`; `cloneSupported` / `cloneTree` are treeclone's, swapped by the tests (their `TestMain`) where the temp folder cannot clone.*
+*Plus: `RepoName`, `unitName`, `unitContains`, `outermostUnits`, `sandboxStateFor`, `sandboxPath`; `WithSandboxCloner` replaces the registry's clone (treeclone by default) — only tests use it, through `treeclonetest`, where the temp folder cannot clone.*
 
 ### errors.go
 

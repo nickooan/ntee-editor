@@ -21,6 +21,7 @@ import (
 	"github.com/nickooan/ntee-editor/internal/diff"
 	"github.com/nickooan/ntee-editor/internal/filetree"
 	"github.com/nickooan/ntee-editor/internal/store"
+	"github.com/nickooan/ntee-editor/internal/treeclone"
 )
 
 // MaxFileBytes caps a staged file, before and after: the same limit the
@@ -93,10 +94,13 @@ type Registry struct {
 	// sandboxMu guards sandboxes, the per-session build states; repoMu
 	// guards repoCache, each staged file's sandbox unit.
 	sandboxDir string
-	sandboxMu  sync.Mutex
-	sandboxes  map[string]*sandboxState
-	repoMu     sync.Mutex
-	repoCache  map[string]string
+	// cloner makes the sandboxes' copies: treeclone, unless a test on a
+	// filesystem that cannot clone swaps it (WithSandboxCloner).
+	cloner    sandboxCloner
+	sandboxMu sync.Mutex
+	sandboxes map[string]*sandboxState
+	repoMu    sync.Mutex
+	repoCache map[string]string
 	// versions keeps recent file contents by version (versions.go).
 	versions *versionCache
 
@@ -128,6 +132,7 @@ func NewRegistry(workspaceRoot string, log store.AgentEditLogStore) *Registry {
 		sandboxes:     map[string]*sandboxState{},
 		versions:      newVersionCache(),
 		repoCache:     map[string]string{},
+		cloner:        sandboxCloner{supported: treeclone.Supported, clone: treeclone.Clone},
 	}
 }
 

@@ -71,6 +71,7 @@ jobs:
           TMPDIR: /mnt/btrfs/tmp # every t.TempDir — source and sandbox — on btrfs
         run: |
           go test -race -count=1 -v ./internal/treeclone ./internal/staging 2>&1 | tee "$RUNNER_TEMP/btrfs-test.log"
+          go test -race -count=1 -v -run Sandbox ./internal/app 2>&1 | tee -a "$RUNNER_TEMP/btrfs-test.log"
           # A skip would pass silently: insist the real clones ran.
           grep -q -- '--- PASS: TestCloneOnThisSystem' "$RUNNER_TEMP/btrfs-test.log"
           if grep -q 'copying instead of cloning' "$RUNNER_TEMP/btrfs-test.log"; then

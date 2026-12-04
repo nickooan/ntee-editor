@@ -15,15 +15,14 @@ import (
 
 	"github.com/nickooan/ntee-editor/internal/filetree"
 	"github.com/nickooan/ntee-editor/internal/store"
-	"github.com/nickooan/ntee-editor/internal/treeclone"
 )
 
-// cloneSupported and cloneTree are treeclone's, swapped by tests on a
-// filesystem that cannot clone.
-var (
-	cloneSupported = treeclone.Supported
-	cloneTree      = treeclone.Clone
-)
+// sandboxCloner is how sandboxes are copied: whether a folder can be
+// cloned into the sandbox folder, and the clone itself.
+type sandboxCloner struct {
+	supported func(source, targetDir string) error
+	clone     func(source, target string) error
+}
 
 // sandboxTrashPrefix names a sandbox being deleted: renamed out of the way
 // at once, removed in the background, swept at the next start if that was
@@ -57,6 +56,13 @@ func (r *Registry) WithSandboxDir(dir string) *Registry {
 	return r
 }
 
+// WithSandboxCloner replaces how sandboxes are cloned — for tests on a
+// filesystem that cannot clone. The editor always uses treeclone.
+func (r *Registry) WithSandboxCloner(supported func(source, targetDir string) error, clone func(source, target string) error) *Registry {
+	r.cloner = sandboxCloner{supported: supported, clone: clone}
+	return r
+}
+
 // Sandbox builds or refreshes the session's sandbox: a copy of every repo
 // the session's staged files are in (plus include, workspace-relative), laid
 // out like the workspace, with the staged contents in place. fresh rebuilds
@@ -72,7 +78,7 @@ func (r *Registry) Sandbox(session string, fresh bool, include []string) (Sandbo
 	if err := os.MkdirAll(r.sandboxDir, 0o755); err != nil {
 		return SandboxResult{}, fmt.Errorf("cannot make the sandbox folder: %w", err)
 	}
-	if err := cloneSupported(r.workspaceRoot, r.sandboxDir); err != nil {
+	if err := r.cloner.supported(r.workspaceRoot, r.sandboxDir); err != nil {
 		return SandboxResult{}, fmt.Errorf("this system cannot build sandboxes — %w; report the check as skip with that note", err)
 	}
 	state := r.sandboxStateFor(session)
@@ -265,7 +271,7 @@ func (r *Registry) copyUnit(box, unit string) error {
 	}
 	staging := target + ".building"
 	os.RemoveAll(staging)
-	if err := cloneTree(source, staging); err != nil {
+	if err := r.cloner.clone(source, staging); err != nil {
 		os.RemoveAll(staging)
 		return fmt.Errorf("cannot clone %s into the sandbox: %w", unitName(unit), err)
 	}

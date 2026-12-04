@@ -13,6 +13,7 @@ import (
 
 	"github.com/nickooan/ntee-editor/internal/store"
 	"github.com/nickooan/ntee-editor/internal/treeclone"
+	"github.com/nickooan/ntee-editor/internal/treeclone/treeclonetest"
 )
 
 // sandboxWorkspace is a workspace holding repos repoA (with node_modules),
@@ -36,7 +37,7 @@ func sandboxWorkspace(t *testing.T) (*Registry, string, string, *store.MemoryAge
 	}
 	boxes := t.TempDir()
 	log := store.NewMemoryAgentEditLog()
-	return NewRegistry(root, log).WithSandboxDir(boxes), root, boxes, log
+	return NewRegistry(root, log).WithSandboxDir(boxes).WithSandboxCloner(treeclonetest.Cloner(t, root)), root, boxes, log
 }
 
 // endAll ends every given agent's part, so the session finalises.
@@ -156,7 +157,7 @@ func TestSandboxesGoWhenTheSessionFinishes(t *testing.T) {
 	// The next start sweeps what no pending session owns.
 	must(t, os.MkdirAll(filepath.Join(boxes, "ghost", "repoA"), 0o755))
 	must(t, os.MkdirAll(filepath.Join(boxes, sandboxTrashPrefix+"old"), 0o755))
-	restarted := NewRegistry(registry.workspaceRoot, log).WithSandboxDir(boxes)
+	restarted := NewRegistry(registry.workspaceRoot, log).WithSandboxDir(boxes).WithSandboxCloner(treeclonetest.Cloner(t, boxes))
 	must(t, restarted.Load())
 	if exists(filepath.Join(boxes, "ghost")) || !exists(filepath.Join(boxes, "kept")) {
 		t.Fatal("Load sweeps an orphaned sandbox and keeps a pending one's")
@@ -175,7 +176,7 @@ func TestTheWorkspaceRepoIsOneUnit(t *testing.T) {
 	must(t, os.MkdirAll(filepath.Join(root, ".git"), 0o755))
 	must(t, os.WriteFile(filepath.Join(root, "main.go"), []byte("package main\n"), 0o644))
 	must(t, os.WriteFile(filepath.Join(root, "go.mod"), []byte("module x\n"), 0o644))
-	registry := NewRegistry(root, store.NewMemoryAgentEditLog()).WithSandboxDir(t.TempDir())
+	registry := NewRegistry(root, store.NewMemoryAgentEditLog()).WithSandboxDir(t.TempDir()).WithSandboxCloner(treeclonetest.Cloner(t, root))
 	_, err := registry.Write("S", "", "main.go", "package main\n\nfunc main() {}\n")
 	must(t, err)
 	endAll(t, registry, "S", "")
@@ -205,11 +206,9 @@ func TestSandboxIsRefusedWhereClonesAreUnsupported(t *testing.T) {
 	_, err := registry.Write("S", "", "repoA/a.go", "x\n")
 	must(t, err)
 	endAll(t, registry, "S", "")
-	previous := cloneSupported
-	t.Cleanup(func() { cloneSupported = previous })
-	cloneSupported = func(string, string) error {
+	registry.WithSandboxCloner(func(string, string) error {
 		return fmt.Errorf("%w: the project is on ext4", treeclone.ErrUnsupported)
-	}
+	}, treeclonetest.CopyTree)
 	_, err = registry.Sandbox("S", false, nil)
 	if !errors.Is(err, treeclone.ErrUnsupported) || !strings.Contains(err.Error(), "cannot build sandboxes") ||
 		!strings.Contains(err.Error(), "the project is on ext4") || !strings.Contains(err.Error(), "report the check as skip") {

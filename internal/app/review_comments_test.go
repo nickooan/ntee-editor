@@ -391,6 +391,11 @@ func TestCtrlHOpensTheCommentsPaneOnTheRight(t *testing.T) {
 	if m.review.comment.input.text != "draft" || !m.review.comment.inPane {
 		t.Fatalf("back in the conversation, its draft is there: %+v", m.review.comment)
 	}
+	m = key(m, ctrlKey('h'))
+	if !m.review.threadsPanel.open || m.review.threadsPanel.detail || m.review.comment.open || m.threadDrafts["c1"].text != "draft" {
+		t.Fatalf("Ctrl+H in a conversation goes back to the list, keeping its draft: %+v", m.review.threadsPanel)
+	}
+	m = keySettled(m, keyPress(tea.KeyEnter))
 	m = key(m, keyPress(tea.KeyEscape))
 	m = key(m, keyPress(tea.KeyEscape))
 	if m.review.threadsPanel.open || m.mode != modeReview || m.choice.open() {
@@ -521,8 +526,9 @@ func TestThreadDraftsEndWithTheirSession(t *testing.T) {
 	m = key(m, ctrlKey('h'))
 	m = keySettled(m, keyPress(tea.KeyEnter))
 	m = runes(m, "unsent")
-	m = key(m, ctrlKey('h')) // out of the pane, the draft kept
-	if m.threadDrafts["c1"].text != "unsent" {
+	m = key(m, ctrlKey('h')) // back to the list, the draft kept
+	m = key(m, ctrlKey('h')) // out of the pane
+	if m.threadDrafts["c1"].text != "unsent" || m.review.threadsPanel.open {
 		t.Fatalf("the thread keeps its draft while the session runs: %+v", m.threadDrafts)
 	}
 	m, save := m.quitReviewSession()
@@ -713,6 +719,9 @@ func TestClickingACommentBoxOpensItsChat(t *testing.T) {
 	}
 	if m.review.position.row != position.row || m.drag.active || m.review.textSelection.active {
 		t.Fatalf("the click neither moves the cursor nor starts a drag: row %d → %d drag=%+v", position.row, m.review.position.row, m.drag)
+	}
+	if listed := key(m, ctrlKey('h')); !listed.review.threadsPanel.open || listed.review.threadsPanel.detail {
+		t.Fatalf("Ctrl+H in the chat a click opened goes to the thread list: %+v", listed.review.threadsPanel)
 	}
 	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "first question") || !strings.Contains(plain, "Enter send") {
 		t.Fatalf("the conversation shows over its input:\n%s", plain)

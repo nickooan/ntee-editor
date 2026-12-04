@@ -15,15 +15,23 @@ import (
 )
 
 var (
-	modalStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1).
-			Background(colBg).BorderBackground(colBg).BorderForeground(colComment)
-	modalTitleStyle  = lipgloss.NewStyle().Bold(true).Foreground(colFg).Background(colBg)
-	overlayHintStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
-	fuzzyBoldStyle   = lipgloss.NewStyle().Bold(true).Foreground(colOrange).Background(colBg)
+	modalStyle       lipgloss.Style
+	modalTitleStyle  lipgloss.Style
+	overlayHintStyle lipgloss.Style
+	fuzzyBoldStyle   lipgloss.Style
 	// whitespaceStyle fills the empty area around a Placed overlay box with the
 	// theme background (v2 replaces WithWhitespaceBackground with a style).
-	whitespaceStyle = lipgloss.NewStyle().Background(colBg)
+	whitespaceStyle lipgloss.Style
 )
+
+func rebuildOverlayStyles() {
+	modalStyle = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).Padding(0, 1).
+		Background(colBg).BorderBackground(colBg).BorderForeground(colComment)
+	modalTitleStyle = lipgloss.NewStyle().Bold(true).Foreground(colFg).Background(colBg)
+	overlayHintStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	fuzzyBoldStyle = lipgloss.NewStyle().Bold(true).Foreground(colOrange).Background(colBg)
+	whitespaceStyle = lipgloss.NewStyle().Background(colBg)
+}
 
 // splashSpinner holds the opening page's animation frames, indexed by
 // splashFrame.

@@ -80,6 +80,7 @@ func withQueuedReview(queue []reviewRequest, request reviewRequest) []reviewRequ
 func (m Model) enterReviewSession() (Model, tea.Cmd) {
 	m = m.leaveToEditOrQuery()
 	m.review = reviewState{
+		styleEpoch:   m.highlightStyleEpoch,
 		base:         m.session.base,
 		gen:          m.review.gen + 1,
 		previousMode: m.mode,

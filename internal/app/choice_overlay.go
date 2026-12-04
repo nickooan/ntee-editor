@@ -54,11 +54,18 @@ type choiceOverlay struct {
 }
 
 var (
-	choiceButtonStyle         = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
-	choiceButtonSelectedStyle = lipgloss.NewStyle().Bold(true).Foreground(colBg).Background(colAqua)
-	overlayHighlightStyle     = lipgloss.NewStyle().Bold(true).Foreground(colOrange).Background(colBg)
-	overlayPlainStyle         = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
+	choiceButtonStyle         lipgloss.Style
+	choiceButtonSelectedStyle lipgloss.Style
+	overlayHighlightStyle     lipgloss.Style
+	overlayPlainStyle         lipgloss.Style
 )
+
+func rebuildChoiceStyles() {
+	choiceButtonStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
+	choiceButtonSelectedStyle = lipgloss.NewStyle().Bold(true).Foreground(colBg).Background(colAqua)
+	overlayHighlightStyle = lipgloss.NewStyle().Bold(true).Foreground(colOrange).Background(colBg)
+	overlayPlainStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
+}
 
 func (c choiceOverlay) open() bool {
 	return c.kind != choiceNone

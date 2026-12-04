@@ -430,7 +430,7 @@ func TestInspectSystemPane(t *testing.T) {
 func TestInspectSyscolorPersistsAndApplies(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	t.Cleanup(func() { syntax.SetStyle("gruvbox") }) // SetStyle is package-global
+	restoreDefaultColorStyle(t) // the style and palette are package-global
 
 	m, _ := newTestModel(t, nil)
 	m = m.openFileAt("main.go")
@@ -489,7 +489,7 @@ func TestInspectSyscolorRejectsUnknown(t *testing.T) {
 
 func TestInspectSyscolorKeepsDirtyBuffer(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Cleanup(func() { syntax.SetStyle("gruvbox") })
+	restoreDefaultColorStyle(t)
 
 	m, _ := newTestModel(t, nil)
 	m = m.openFileAt("main.go")
@@ -556,7 +556,7 @@ func TestStylePickerFocus(t *testing.T) {
 }
 
 func TestStylePickerBrowsingDoesNotApply(t *testing.T) {
-	t.Cleanup(func() { syntax.SetStyle("gruvbox") })
+	restoreDefaultColorStyle(t)
 	m := systemPanel(t)
 	m = m.openFileAt("main.go")
 	m = key(m, ctrlKey('t'))
@@ -583,7 +583,7 @@ func TestStylePickerBrowsingDoesNotApply(t *testing.T) {
 func TestStylePickerEnterAppliesAndPersists(t *testing.T) {
 	xdg := t.TempDir()
 	t.Setenv("XDG_CONFIG_HOME", xdg)
-	t.Cleanup(func() { syntax.SetStyle("gruvbox") })
+	restoreDefaultColorStyle(t)
 	m := systemPanel(t)
 	m = key(m, keyPress(tea.KeyRight))
 	for syntaxStyles[m.stylePicker.index] != "dracula" {

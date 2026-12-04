@@ -831,10 +831,12 @@ type rowBackground struct {
 	hex   string
 }
 
-var (
+var cursorRowBackground, plainRowBackground rowBackground
+
+func rebuildRowBackgrounds() {
 	cursorRowBackground = rowBackground{style: cursorLineStyle, hex: hexLineHl}
-	plainRowBackground  = rowBackground{style: baseStyle, hex: hexBg}
-)
+	plainRowBackground = rowBackground{style: baseStyle, hex: hexBg}
+}
 
 // renderSelectionRow draws a row the selection covers, for every view on
 // the shared selection (edit, review): the cursor row with its share of the
@@ -1492,145 +1494,216 @@ func colorFor(name string) color.Color {
 }
 
 // Background hexes that thread through segStyleWithBg — string form so they
-// can key the segStyles memo map.
-const (
-	hexBg           = "#282828" // editor background
-	hexDiffAddBg    = "#32361a" // diff review: added line (desaturated dark green)
-	hexDiffDelBg    = "#3c2422" // diff review: removed line (desaturated dark red)
-	hexConflictInBg = "#1d3040" // conflict solving: incoming/theirs side (desaturated dark blue)
-	hexLineHl       = "#3c3836" // cursor row: edit mode and openapi preview (bg1, matches cursorLineStyle)
-	hexSelection    = "#504945" // selection (bg2)
+// can key the segStyles memo map. Set from the active uiPalette (theme.go).
+var (
+	hexBg           string // editor background
+	hexDiffAddBg    string // diff review: added line
+	hexDiffDelBg    string // diff review: removed line
+	hexConflictInBg string // conflict solving: incoming/theirs side
+	hexLineHl       string // cursor row: edit mode and openapi preview (matches cursorLineStyle)
+	hexSelection    string // selection
 )
 
-// Gruvbox-dark palette (matches the default grammar style). Every emitted
-// run carries its own background — wrapping already-styled strings would
-// break on their inner ANSI resets.
+// The active uiPalette's colors (theme.go sets them; gruvbox by default).
+// Every emitted run carries its own background — wrapping already-styled
+// strings would break on their inner ANSI resets.
 var (
-	colBg        = lipgloss.Color(hexBg)     // editor background
-	colBgChrome  = lipgloss.Color("#1d2021") // header / status chrome (bg0_h)
-	colFg        = lipgloss.Color("#ebdbb2") // cream foreground
-	colLineHl    = lipgloss.Color(hexLineHl) // cursor-line highlight (bg1)
-	colSelection = lipgloss.Color(hexSelection)
-	colBorder    = lipgloss.Color("#3c3836")
-	colGutter    = lipgloss.Color("#7c6f64") // bg4
-	colComment   = lipgloss.Color("#928374") // gray
-	colAqua      = lipgloss.Color("#8ec07c")
-	colGreen     = lipgloss.Color("#b8bb26")
-	colOrange    = lipgloss.Color("#fe8019")
-	colRed       = lipgloss.Color("#fb4934")
-	colYellow    = lipgloss.Color("#fabd2f")
-	colFindBg    = lipgloss.Color("#fabd2f") // find highlight (gold)
+	colBg           color.Color // editor background
+	colBgChrome     color.Color // header / status chrome
+	colFg           color.Color
+	colLineHl       color.Color // cursor-line highlight
+	colSelection    color.Color
+	colBorder       color.Color
+	colGutter       color.Color
+	colComment      color.Color
+	colAqua         color.Color
+	colGreen        color.Color
+	colOrange       color.Color
+	colRed          color.Color
+	colYellow       color.Color
+	colFindBg       color.Color // find highlight
+	colTextOnBright color.Color // text on the find, focus, and preview backgrounds
+	colDiffAddBg    color.Color
+	colDiffDelBg    color.Color
+	colConflictInBg color.Color
 )
 
 var (
-	baseStyle       = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
-	headerStyle     = lipgloss.NewStyle().Bold(true).Foreground(colAqua).Background(colBgChrome)
-	headerRepoStyle = lipgloss.NewStyle().Bold(true).Foreground(colOrange).Background(colBgChrome)
+	baseStyle       lipgloss.Style
+	headerStyle     lipgloss.Style
+	headerRepoStyle lipgloss.Style
 	// The agent session in the header, like its old status-bar badge.
-	headerSessionStyle = sessionBadgeStyle
-	paneStyle          = lipgloss.NewStyle().Background(colBg).BorderBackground(colBg).
-				BorderForeground(colBorder).Border(lipgloss.RoundedBorder())
-	cursorStyle = lipgloss.NewStyle().Foreground(colBg).Background(colFg)
-	gutterStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colBg) // line numbers
+	headerSessionStyle lipgloss.Style
+	paneStyle          lipgloss.Style
+	cursorStyle        lipgloss.Style
+	gutterStyle        lipgloss.Style // line numbers
 
 	// Status/hint chrome (darker bar, like Sublime's).
-	promptStyle     = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
-	statusTextStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
-	hintStyle       = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+	promptStyle     lipgloss.Style
+	statusTextStyle lipgloss.Style
+	hintStyle       lipgloss.Style
 
 	// @exec bar — a distinct, lighter dark band (bg1) sitting directly under the
 	// @edit status line so the two rows read as separate without a gap.
-	execPromptStyle = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colLineHl)
-	execTextStyle   = lipgloss.NewStyle().Foreground(colFg).Background(colLineHl)
-	execHintStyle   = lipgloss.NewStyle().Foreground(colComment).Background(colLineHl)
-	execSugSelStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colLineHl) // Tab-acceptable suggestion
+	execPromptStyle lipgloss.Style
+	execTextStyle   lipgloss.Style
+	execHintStyle   lipgloss.Style
+	execSugSelStyle lipgloss.Style // Tab-acceptable suggestion
 
-	gutterErrStyle  = lipgloss.NewStyle().Foreground(colRed).Background(colBg)
-	gutterWarnStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
+	gutterErrStyle  lipgloss.Style
+	gutterWarnStyle lipgloss.Style
 
 	// Diff review rows: subtle green/red backgrounds near colBg's luminance so
 	// syntax colors stay readable on added lines; removed lines render plain
 	// (no highlight cache exists for text that left the buffer).
-	colDiffAddBg       = lipgloss.Color(hexDiffAddBg)
-	colDiffDelBg       = lipgloss.Color(hexDiffDelBg)
-	diffGutterAddStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colDiffAddBg)
-	diffGutterDelStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colDiffDelBg)
-	diffAddTextStyle   = lipgloss.NewStyle().Foreground(colFg).Background(colDiffAddBg)
-	diffDelTextStyle   = lipgloss.NewStyle().Foreground(colFg).Background(colDiffDelBg)
+	diffGutterAddStyle lipgloss.Style
+	diffGutterDelStyle lipgloss.Style
+	diffAddTextStyle   lipgloss.Style
+	diffDelTextStyle   lipgloss.Style
 	// Gutter +/- markers: solid green/red (the full-strength palette colors,
 	// not the row tints) in the spacer column after the line number — the same
 	// slot the diagnostics gutter uses for its ● badge.
-	diffMarkAddStyle = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Background(colDiffAddBg)
+	diffMarkAddStyle lipgloss.Style
 	// A review note's line, in the +/- column.
-	diffNoteMarkStyle     = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBg)
-	diffCommentMarkStyle  = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBg)
-	diffOutdatedMarkStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
-	diffMarkDelStyle      = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colDiffDelBg)
+	diffNoteMarkStyle     lipgloss.Style
+	diffCommentMarkStyle  lipgloss.Style
+	diffOutdatedMarkStyle lipgloss.Style
+	diffMarkDelStyle      lipgloss.Style
 
 	// Blame mode gutter: author pops in aqua, the date recedes into the gutter
 	// gray, and uncommitted lines dim the whole annotation to a faint
 	// placeholder — the eye should catch names, not dates.
-	blameAuthorStyle = lipgloss.NewStyle().Foreground(colAqua).Background(colBg)
-	blameDateStyle   = lipgloss.NewStyle().Foreground(colGutter).Background(colBg)
-	blameDimStyle    = lipgloss.NewStyle().Foreground(colComment).Faint(true).Background(colBg)
+	blameAuthorStyle lipgloss.Style
+	blameDateStyle   lipgloss.Style
+	blameDimStyle    lipgloss.Style
 
 	// Conflict-solving mode: ours reuses the diff green ("current"), theirs
 	// gets a blue tint ("incoming" — red would read as removed), the diff3
 	// base section renders gray (it is always discarded), and the marker lines
 	// pop in bold yellow — they are the interactive anchors for the popup.
-	colConflictInBg         = lipgloss.Color(hexConflictInBg)
-	conflictGutterInStyle   = lipgloss.NewStyle().Foreground(colGutter).Background(colConflictInBg)
-	conflictInTextStyle     = lipgloss.NewStyle().Foreground(colFg).Background(colConflictInBg)
-	conflictBaseTextStyle   = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
-	conflictMarkerStyle     = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colLineHl)
-	conflictGutterMarkStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colLineHl)
+	conflictGutterInStyle   lipgloss.Style
+	conflictInTextStyle     lipgloss.Style
+	conflictBaseTextStyle   lipgloss.Style
+	conflictMarkerStyle     lipgloss.Style
+	conflictGutterMarkStyle lipgloss.Style
 
-	cursorLineStyle    = lipgloss.NewStyle().Foreground(colFg).Background(colLineHl)
-	selectedEntryStyle = lipgloss.NewStyle().Foreground(colFg).Background(colSelection)
-	openFileStyle      = lipgloss.NewStyle().Foreground(colGreen).Background(colBg)
-	dirStyle           = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBg)
-	fileStyle          = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
-	ignoredFileStyle   = lipgloss.NewStyle().Foreground(colComment).Background(colBg) // .gitignore'd: gray
+	cursorLineStyle    lipgloss.Style
+	selectedEntryStyle lipgloss.Style
+	openFileStyle      lipgloss.Style
+	dirStyle           lipgloss.Style
+	fileStyle          lipgloss.Style
+	ignoredFileStyle   lipgloss.Style // .gitignore'd: gray
 	// Uncommitted git changes: yellow, bubbling up to ancestor (even folded)
 	// dirs. The dir variant keeps dirStyle's bold weight.
-	uncommittedFileStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
-	uncommittedDirStyle  = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBg)
+	uncommittedFileStyle lipgloss.Style
+	uncommittedDirStyle  lipgloss.Style
 	// The tree's mark on a file with agent edits staged but not written.
-	stagedFileMarkStyle = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBg)
+	stagedFileMarkStyle lipgloss.Style
 	// A stale stack's mark: still there to find and discard, but quiet.
-	staleStagedFileMarkStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	staleStagedFileMarkStyle lipgloss.Style
 
 	// Autocomplete dropdown rows.
-	completionItemStyle      = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
-	completionSelStyle       = lipgloss.NewStyle().Foreground(colBg).Background(colAqua)
-	completionDetailStyle    = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
-	completionSelDetailStyle = lipgloss.NewStyle().Foreground(colBg).Faint(true).Background(colAqua)
+	completionItemStyle      lipgloss.Style
+	completionSelStyle       lipgloss.Style
+	completionDetailStyle    lipgloss.Style
+	completionSelDetailStyle lipgloss.Style
 
 	// Tab strip (top of the main pane). Red name = unsaved.
-	tabActiveStyle        = lipgloss.NewStyle().Foreground(colFg).Background(colSelection).Bold(true)
-	tabInactiveStyle      = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
-	tabDirtyActiveStyle   = lipgloss.NewStyle().Foreground(colRed).Background(colSelection).Bold(true)
-	tabDirtyInactiveStyle = lipgloss.NewStyle().Foreground(colRed).Background(colBg)
-	tabFillStyle          = lipgloss.NewStyle().Background(colBg)
-	tabDividerStyle       = lipgloss.NewStyle().Foreground(colBorder).Background(colBg)
+	tabActiveStyle        lipgloss.Style
+	tabInactiveStyle      lipgloss.Style
+	tabDirtyActiveStyle   lipgloss.Style
+	tabDirtyInactiveStyle lipgloss.Style
+	tabFillStyle          lipgloss.Style
+	tabDividerStyle       lipgloss.Style
 
-	searchMatchStyle   = lipgloss.NewStyle().Foreground(lipgloss.Color("#000000")).Background(colFindBg)
-	searchFocusedStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#000000")).Background(colOrange).Bold(true)
+	searchMatchStyle   lipgloss.Style
+	searchFocusedStyle lipgloss.Style
 	// Live replace preview in the search-exec bar: green = what Enter commits.
-	searchPreviewStyle = lipgloss.NewStyle().Foreground(lipgloss.Color("#000000")).Background(colGreen).Bold(true)
-	selectionStyle     = lipgloss.NewStyle().Foreground(colFg).Background(colSelection)
+	searchPreviewStyle lipgloss.Style
+	selectionStyle     lipgloss.Style
 
-	previewStyle        = lipgloss.NewStyle().Foreground(colAqua).Background(colBgChrome)
-	suggestionFileStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
+	previewStyle        lipgloss.Style
+	suggestionFileStyle lipgloss.Style
 
-	noticeStyle  = lipgloss.NewStyle().Foreground(colGreen).Background(colBgChrome)
-	editingStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBgChrome) // unsaved edits
-	savedStyle   = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Background(colBgChrome)  // in sync with disk
-	errStyle     = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colBgChrome)
+	noticeStyle  lipgloss.Style
+	editingStyle lipgloss.Style // unsaved edits
+	savedStyle   lipgloss.Style // in sync with disk
+	errStyle     lipgloss.Style
 	// A running guided session (external_session.go).
-	sessionBadgeStyle = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBgChrome)
+	sessionBadgeStyle lipgloss.Style
 	// Agents still staging edits: set apart from the session badge's orange.
-	headerAgentEditingStyle = lipgloss.NewStyle().Foreground(colPurple).Bold(true).Background(colBgChrome)
+	headerAgentEditingStyle lipgloss.Style
 	// A staged review's apply / discard choice: the keys the user is there for.
-	agentEditDecisionStyle = lipgloss.NewStyle().Foreground(colBg).Bold(true).Background(colAqua)
+	agentEditDecisionStyle lipgloss.Style
 )
+
+// rebuildCoreStyles builds the main styles from the active palette (applyUIPalette).
+func rebuildCoreStyles() {
+	baseStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
+	headerStyle = lipgloss.NewStyle().Bold(true).Foreground(colAqua).Background(colBgChrome)
+	headerRepoStyle = lipgloss.NewStyle().Bold(true).Foreground(colOrange).Background(colBgChrome)
+	paneStyle = lipgloss.NewStyle().Background(colBg).BorderBackground(colBg).
+		BorderForeground(colBorder).Border(lipgloss.RoundedBorder())
+	cursorStyle = lipgloss.NewStyle().Foreground(colBg).Background(colFg)
+	gutterStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colBg)
+	promptStyle = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
+	statusTextStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
+	hintStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+	execPromptStyle = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colLineHl)
+	execTextStyle = lipgloss.NewStyle().Foreground(colFg).Background(colLineHl)
+	execHintStyle = lipgloss.NewStyle().Foreground(colComment).Background(colLineHl)
+	execSugSelStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colLineHl)
+	gutterErrStyle = lipgloss.NewStyle().Foreground(colRed).Background(colBg)
+	gutterWarnStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
+	diffGutterAddStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colDiffAddBg)
+	diffGutterDelStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colDiffDelBg)
+	diffAddTextStyle = lipgloss.NewStyle().Foreground(colFg).Background(colDiffAddBg)
+	diffDelTextStyle = lipgloss.NewStyle().Foreground(colFg).Background(colDiffDelBg)
+	diffMarkAddStyle = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Background(colDiffAddBg)
+	diffNoteMarkStyle = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBg)
+	diffCommentMarkStyle = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBg)
+	diffOutdatedMarkStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	diffMarkDelStyle = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colDiffDelBg)
+	blameAuthorStyle = lipgloss.NewStyle().Foreground(colAqua).Background(colBg)
+	blameDateStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colBg)
+	blameDimStyle = lipgloss.NewStyle().Foreground(colComment).Faint(true).Background(colBg)
+	conflictGutterInStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colConflictInBg)
+	conflictInTextStyle = lipgloss.NewStyle().Foreground(colFg).Background(colConflictInBg)
+	conflictBaseTextStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	conflictMarkerStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colLineHl)
+	conflictGutterMarkStyle = lipgloss.NewStyle().Foreground(colGutter).Background(colLineHl)
+	cursorLineStyle = lipgloss.NewStyle().Foreground(colFg).Background(colLineHl)
+	selectedEntryStyle = lipgloss.NewStyle().Foreground(colFg).Background(colSelection)
+	openFileStyle = lipgloss.NewStyle().Foreground(colGreen).Background(colBg)
+	dirStyle = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBg)
+	fileStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
+	ignoredFileStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	uncommittedFileStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
+	uncommittedDirStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBg)
+	stagedFileMarkStyle = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBg)
+	staleStagedFileMarkStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	completionItemStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
+	completionSelStyle = lipgloss.NewStyle().Foreground(colBg).Background(colAqua)
+	completionDetailStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+	completionSelDetailStyle = lipgloss.NewStyle().Foreground(colBg).Faint(true).Background(colAqua)
+	tabActiveStyle = lipgloss.NewStyle().Foreground(colFg).Background(colSelection).Bold(true)
+	tabInactiveStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	tabDirtyActiveStyle = lipgloss.NewStyle().Foreground(colRed).Background(colSelection).Bold(true)
+	tabDirtyInactiveStyle = lipgloss.NewStyle().Foreground(colRed).Background(colBg)
+	tabFillStyle = lipgloss.NewStyle().Background(colBg)
+	tabDividerStyle = lipgloss.NewStyle().Foreground(colBorder).Background(colBg)
+	searchMatchStyle = lipgloss.NewStyle().Foreground(colTextOnBright).Background(colFindBg)
+	searchFocusedStyle = lipgloss.NewStyle().Foreground(colTextOnBright).Background(colOrange).Bold(true)
+	searchPreviewStyle = lipgloss.NewStyle().Foreground(colTextOnBright).Background(colGreen).Bold(true)
+	selectionStyle = lipgloss.NewStyle().Foreground(colFg).Background(colSelection)
+	previewStyle = lipgloss.NewStyle().Foreground(colAqua).Background(colBgChrome)
+	suggestionFileStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
+	noticeStyle = lipgloss.NewStyle().Foreground(colGreen).Background(colBgChrome)
+	editingStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBgChrome)
+	savedStyle = lipgloss.NewStyle().Foreground(colGreen).Bold(true).Background(colBgChrome)
+	errStyle = lipgloss.NewStyle().Foreground(colRed).Bold(true).Background(colBgChrome)
+	sessionBadgeStyle = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBgChrome)
+	headerSessionStyle = sessionBadgeStyle
+	headerAgentEditingStyle = lipgloss.NewStyle().Foreground(colPurple).Bold(true).Background(colBgChrome)
+	agentEditDecisionStyle = lipgloss.NewStyle().Foreground(colBg).Bold(true).Background(colAqua)
+}

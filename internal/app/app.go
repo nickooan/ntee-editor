@@ -515,6 +515,7 @@ type grepState struct {
 
 func New(cfg config.Config, db store.Backend, root, notice string, reg lsp.Registry) Model {
 	syntax.SetStyle(cfg.Theme.Syntax)
+	applyUIPalette(uiPaletteFor(cfg.Theme.Syntax))
 	if reg == nil {
 		reg = lsp.NewNoopRegistry()
 	}
@@ -1042,6 +1043,7 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	}
 	model, cmd = withStagedTopsCheck(model, cmd)
 	model, cmd = withHighlightJob(model, cmd)
+	model, cmd = withReviewStyleRefresh(model, cmd)
 	return withInspectConnectionsTick(model, cmd)
 }
 

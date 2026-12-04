@@ -37,16 +37,27 @@ func (m Model) renderInspectMain(width, height int) string {
 }
 
 var (
-	panelGoodStyle    = lipgloss.NewStyle().Foreground(colGreen).Background(colBg)
-	panelWarnStyle    = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
-	panelBadStyle     = lipgloss.NewStyle().Foreground(colRed).Background(colBg)
-	panelDimStyle     = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
-	panelStrongStyle  = lipgloss.NewStyle().Bold(true).Foreground(colFg).Background(colBg)
-	panelCurrentStyle = lipgloss.NewStyle().Bold(true).Foreground(colYellow).Background(colBg)
+	panelGoodStyle    lipgloss.Style
+	panelWarnStyle    lipgloss.Style
+	panelBadStyle     lipgloss.Style
+	panelDimStyle     lipgloss.Style
+	panelStrongStyle  lipgloss.Style
+	panelCurrentStyle lipgloss.Style
 	// The highlighted line of a focused list, on the selection bar.
-	panelPickedStyle     = lipgloss.NewStyle().Bold(true).Foreground(colFg).Background(colSelection)
-	panelPickedNoteStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colSelection)
+	panelPickedStyle     lipgloss.Style
+	panelPickedNoteStyle lipgloss.Style
 )
+
+func rebuildInspectStyles() {
+	panelGoodStyle = lipgloss.NewStyle().Foreground(colGreen).Background(colBg)
+	panelWarnStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
+	panelBadStyle = lipgloss.NewStyle().Foreground(colRed).Background(colBg)
+	panelDimStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBg)
+	panelStrongStyle = lipgloss.NewStyle().Bold(true).Foreground(colFg).Background(colBg)
+	panelCurrentStyle = lipgloss.NewStyle().Bold(true).Foreground(colYellow).Background(colBg)
+	panelPickedStyle = lipgloss.NewStyle().Bold(true).Foreground(colFg).Background(colSelection)
+	panelPickedNoteStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colSelection)
+}
 
 const usageBarCells = 10
 

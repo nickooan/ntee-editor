@@ -97,20 +97,22 @@ func (c rowCursor) withScroll(scrollY int) rowCursor {
 }
 
 var (
-	autoDriveOnLabelStyle  = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
-	autoDriveOffLabelStyle = lipgloss.NewStyle().Foreground(colComment).Bold(true).Background(colBgChrome)
-	autoDriveChipOnStyle   = lipgloss.NewStyle().Foreground(colBg).Bold(true)
-	autoDriveChipOffStyle  = lipgloss.NewStyle().Foreground(colFg).Bold(true)
+	autoDriveOnLabelStyle  lipgloss.Style
+	autoDriveOffLabelStyle lipgloss.Style
+	autoDriveChipOnStyle   lipgloss.Style
+	autoDriveChipOffStyle  lipgloss.Style
 )
 
+func rebuildAutoDriveStyles() {
+	autoDriveOnLabelStyle = lipgloss.NewStyle().Foreground(colAqua).Bold(true).Background(colBgChrome)
+	autoDriveOffLabelStyle = lipgloss.NewStyle().Foreground(colComment).Bold(true).Background(colBgChrome)
+	autoDriveChipOnStyle = lipgloss.NewStyle().Foreground(colBg).Bold(true)
+	autoDriveChipOffStyle = lipgloss.NewStyle().Foreground(colFg).Bold(true)
+}
+
 // The switch chip's resting backgrounds, and the brighter ones a flip
-// flashes from.
-const (
-	hexAutoDriveOn       = "#b8bb26"
-	hexAutoDriveOnFlash  = "#eef7a8"
-	hexAutoDriveOff      = "#504945"
-	hexAutoDriveOffFlash = "#a89984"
-)
+// flashes from (set from the active uiPalette).
+var hexAutoDriveOn, hexAutoDriveOnFlash, hexAutoDriveOff, hexAutoDriveOffFlash string
 
 // autoDriveHints are the switch's second row, on and off.
 func (m Model) autoDriveHints() (on, off string) {

@@ -405,11 +405,15 @@ func (m Model) applySyntaxStyle(name string) Model {
 		m.errText = "config write failed: " + err.Error()
 		return m
 	}
-	syntax.SetStyle(name) // also resets the syntax package's entry cache
+	syntax.SetStyle(name)
+	applyUIPalette(uiPaletteFor(name))
 	// Theme is an unshared value field — safe to mutate, unlike the Languages
 	// map (see inspectLSPCommand).
 	m.cfg.Theme.Syntax = name
-	m = m.invalidateHighlightCaches()
+	m = m.invalidateHighlightCaches() // review files reload once back on screen (withReviewStyleRefresh)
+	if m.lineNote.layout != nil {
+		m.lineNote.layout.lines = nil // laid out in the old colors
+	}
 	m.notice = "syntax style: " + name + " (config updated)"
 	return m
 }

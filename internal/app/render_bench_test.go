@@ -33,6 +33,11 @@ func TestRenderCost(t *testing.T) {
 	must(t, os.WriteFile(filepath.Join(root, "big.go"), []byte(source.String()), 0o644))
 	edit.width, edit.height = 200, 60
 	edit = edit.openFileAt("big.go")
+	edit, job := highlightJobs(t, edit) // big.go highlights in the background
+	edit = landHighlights(t, edit, job)
+	if edit.hlRowsPending {
+		t.Fatal("the frame is measured with its highlights")
+	}
 	report("edit 200x60", edit)
 
 	review, _, _ := startedReviewSession(t)

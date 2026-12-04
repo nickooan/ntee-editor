@@ -12,11 +12,18 @@ import (
 )
 
 var (
-	opFocusHintStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
-	opButtonStyle    = lipgloss.NewStyle().Bold(true).Foreground(colGreen).Background(colBg)
-	opButtonSelStyle = lipgloss.NewStyle().Bold(true).Foreground(colBg).Background(colGreen)
-	opDeleteStyle    = lipgloss.NewStyle().Bold(true).Foreground(colRed).Background(colBg)
+	opFocusHintStyle lipgloss.Style
+	opButtonStyle    lipgloss.Style
+	opButtonSelStyle lipgloss.Style
+	opDeleteStyle    lipgloss.Style
 )
+
+func rebuildOpCommandButtonStyles() {
+	opFocusHintStyle = lipgloss.NewStyle().Foreground(colYellow).Background(colBg)
+	opButtonStyle = lipgloss.NewStyle().Bold(true).Foreground(colGreen).Background(colBg)
+	opButtonSelStyle = lipgloss.NewStyle().Bold(true).Foreground(colBg).Background(colGreen)
+	opDeleteStyle = lipgloss.NewStyle().Bold(true).Foreground(colRed).Background(colBg)
+}
 
 // opRowStyles is one row's palette: every run carries the row's background,
 // so a highlighted row stays one solid bar.
@@ -40,13 +47,25 @@ func newOpRowStyles(background, textColor, keyColor color.Color) opRowStyles {
 }
 
 var (
-	opRowNormal   = newOpRowStyles(colBg, colFg, colYellow)
-	opRowSelected = newOpRowStyles(colSelection, colFg, colYellow)
+	opRowNormal   opRowStyles
+	opRowSelected opRowStyles
 	// The row being edited: the inactive cell is dimmed on the row color and
 	// the active cell is an inset input on the darkest background.
-	opRowEditing = newOpRowStyles(colLineHl, colComment, colComment)
-	opRowInput   = newOpRowStyles(colBgChrome, colFg, colYellow)
+	opRowEditing opRowStyles
+	opRowInput   opRowStyles
 )
+
+func rebuildOpCommandStyles() {
+	rebuildOpCommandButtonStyles()
+	rebuildOpCommandRowStyles()
+}
+
+func rebuildOpCommandRowStyles() {
+	opRowNormal = newOpRowStyles(colBg, colFg, colYellow)
+	opRowSelected = newOpRowStyles(colSelection, colFg, colYellow)
+	opRowEditing = newOpRowStyles(colLineHl, colComment, colComment)
+	opRowInput = newOpRowStyles(colBgChrome, colFg, colYellow)
+}
 
 type opTokenClass uint8
 

@@ -35,7 +35,7 @@ File map:
 ### theme.go
 
 - `resolveStyle(name)` — maps a style name to its chroma style. Unknown names and the legacy `"terminal16"` fall back to the tuned gruvbox. Shared by `SetStyle` and the preview path.
-- `SetStyle(name)` — selects the chroma style grammar colors come from (via `resolveStyle`). An `init` seeds gruvbox as the default; the inspect pane can switch styles at runtime. The style is mutex-guarded — highlighting also runs on `tea.Cmd` goroutines (grep, review loads, def-picker previews); a pass already running keeps the style it started with.
+- `SetStyle(name)` — selects the chroma style grammar colors come from (via `resolveStyle`). It drives only the token colors: the app maps the same style name to a palette for the rest of the UI (`internal/app/theme.go`). An `init` seeds gruvbox as the default; the inspect pane can switch styles at runtime. The style is mutex-guarded — highlighting also runs on `tea.Cmd` goroutines (grep, review loads, def-picker previews); a pass already running keeps the style it started with.
 - `gruvboxTuned()` — derives chroma's gruvbox with red keywords/operators instead of orange, matching the classic vim/Sublime gruvbox look while keeping types gold.
 - `segmentFor(t)` — maps a chroma token type to a `view.HighlightSegment` (hex color, bold/italic/underline) in the active style, uncached (highlight passes use `segmentLookup` instead). `segmentLookup(style)` memoizes one style's segments in a map private to one pass, so it needs no lock. `segmentFromStyle` does the mapping for any style; `Style.Get` resolves category inheritance, so every token type lands on a concrete color.
 

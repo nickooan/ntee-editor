@@ -2,7 +2,6 @@ package app
 
 import (
 	"strings"
-	"sync"
 
 	"github.com/charmbracelet/x/ansi"
 )
@@ -29,25 +28,23 @@ type paneChrome struct {
 	edge       string // a styled side border "│"
 }
 
-var (
-	paneChromeOnce   sync.Once
-	paneChromeCached paneChrome
-)
+// paneChromeCached is cut from paneStyle's own output once per palette
+// (resetPaneChrome, from applyUIPalette), not per frame.
+var paneChromeCached paneChrome
 
-func currentPaneChrome() paneChrome {
-	paneChromeOnce.Do(func() {
-		rows := strings.Split(paneStyle.Width(3).Height(3).Render("x"), "\n")
-		top, middle := rows[0], rows[1]
-		chrome := paneChrome{
-			borderOpen: top[:strings.Index(top, "╭")],
-			reset:      top[strings.Index(top, "╮")+len("╮"):],
-		}
-		chrome.edge = chrome.borderOpen + "│" + chrome.reset
-		inside := strings.TrimSuffix(strings.TrimPrefix(middle, chrome.edge), chrome.edge)
-		chrome.backOpen = inside[:strings.Index(inside, "x")]
-		paneChromeCached = chrome
-	})
-	return paneChromeCached
+func currentPaneChrome() paneChrome { return paneChromeCached }
+
+func resetPaneChrome() {
+	rows := strings.Split(paneStyle.Width(3).Height(3).Render("x"), "\n")
+	top, middle := rows[0], rows[1]
+	chrome := paneChrome{
+		borderOpen: top[:strings.Index(top, "╭")],
+		reset:      top[strings.Index(top, "╮")+len("╮"):],
+	}
+	chrome.edge = chrome.borderOpen + "│" + chrome.reset
+	inside := strings.TrimSuffix(strings.TrimPrefix(middle, chrome.edge), chrome.edge)
+	chrome.backOpen = inside[:strings.Index(inside, "x")]
+	paneChromeCached = chrome
 }
 
 // framePane is one bordered pane: its body lines already cut to fit, with

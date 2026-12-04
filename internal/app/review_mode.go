@@ -97,13 +97,16 @@ func (file reviewFile) loaded() bool {
 // where the user was. gen stays monotonic across reviews so in-flight loads
 // of an older review are dropped.
 type reviewState struct {
-	files        []reviewFile  // in tree order (filetree.BuildPathTreeEntries)
-	selection    listSelection // index into files
-	position     rowCursor
-	search       documentSearch
-	base         string // "" = HEAD
-	gen          int
-	preparing    bool // repos are being resolved; files is the unsorted request
+	files     []reviewFile  // in tree order (filetree.BuildPathTreeEntries)
+	selection listSelection // index into files
+	position  rowCursor
+	search    documentSearch
+	base      string // "" = HEAD
+	gen       int
+	preparing bool // repos are being resolved; files is the unsorted request
+	// styleEpoch is the highlightStyleEpoch the files were last checked
+	// against: a color style switch reloads them (withReviewStyleRefresh).
+	styleEpoch   int
 	previousMode mode
 
 	// The left pane's folder tree. entries are rebuilt only when the file set
@@ -262,6 +265,7 @@ func (m Model) enterReview(requests []reviewRequest, base string) (Model, tea.Cm
 		files = append(files, m.newReviewFile(request))
 	}
 	m.review = reviewState{
+		styleEpoch:   m.highlightStyleEpoch,
 		files:        files,
 		base:         base,
 		gen:          m.review.gen + 1,
@@ -925,4 +929,32 @@ func (m Model) exitReview() Model {
 	m.mode = m.review.previousMode
 	m.review = reviewState{gen: m.review.gen}
 	return m
+}
+
+// withReviewStyleRefresh reloads the review's loaded files in place once
+// review mode is on screen after a color style switch: their documents hold
+// the old style's syntax colors. It runs after every Update, like
+// withHighlightJob, because the switch happens in the inspect dashboard,
+// where review results are not taken. Each file keeps its diff on screen
+// until its reload lands.
+func withReviewStyleRefresh(model tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
+	m, ok := model.(Model)
+	if !ok || m.mode != modeReview || m.review.styleEpoch == m.highlightStyleEpoch {
+		return model, cmd
+	}
+	m.review.styleEpoch = m.highlightStyleEpoch
+	files := slices.Clone(m.review.files)
+	reloading := false
+	for index := range files {
+		if files[index].loaded() {
+			files[index].loadGen++
+			files[index].reloading = true
+			reloading = true
+		}
+	}
+	if !reloading {
+		return m, cmd
+	}
+	m.review.files = files
+	return m, tea.Batch(cmd, m.reviewLoadBatchCmd(0))
 }

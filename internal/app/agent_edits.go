@@ -353,20 +353,19 @@ func (m Model) stagedFilesOf(sessions []store.AgentEditSession) map[string]stage
 
 // withStagedTopsCheck starts the stale check once one is due and none runs.
 // A check due while one runs starts when that one lands.
-func withStagedTopsCheck(model tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
-	m, ok := model.(Model)
-	if !ok || !m.agentEdits.stagedTopsDue || m.agentEdits.stagedTopsRunning || m.agentEdits.registry == nil {
-		return model, cmd
+func withStagedTopsCheck(m *Model, cmd tea.Cmd) (tea.Cmd, bool) {
+	if !m.agentEdits.stagedTopsDue || m.agentEdits.stagedTopsRunning || m.agentEdits.registry == nil {
+		return cmd, false
 	}
 	m.agentEdits.stagedTopsDue = false
 	if len(m.agentEdits.stagedFiles) == 0 {
-		return m, cmd
+		return cmd, true
 	}
 	m.agentEdits.stagedTopsRunning = true
 	registry, rootGen := m.agentEdits.registry, m.rootGen
-	return m, tea.Batch(cmd, func() tea.Msg {
+	return tea.Batch(cmd, func() tea.Msg {
 		return stagedTopsCheckedMsg{rootGen: rootGen, tops: registry.StagedTops()}
-	})
+	}), true
 }
 
 // checkStagedTopsSoon asks for a stale check after this update: the

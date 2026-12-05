@@ -28,7 +28,7 @@ func init() { SetStyle("gruvbox") }
 // gruvboxTuned derives chroma's gruvbox with red keywords/operators — chroma
 // colors them orange, but the classic gruvbox pattern (vim, Sublime packages)
 // uses red, keeping types/functions gold.
-func gruvboxTuned() *chroma.Style {
+var gruvboxTuned = sync.OnceValue(func() *chroma.Style {
 	builder := styles.Get("gruvbox").Builder()
 	builder.Add(chroma.Keyword, "noinherit #fb4934")
 	builder.Add(chroma.KeywordType, "noinherit #fabd2f")
@@ -38,7 +38,7 @@ func gruvboxTuned() *chroma.Style {
 		return styles.Get("gruvbox")
 	}
 	return style
-}
+})
 
 // resolveStyle maps a style name to its chroma style. Unknown names and the
 // legacy "terminal16" fall back to gruvbox.

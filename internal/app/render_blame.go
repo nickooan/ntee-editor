@@ -44,12 +44,12 @@ func (m Model) renderBlame(width, height int) string {
 
 		var annot string
 		if row.uncommitted {
-			annot = blameDimStyle.Render(padTo(blameUncommittedLabel, gutterWidth)) +
-				gutterStyle.Render(" │ ")
+			annot = renderStyledRun(blameDimStyle, padTo(blameUncommittedLabel, gutterWidth)) +
+				renderStyledRun(gutterStyle, " │ ")
 		} else {
-			annot = blameAuthorStyle.Render(padTo(truncateRunes(row.author, m.blameAuthorW), m.blameAuthorW)) +
-				blameDateStyle.Render(" "+padTo(row.date, blameDateWidth)) +
-				gutterStyle.Render(" │ ")
+			annot = renderStyledRun(blameAuthorStyle, padTo(truncateRunes(row.author, m.blameAuthorW), m.blameAuthorW)) +
+				renderStyledRun(blameDateStyle, " "+padTo(row.date, blameDateWidth)) +
+				renderStyledRun(gutterStyle, " │ ")
 		}
 
 		var content string

@@ -121,3 +121,27 @@ func TestComposeFrameMatchesLipglossForRealFrames(t *testing.T) {
 		t.Fatal("the composed frame draws the file")
 	}
 }
+
+func TestAnsiStringWidthMatchesAnsiPackage(t *testing.T) {
+	samples := []string{
+		"",
+		"plain ascii 123",
+		"\x1b[38;2;251;73;52mfunc\x1b[0m \x1b[38;2;250;189;47mmain\x1b[0m()",
+		"\x1b[38;2;146;131;116m  42 │ \x1b[0m\x1b[38;2;184;187;38m\"héllo\"\x1b[0m",
+		"e\u0301 combining",
+		"a\x1b[31m\u0301\x1b[0mb",
+		"中文 wide runes 日本語",
+		"\x1b[32m中文\x1b[0m\x1b[33m日本語\x1b[0m",
+		"😀 emoji 👨‍👩‍👧‍👦 flag 🇦🇺",
+		"a\tb\rc\x07d",
+		"\x1b]8;;https://example.com\x1b\\link\x1b]8;;\x1b\\",
+		"\x1b[31mred\x1b[m after short reset",
+		"\x1b[31munterminated",
+	}
+	for _, sample := range samples {
+		want := ansi.StringWidth(sample)
+		if got := ansiStringWidth(sample); got != want {
+			t.Fatalf("ansiStringWidth(%q) = %d, want %d", sample, got, want)
+		}
+	}
+}

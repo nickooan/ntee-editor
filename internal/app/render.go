@@ -672,10 +672,18 @@ func (m Model) overlaySignature(rows []string, start, gutterWidth, contentWidth,
 // anchor, keeping the row's cells on either side (ANSI-aware slicing).
 func spliceOverlay(row string, anchor, width int, box string) string {
 	left := ansi.Truncate(row, anchor, "")
-	if pad := anchor - ansi.StringWidth(left); pad > 0 {
-		left += baseStyle.Render(strings.Repeat(" ", pad))
+	pad := anchor - ansiStringWidth(left)
+	right := ansi.TruncateLeft(row, anchor+width, "")
+	if pad <= 0 {
+		return left + box + right
 	}
-	return left + box + ansi.TruncateLeft(row, anchor+width, "")
+	var builder strings.Builder
+	builder.Grow(len(left) + pad + 32 + len(box) + len(right))
+	builder.WriteString(left)
+	writeStyledSpaces(&builder, baseStyle, pad)
+	builder.WriteString(box)
+	builder.WriteString(right)
+	return builder.String()
 }
 
 // completionLayout sizes the popup's columns for the visible rows within cap.
@@ -759,14 +767,61 @@ func plainWindow(line string, off, width, tabWidth int) string {
 	return plainWindowStyled(line, off, width, baseStyle, tabWidth)
 }
 
+// sliceRuneWindow slices the rune range [skipRunes, skipRunes+maxRunes) out of
+// text without allocating a []rune slice. Returns the sliced substring (sharing
+// text's bytes), how many runes of text were skipped before the window, and how
+// many runes were taken.
+func sliceRuneWindow(text string, skipRunes, maxRunes int) (chunk string, skipped, taken int) {
+	if len(text) == 0 || maxRunes <= 0 {
+		return "", 0, 0
+	}
+	runeCount := utf8.RuneCountInString(text)
+	if skipRunes >= runeCount {
+		return "", runeCount, 0
+	}
+	// Pure ASCII fast path: byte index == rune index.
+	if runeCount == len(text) {
+		end := min(skipRunes+maxRunes, runeCount)
+		return text[skipRunes:end], skipRunes, end - skipRunes
+	}
+	startByte := 0
+	if skipRunes > 0 {
+		for range skipRunes {
+			_, size := utf8.DecodeRuneInString(text[startByte:])
+			startByte += size
+		}
+	}
+	available := runeCount - skipRunes
+	take := min(available, maxRunes)
+	if take == available {
+		return text[startByte:], skipRunes, take
+	}
+	endByte := startByte
+	for range take {
+		_, size := utf8.DecodeRuneInString(text[endByte:])
+		endByte += size
+	}
+	return text[startByte:endByte], skipRunes, take
+}
+
 // plainWindowStyled is plainWindow with the row's style threaded in, so a
 // diff row's background covers the text and the EOL padding alike.
 func plainWindowStyled(line string, off, width int, style lipgloss.Style, tabWidth int) string {
-	runes := []rune(line)
-	start := input.Clamp(off, 0, len(runes))
-	end := input.Clamp(start+width, 0, len(runes))
-	out := string(runes[start:end])
-	if pad := width - (end - start); pad > 0 {
+	chunk, _, taken := sliceRuneWindow(line, max(0, off), width)
+	pad := max(0, width-taken)
+	if tabWidth >= 1 && !strings.ContainsAny(chunk, "\n\r") {
+		if ends := styledRunEnds(style); ends.ok {
+			var builder strings.Builder
+			builder.Grow(len(ends.open) + len(chunk) + pad + len(ends.close))
+			builder.WriteString(ends.open)
+			writeTabExpanded(&builder, chunk, tabWidth)
+			writeSpaces(&builder, pad)
+			builder.WriteString(ends.close)
+			return builder.String()
+		}
+	}
+	out := chunk
+	if pad > 0 {
 		out += strings.Repeat(" ", pad)
 	}
 	return renderRun(style, out, tabWidth)
@@ -782,31 +837,52 @@ func renderSegments(segs []view.HighlightSegment, off, width, tabWidth int) stri
 // bg tints every syntax run and padStyle carries the same tint past EOL —
 // without it the row would show a stripe of editor background after the text.
 func renderSegmentsBg(segs []view.HighlightSegment, off, width int, bg string, padStyle lipgloss.Style, tabWidth int) string {
-	var b strings.Builder
+	var builder strings.Builder
+	builder.Grow(width + len(segs)*28)
 	skipped, rendered := 0, 0
+	var (
+		hasOpen   bool
+		openKey   segStyleKey
+		openClose string
+	)
 	for _, seg := range segs {
 		if rendered >= width {
 			break
 		}
-		runes := []rune(seg.Text)
-		i := 0
-		if skipped < off {
-			need := off - skipped
-			if len(runes) <= need {
-				skipped += len(runes)
-				continue
-			}
-			i = need
-			skipped = off
+		needSkip := max(0, off-skipped)
+		chunk, segSkipped, take := sliceRuneWindow(seg.Text, needSkip, width-rendered)
+		skipped += segSkipped
+		if take == 0 {
+			continue
 		}
-		take := min(len(runes)-i, width-rendered)
-		b.WriteString(renderSegmentRun(seg, bg, string(runes[i:i+take]), tabWidth))
+		key := segmentStyleKey(seg, bg)
+		ends := segmentRunEnds(seg, key)
+		if ends.ok && tabWidth >= 1 && !strings.ContainsAny(chunk, "\n\r") {
+			if !hasOpen {
+				builder.WriteString(ends.open)
+				hasOpen, openKey, openClose = true, key, ends.close
+			} else if key != openKey {
+				builder.WriteString(openClose)
+				builder.WriteString(ends.open)
+				openKey, openClose = key, ends.close
+			}
+			writeTabExpanded(&builder, chunk, tabWidth)
+		} else {
+			if hasOpen {
+				builder.WriteString(openClose)
+				hasOpen = false
+			}
+			builder.WriteString(renderRun(segStyleWithBg(seg, bg), chunk, tabWidth))
+		}
 		rendered += take
 	}
-	if pad := width - rendered; pad > 0 {
-		b.WriteString(renderStyledRun(padStyle, strings.Repeat(" ", pad)))
+	if hasOpen {
+		builder.WriteString(openClose)
 	}
-	return b.String()
+	if pad := width - rendered; pad > 0 {
+		writeStyledSpaces(&builder, padStyle, pad)
+	}
+	return builder.String()
 }
 
 // renderEditLine draws the cursor line, scrolling horizontally so the cursor
@@ -942,23 +1018,20 @@ func editLineSegmentColumns(segments []view.HighlightSegment, lineRunes, off, en
 	for col := range segmentAt {
 		segmentAt[col] = -1
 	}
-	total := 0
-	for _, segment := range segments {
-		total += utf8.RuneCountInString(segment.Text)
-	}
-	if total != lineRunes {
-		return segmentAt
-	}
 	position := 0
 	for segmentIndex, segment := range segments {
 		next := position + utf8.RuneCountInString(segment.Text)
-		for idx := max(position, off); idx < min(next, end); idx++ {
-			segmentAt[idx-off] = segmentIndex
-		}
-		if next >= end {
-			break
+		if position < end && next > off {
+			for idx := max(position, off); idx < min(next, end); idx++ {
+				segmentAt[idx-off] = segmentIndex
+			}
 		}
 		position = next
+	}
+	if position != lineRunes {
+		for col := range segmentAt {
+			segmentAt[col] = -1
+		}
 	}
 	return segmentAt
 }
@@ -1053,6 +1126,14 @@ func renderSearchLine(line string, segs []view.HighlightSegment, matches []view.
 	if width < 1 {
 		width = 1
 	}
+	if len(matches) == 0 && len(previews) == 0 {
+		if segs == nil {
+			return plainWindow(line, off, width, tabWidth)
+		}
+		if highlightRowSpells(segs, line) {
+			return renderSegments(segs, off, width, tabWidth)
+		}
+	}
 	runes := []rune(line)
 	n := len(runes)
 	end := min(off+width, n)
@@ -1080,7 +1161,7 @@ func renderSearchLine(line string, segs []view.HighlightSegment, matches []view.
 	if segs != nil {
 		segIdx = make([]int, 0, n)
 		for si, seg := range segs {
-			for range []rune(seg.Text) {
+			for range seg.Text {
 				segIdx = append(segIdx, si)
 			}
 		}
@@ -1200,7 +1281,7 @@ func renderInputLineStyled(text string, cursor int, textStyle lipgloss.Style) st
 }
 
 func padTo(s string, width int) string {
-	if n := width - len([]rune(s)); n > 0 {
+	if n := width - utf8.RuneCountInString(s); n > 0 {
 		return s + strings.Repeat(" ", n)
 	}
 	return s
@@ -1288,9 +1369,10 @@ func (m Model) headerLayout() (string, []headerLabel) {
 }
 
 func headerLabelsWidth(labels []headerLabel) int {
+	separatorWidth := utf8.RuneCountInString(headerSeparator)
 	width := 0
 	for _, label := range labels {
-		width += len([]rune(headerSeparator)) + len([]rune(label.text))
+		width += separatorWidth + utf8.RuneCountInString(label.text)
 	}
 	return width
 }
@@ -1304,10 +1386,11 @@ func (m Model) headerAgentLabelHit(x int) bool {
 	if titleBudget < 0 {
 		return false
 	}
-	column := len([]rune(truncateRunes(title, titleBudget)))
+	separatorWidth := utf8.RuneCountInString(headerSeparator)
+	column := utf8.RuneCountInString(truncateRunes(title, titleBudget))
 	for _, label := range labels {
-		column += len([]rune(headerSeparator))
-		width := len([]rune(label.text))
+		column += separatorWidth
+		width := utf8.RuneCountInString(label.text)
 		if label.agentEdits && x >= column && x < column+width {
 			return true
 		}
@@ -1356,7 +1439,7 @@ func (m Model) headerSessionBadge() string {
 }
 
 func pad(s string, width int) string {
-	if n := width - len([]rune(s)); n > 0 {
+	if n := width - utf8.RuneCountInString(s); n > 0 {
 		return strings.Repeat(" ", n) + s
 	}
 	return s
@@ -1394,20 +1477,30 @@ type runEnds struct {
 	ok          bool
 }
 
+func segmentRunEnds(segment view.HighlightSegment, key segStyleKey) runEnds {
+	ends, known := segRunEnds[key]
+	if !known {
+		ends = runEndsOf(segStyleWithBg(segment, key.bg), key)
+		segRunEnds[key] = ends
+	}
+	return ends
+}
+
 // renderSegmentRun is renderRun(segStyleWithBg(segment, bg), text, tabWidth)
 // through the cached ends.
 func renderSegmentRun(segment view.HighlightSegment, bg, text string, tabWidth int) string {
 	key := segmentStyleKey(segment, bg)
-	ends, known := segRunEnds[key]
-	if !known {
-		ends = runEndsOf(segStyleWithBg(segment, bg), key)
-		segRunEnds[key] = ends
-	}
+	ends := segmentRunEnds(segment, key)
 	if !ends.ok || tabWidth < 1 || strings.ContainsAny(text, "\n\r") {
 		return renderRun(segStyleWithBg(segment, bg), text, tabWidth)
 	}
 	if strings.IndexByte(text, '\t') >= 0 {
-		text = strings.ReplaceAll(text, "\t", strings.Repeat(" ", tabWidth)) // as lipgloss's TabWidth does
+		var builder strings.Builder
+		builder.Grow(len(ends.open) + len(text) + len(ends.close) + tabWidth*2)
+		builder.WriteString(ends.open)
+		writeTabExpanded(&builder, text, tabWidth)
+		builder.WriteString(ends.close)
+		return builder.String()
 	}
 	return ends.open + text + ends.close
 }

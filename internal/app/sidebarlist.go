@@ -2,6 +2,7 @@ package app
 
 import (
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 
@@ -87,9 +88,29 @@ func renderSidebarRow(row sidebarRow, width int, selected bool) string {
 		if !selected && len(row.segments) == 1 {
 			style = row.segments[0].style
 		}
-		return style.Render(padTo(truncateRunes(sidebarRowPlain(row), width), width))
+		var text string
+		if len(row.segments) == 1 && row.segments[0].minimumWidth <= 0 {
+			text = row.segments[0].text
+		} else {
+			text = sidebarRowPlain(row)
+		}
+		chunk, _, taken := sliceRuneWindow(text, 0, width)
+		pad := max(0, width-taken)
+		if !strings.ContainsAny(chunk, "\t\n\r") {
+			if ends := styledRunEnds(style); ends.ok {
+				var builder strings.Builder
+				builder.Grow(len(ends.open) + len(chunk) + pad + len(ends.close))
+				builder.WriteString(ends.open)
+				builder.WriteString(chunk)
+				writeSpaces(&builder, pad)
+				builder.WriteString(ends.close)
+				return builder.String()
+			}
+		}
+		return renderStyledRun(style, padTo(chunk, width))
 	}
 	var built strings.Builder
+	built.Grow(width + len(row.segments)*32)
 	used := 0
 	for index, segment := range row.segments {
 		text := sidebarSegmentText(segment)
@@ -98,19 +119,27 @@ func renderSidebarRow(row sidebarRow, width int, selected bool) string {
 			if remaining <= 0 {
 				break
 			}
-			built.WriteString(segment.style.Render(padTo(truncateRunes(text, remaining), remaining)))
+			chunk, _, taken := sliceRuneWindow(text, 0, remaining)
+			pad := max(0, remaining-taken)
+			if !strings.ContainsAny(chunk, "\t\n\r") {
+				if ends := styledRunEnds(segment.style); ends.ok {
+					built.WriteString(ends.open)
+					built.WriteString(chunk)
+					writeSpaces(&built, pad)
+					built.WriteString(ends.close)
+					break
+				}
+			}
+			writeStyledRun(&built, segment.style, padTo(chunk, remaining))
 			break
 		}
 		if used >= width {
 			break
 		}
 		room := width - used
-		runes := []rune(text)
-		if len(runes) > room {
-			text = string(runes[:room])
-		}
-		built.WriteString(segment.style.Render(text))
-		used += len([]rune(text))
+		chunk, _, taken := sliceRuneWindow(text, 0, room)
+		writeStyledRun(&built, segment.style, chunk)
+		used += taken
 	}
 	return built.String()
 }
@@ -156,10 +185,14 @@ func (m Model) fileTreeSidebarList(width int) sidebarList {
 			selectedIndex: -1,
 		}
 	}
+	// Capture only the fields needed by rowAt so the closure does not escape
+	// the entire ~5 KB Model struct to the heap on every frame.
+	openRel := m.openRel
+	stagedFiles := m.agentEdits.stagedFiles
 	rowAt := func(index int) sidebarRow {
 		entry := entries[index]
-		label, style := filetree.FormatFileTreeEntryLabel(entry, width), m.fileTreeEntryStyle(entry)
-		if file, staged := m.agentEdits.stagedFiles[entry.RelativePath]; staged && entry.Type != "directory" {
+		label, style := filetree.FormatFileTreeEntryLabel(entry, width), fileTreeEntryStyleFor(entry, openRel)
+		if file, staged := stagedFiles[entry.RelativePath]; staged && entry.Type != "directory" {
 			return stagedFileTreeRow(label, entry.Depth, style, file.stale)
 		}
 		return sidebarRow{segments: []sidebarSegment{{text: label, style: style}}}
@@ -187,6 +220,10 @@ func stagedFileTreeRow(label string, depth int, style lipgloss.Style, stale bool
 }
 
 func (m Model) fileTreeEntryStyle(entry filetree.FileTreeEntry) lipgloss.Style {
+	return fileTreeEntryStyleFor(entry, m.openRel)
+}
+
+func fileTreeEntryStyleFor(entry filetree.FileTreeEntry, openRel string) lipgloss.Style {
 	switch {
 	// Uncommitted outranks the open-file green: "yellow instead of green"
 	// is the signal that the open file has unsaved-to-git work.
@@ -194,7 +231,7 @@ func (m Model) fileTreeEntryStyle(entry filetree.FileTreeEntry) lipgloss.Style {
 		return uncommittedDirStyle
 	case entry.Uncommitted:
 		return uncommittedFileStyle
-	case entry.RelativePath == m.openRel && m.openRel != "":
+	case entry.RelativePath == openRel && openRel != "":
 		return openFileStyle
 	case entry.Dimmed:
 		return ignoredFileStyle
@@ -242,7 +279,7 @@ func sidebarHeaderRow(label string) sidebarRow {
 func sidebarBadgeRow(prefix, badge string, columnWidth int, color, tail string, tailStyle lipgloss.Style) sidebarRow {
 	badgeStyle := segStyleFor(view.HighlightSegment{Color: color, Bold: true})
 	return sidebarRow{segments: []sidebarSegment{
-		{text: prefix + padTo(badge, columnWidth), style: badgeStyle, minimumWidth: len([]rune(prefix)) + columnWidth},
+		{text: prefix + padTo(badge, columnWidth), style: badgeStyle, minimumWidth: utf8.RuneCountInString(prefix) + columnWidth},
 		{text: tail, style: tailStyle},
 	}}
 }

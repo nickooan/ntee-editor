@@ -1040,14 +1040,28 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.gitPollPaused, resumeGitPoll = false, true
 		}
 	}
-	model, cmd := m.updateMessage(msg)
+	rawModel, cmd := m.updateMessage(msg)
 	if resumeGitPoll {
 		cmd = tea.Batch(cmd, gitStatusTick())
 	}
-	model, cmd = withStagedTopsCheck(model, cmd)
-	model, cmd = withHighlightJob(model, cmd)
-	model, cmd = withReviewStyleRefresh(model, cmd)
-	return withInspectConnectionsTick(model, cmd)
+	next, ok := rawModel.(Model)
+	if !ok {
+		return rawModel, cmd
+	}
+	changed := false
+	var hookChanged bool
+	cmd, hookChanged = withStagedTopsCheck(&next, cmd)
+	changed = changed || hookChanged
+	cmd, hookChanged = withHighlightJob(&next, cmd)
+	changed = changed || hookChanged
+	cmd, hookChanged = withReviewStyleRefresh(&next, cmd)
+	changed = changed || hookChanged
+	cmd, hookChanged = withInspectConnectionsTick(&next, cmd)
+	changed = changed || hookChanged
+	if !changed {
+		return rawModel, cmd
+	}
+	return next, cmd
 }
 
 func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
@@ -1733,6 +1747,27 @@ type frameCache struct {
 	sugCorpusAt   time.Time
 	sugCorpusSize int
 	suggestions   []filetree.InputSuggestion
+
+	// Sidebar highlighted-row index memo, keyed by the tree build and the
+	// command driving the highlight, avoiding a per-frame linear scan over all
+	// visible file-tree entries.
+	hlIndexOk        bool
+	hlIndexTreeBuild int
+	hlIndexCommand   string
+	hlIndex          int
+
+	// Wrapped thread conversation lines memo, avoiding per-frame ansi.Wordwrap
+	// + lipgloss rendering during thinking-spinner ticks.
+	convOk         bool
+	convThreadID   string
+	convWidth      int
+	convStyleEpoch int
+	convCodeCount  int
+	convSelected   string
+	convMsgCount   int
+	convLastMsgLen int
+	convLastMsgAt  int64
+	convLines      []string
 }
 
 // treeEntriesMaxAge bounds how stale the sidebar memo may get when no event
@@ -1819,7 +1854,21 @@ func (m Model) highlightedSidebarCommand() string {
 }
 
 func (m Model) highlightedEntryIndex(entries []filetree.FileTreeEntry) int {
-	return filetree.ResolveHighlightedEntry(entries, m.highlightedSidebarCommand())
+	command := m.highlightedSidebarCommand()
+	f := m.frames
+	if f != nil && f.treeOk && len(entries) == len(f.entries) &&
+		(len(entries) == 0 || &entries[0] == &f.entries[0]) {
+		if f.hlIndexOk && f.hlIndexTreeBuild == f.treeBuilds && f.hlIndexCommand == command {
+			return f.hlIndex
+		}
+		index := filetree.ResolveHighlightedEntry(entries, command)
+		f.hlIndexOk = true
+		f.hlIndexTreeBuild = f.treeBuilds
+		f.hlIndexCommand = command
+		f.hlIndex = index
+		return index
+	}
+	return filetree.ResolveHighlightedEntry(entries, command)
 }
 
 // openFileAt loads a root-relative path straight into an edit session.
@@ -1954,7 +2003,11 @@ func (m Model) refreshFileHighlights() Model {
 		return m
 	}
 	previousRows, sameFile := m.hlLines, m.hlPath == m.openRel
-	m.fileLines = view.NormalizeLines(content)
+	if tracksBuffer {
+		m.fileLines = slices.Clone(m.edit.lines)
+	} else {
+		m.fileLines = view.NormalizeLines(content)
+	}
 	m.hlHash = hash
 	m.hlPath = m.openRel
 	if kb := m.cfg.Editor.MaxHighlightKB; kb > 0 && len(content) > kb*1024 {
@@ -1982,7 +2035,12 @@ func (m Model) refreshFileHighlights() Model {
 		m.hlLines = make([][]view.HighlightSegment, len(lines))
 	}
 	m.hlRowsPending = true
-	return m.requestHighlight(key, content)
+	viewportHeight := max(m.contentHeight(), 60)
+	viewportTop := input.Clamp(m.fileScrollY, 0, max(0, len(lines)-viewportHeight))
+	if tracksBuffer {
+		viewportTop = fileViewportTop(m.edit.cy, m.fileScrollY, viewportHeight, len(lines))
+	}
+	return m.requestHighlight(key, content, viewportTop+viewportHeight)
 }
 
 // invalidateHighlightCaches recomputes or clears every cached highlight

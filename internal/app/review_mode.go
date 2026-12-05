@@ -937,10 +937,9 @@ func (m Model) exitReview() Model {
 // withHighlightJob, because the switch happens in the inspect dashboard,
 // where review results are not taken. Each file keeps its diff on screen
 // until its reload lands.
-func withReviewStyleRefresh(model tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
-	m, ok := model.(Model)
-	if !ok || m.mode != modeReview || m.review.styleEpoch == m.highlightStyleEpoch {
-		return model, cmd
+func withReviewStyleRefresh(m *Model, cmd tea.Cmd) (tea.Cmd, bool) {
+	if m.mode != modeReview || m.review.styleEpoch == m.highlightStyleEpoch {
+		return cmd, false
 	}
 	m.review.styleEpoch = m.highlightStyleEpoch
 	files := slices.Clone(m.review.files)
@@ -953,8 +952,8 @@ func withReviewStyleRefresh(model tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
 		}
 	}
 	if !reloading {
-		return m, cmd
+		return cmd, true
 	}
 	m.review.files = files
-	return m, tea.Batch(cmd, m.reviewLoadBatchCmd(0))
+	return tea.Batch(cmd, m.reviewLoadBatchCmd(0)), true
 }

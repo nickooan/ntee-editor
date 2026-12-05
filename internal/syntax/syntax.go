@@ -114,33 +114,98 @@ func highlightWith(filename, content string, segment func(chroma.TokenType) view
 	}
 
 	lineCount := strings.Count(content, "\n") + 1
-	lines := make([][]view.HighlightSegment, 1, lineCount)
-	cur := 0
-	for _, token := range it.Tokens() {
-		seg := segment(token.Type)
-		// The overwhelming majority of tokens hold no newline — appending
-		// directly skips a strings.Split allocation per token.
-		if strings.IndexByte(token.Value, '\n') < 0 {
-			if token.Value != "" {
-				seg.Text = token.Value
-				lines[cur] = append(lines[cur], seg)
+	lines := make([][]view.HighlightSegment, lineCount)
+	slab := make([]view.HighlightSegment, 0, lineCount*6)
+	lineStart := 0
+	currentLine := 0
+
+	var (
+		hasPending     bool
+		pendingStyle   view.HighlightSegment
+		pendingText    string
+		pendingBuilder strings.Builder
+	)
+
+	flushPending := func() {
+		if !hasPending {
+			return
+		}
+		if pendingBuilder.Len() > 0 {
+			pendingStyle.Text = pendingBuilder.String()
+			pendingBuilder.Reset()
+		} else {
+			pendingStyle.Text = pendingText
+		}
+		slab = append(slab, pendingStyle)
+		hasPending = false
+		pendingText = ""
+	}
+
+	emitPart := func(style view.HighlightSegment, text string) {
+		if text == "" {
+			return
+		}
+		if !hasPending {
+			hasPending = true
+			pendingStyle = style
+			pendingText = text
+			return
+		}
+		if sameSegmentStyle(pendingStyle, style) {
+			if pendingBuilder.Len() == 0 {
+				pendingBuilder.WriteString(pendingText)
 			}
+			pendingBuilder.WriteString(text)
+			return
+		}
+		flushPending()
+		hasPending = true
+		pendingStyle = style
+		pendingText = text
+	}
+
+	finishLine := func() {
+		flushPending()
+		if currentLine < lineCount && len(slab) > lineStart {
+			lines[currentLine] = slab[lineStart:len(slab):len(slab)]
+		}
+		lineStart = len(slab)
+		currentLine++
+	}
+
+	for token := it(); token != chroma.EOF; token = it() {
+		value := token.Value
+		if value == "" {
 			continue
 		}
-		for pi, part := range strings.Split(token.Value, "\n") {
-			if pi > 0 {
-				lines = append(lines, nil)
-				cur++
+		if value == "\n" {
+			finishLine()
+			continue
+		}
+		style := segment(token.Type)
+		if strings.IndexByte(value, '\n') < 0 {
+			emitPart(style, value)
+			continue
+		}
+		for {
+			part, rest, hasNewline := strings.Cut(value, "\n")
+			emitPart(style, part)
+			if !hasNewline {
+				break
 			}
-			if part == "" {
-				continue
-			}
-			seg.Text = part
-			lines[cur] = append(lines[cur], seg)
+			finishLine()
+			value = rest
 		}
 	}
-	for len(lines) < lineCount {
-		lines = append(lines, nil)
-	}
-	return lines[:lineCount]
+	finishLine()
+	return lines
+}
+
+func sameSegmentStyle(left, right view.HighlightSegment) bool {
+	return left.Color == right.Color &&
+		left.Bold == right.Bold &&
+		left.DimColor == right.DimColor &&
+		left.Underline == right.Underline &&
+		left.Italic == right.Italic &&
+		left.Strike == right.Strike
 }

@@ -24,13 +24,12 @@ func inspectConnectionsTick() tea.Cmd {
 // withInspectConnectionsTick arms the pane's refresh while the ntee-db pane
 // is shown and a lease is open; each tick lands, clears the flag and comes
 // back here, so the chain stops on its own once either is no longer true.
-func withInspectConnectionsTick(model tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
-	m, ok := model.(Model)
-	if !ok || m.inspectConnectionsTicking || m.mode != modeInspect || m.inspectMenu != inspectMenuDB || !anyLeaseOpen(m.dbConnections()) {
-		return model, cmd
+func withInspectConnectionsTick(m *Model, cmd tea.Cmd) (tea.Cmd, bool) {
+	if m.inspectConnectionsTicking || m.mode != modeInspect || m.inspectMenu != inspectMenuDB || !anyLeaseOpen(m.dbConnections()) {
+		return cmd, false
 	}
 	m.inspectConnectionsTicking = true
-	return m, tea.Batch(cmd, inspectConnectionsTick())
+	return tea.Batch(cmd, inspectConnectionsTick()), true
 }
 
 func anyLeaseOpen(statuses []store.ConnectionStatus) bool {

@@ -20,27 +20,103 @@ type styleRunKey struct {
 
 // styleRunEnds caches runEnds per styleRunKey. Rows render on the UI
 // goroutine, but previews and review documents render on tea.Cmd goroutines
-// too, so the cache is a sync.Map.
-var styleRunEnds sync.Map
+// too, so reads take an RLock instead of sync.Map (which would box the
+// 48-byte styleRunKey struct onto the heap on every lookup).
+var (
+	styleRunMu   sync.RWMutex
+	styleRunEnds = map[styleRunKey]runEnds{}
+)
+
+func clearStyleRunEnds() {
+	styleRunMu.Lock()
+	clear(styleRunEnds)
+	styleRunMu.Unlock()
+}
+
+// styledRunEnds resolves and caches a plain text style's opening/closing ANSI
+// escape sequences.
+func styledRunEnds(style lipgloss.Style) runEnds {
+	key, plain := styleRunKeyOf(style)
+	if !plain {
+		return runEnds{}
+	}
+	styleRunMu.RLock()
+	ends, known := styleRunEnds[key]
+	styleRunMu.RUnlock()
+	if known {
+		return ends
+	}
+	ends = runEndsOfStyle(style)
+	styleRunMu.Lock()
+	styleRunEnds[key] = ends
+	styleRunMu.Unlock()
+	return ends
+}
 
 // renderStyledRun is style.Render(text) for a single-line text, through the
 // style's cached escape ends when it is a plain text style: the gutters and
 // end-of-line fills of every visible row would otherwise each go through
 // lipgloss's full measure / wrap / align / border pipeline every frame.
 func renderStyledRun(style lipgloss.Style, text string) string {
-	key, plain := styleRunKeyOf(style)
-	if !plain || strings.ContainsAny(text, "\t\n\r") {
+	if strings.ContainsAny(text, "\t\n\r") {
 		return style.Render(text)
 	}
-	cached, known := styleRunEnds.Load(key)
-	if !known {
-		cached, _ = styleRunEnds.LoadOrStore(key, runEndsOfStyle(style))
-	}
-	ends := cached.(runEnds)
+	ends := styledRunEnds(style)
 	if !ends.ok {
 		return style.Render(text)
 	}
 	return ends.open + text + ends.close
+}
+
+// writeStyledRun appends renderStyledRun(style, text) directly into builder.
+func writeStyledRun(builder *strings.Builder, style lipgloss.Style, text string) {
+	if strings.ContainsAny(text, "\t\n\r") {
+		builder.WriteString(style.Render(text))
+		return
+	}
+	ends := styledRunEnds(style)
+	if !ends.ok {
+		builder.WriteString(style.Render(text))
+		return
+	}
+	builder.WriteString(ends.open)
+	builder.WriteString(text)
+	builder.WriteString(ends.close)
+}
+
+// writeStyledSpaces appends count styled spaces directly into builder without
+// allocating an intermediate strings.Repeat string.
+func writeStyledSpaces(builder *strings.Builder, style lipgloss.Style, count int) {
+	if count <= 0 {
+		return
+	}
+	ends := styledRunEnds(style)
+	if !ends.ok {
+		builder.WriteString(style.Render(strings.Repeat(" ", count)))
+		return
+	}
+	builder.WriteString(ends.open)
+	writeSpaces(builder, count)
+	builder.WriteString(ends.close)
+}
+
+// writeTabExpanded writes text into builder, expanding each '\t' to tabWidth
+// spaces without allocating a replacement string.
+func writeTabExpanded(builder *strings.Builder, text string, tabWidth int) {
+	if strings.IndexByte(text, '\t') < 0 {
+		builder.WriteString(text)
+		return
+	}
+	rest := text
+	for {
+		before, after, found := strings.Cut(rest, "\t")
+		builder.WriteString(before)
+		if !found {
+			break
+		}
+		writeSpaces(builder, tabWidth)
+		rest = after
+	}
 }
 
 func styleRunKeyOf(style lipgloss.Style) (styleRunKey, bool) {
@@ -64,9 +140,17 @@ func styleRunKeyOf(style lipgloss.Style) (styleRunKey, bool) {
 }
 
 // comparableColor guards the map key: a colour type that is not comparable
-// would panic as part of one.
+// would panic as part of one. The type switch avoids reflect.TypeOf for all
+// standard color.Color implementations lipgloss produces.
 func comparableColor(value color.Color) bool {
-	return value == nil || reflect.TypeOf(value).Comparable()
+	switch value.(type) {
+	case nil, color.RGBA, color.NRGBA, color.RGBA64, color.NRGBA64,
+		color.Gray, color.Gray16, color.Alpha, color.Alpha16,
+		lipgloss.NoColor:
+		return true
+	default:
+		return reflect.TypeOf(value).Comparable()
+	}
 }
 
 func runEndsOfStyle(style lipgloss.Style) runEnds {

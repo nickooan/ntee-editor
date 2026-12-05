@@ -333,5 +333,5 @@ func applyUIPalette(palette uiPalette) {
 	resetPaneChrome()
 	clear(segStyles)
 	clear(segRunEnds)
-	styleRunEnds.Clear()
+	clearStyleRunEnds()
 }

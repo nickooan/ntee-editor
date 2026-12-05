@@ -58,11 +58,15 @@ func renderDiffDocument(document diffDocument, position rowCursor, search diffSe
 	gutterWidth := diffGutterWidth(document, height)
 	contentWidth := max(1, width-gutterWidth-3)
 	start := fileViewportTop(position.row, position.scrollY, height, total)
+	var motionStyles diffMotionStyles
+	if motion.active() {
+		motionStyles = buildDiffMotionStyles(motion.progress, gutterWidth)
+	}
 	draw := func(i, glow int) string {
-		return renderDiffRow(document, i, position, search, marks, motion, glow, gutterWidth, contentWidth, tabWidth)
+		return renderDiffRow(document, i, position, search, marks, motionStyles, glow, gutterWidth, contentWidth, tabWidth)
 	}
 	if motion.active() {
-		return strings.Join(drawDiffMotionRows(document, position, motion, start, gutterWidth, contentWidth, height, tabWidth, draw), "\n")
+		return strings.Join(drawDiffMotionRows(document, position, motion, motionStyles, start, contentWidth, height, tabWidth, draw), "\n")
 	}
 
 	out := make([]string, 0, height)
@@ -76,13 +80,53 @@ func renderDiffDocument(document diffDocument, position rowCursor, search diffSe
 	return strings.Join(out, "\n")
 }
 
+// diffMotionStyles precomputes the per-frame blended glow and ghost styles once
+// so drawDiffMotionRows doesn't parse hex strings or build lipgloss.Style values
+// on every visible row of a 30ms animation tick.
+type diffMotionStyles struct {
+	active       bool
+	ghostPrefix  string
+	ghostText    lipgloss.Style
+	addGlowHex   string
+	addGlowStyle lipgloss.Style
+	delGlowHex   string
+	delGlowStyle lipgloss.Style
+	ctxGlowHex   string
+	ctxGlowStyle lipgloss.Style
+}
+
+func buildDiffMotionStyles(progress float64, gutterWidth int) diffMotionStyles {
+	eased := easeOut(progress)
+	ghostBg := lipgloss.Color(blendHex(hexDiffDelBg, hexBg, eased))
+	ghostGutter := lipgloss.NewStyle().Foreground(colGutter).Background(ghostBg)
+	ghostMark := diffGhostMarkStyle.Background(ghostBg)
+	ghostPrefix := renderStyledRun(ghostGutter, pad("", gutterWidth)) +
+		renderStyledRun(ghostMark, "×") +
+		renderStyledRun(ghostGutter, "│ ")
+
+	addHex := blendHex(hexDiffAddGlow, hexDiffAddBg, eased)
+	delHex := blendHex(hexDiffDelGlow, hexDiffDelBg, eased)
+	ctxHex := blendHex(hexCtxGlow, hexBg, eased)
+	return diffMotionStyles{
+		active:       true,
+		ghostPrefix:  ghostPrefix,
+		ghostText:    lipgloss.NewStyle().Foreground(colComment).Strikethrough(true).Background(ghostBg),
+		addGlowHex:   addHex,
+		addGlowStyle: diffAddTextStyle.Background(lipgloss.Color(addHex)),
+		delGlowHex:   delHex,
+		delGlowStyle: diffDelTextStyle.Background(lipgloss.Color(delHex)),
+		ctxGlowHex:   ctxHex,
+		ctxGlowStyle: baseStyle.Background(lipgloss.Color(ctxHex)),
+	}
+}
+
 // drawDiffMotionRows draws one animation frame of the window from start:
 // an inserted block grows a row at a time, paced to what fits the window
 // (so a big add is as quick as a small one), with later rows moving up into
 // the room it has not taken yet; a removed block collapses from up to
 // maxGhostRows rows; new and recolored rows glow and fade to their color.
 // The cursor's row always shows.
-func drawDiffMotionRows(document diffDocument, position rowCursor, motion diffMotionFrame, start, gutterWidth, contentWidth, height, tabWidth int, draw func(i, glow int) string) []string {
+func drawDiffMotionRows(document diffDocument, position rowCursor, motion diffMotionFrame, motionStyles diffMotionStyles, start, contentWidth, height, tabWidth int, draw func(i, glow int) string) []string {
 	rows, total := motion.rows, len(document.rows)
 	eased := easeOut(motion.progress)
 	inserted := func(i int) bool { return i < len(rows.inserted) && rows.inserted[i] }
@@ -95,7 +139,7 @@ func drawDiffMotionRows(document diffDocument, position rowCursor, motion diffMo
 				if len(out) == height {
 					break
 				}
-				out = append(out, renderGhostRow(text, eased, gutterWidth, contentWidth, tabWidth))
+				out = append(out, renderGhostRow(text, motionStyles, contentWidth, tabWidth))
 			}
 		}
 		if i == total || len(out) == height {
@@ -135,12 +179,8 @@ func rebuildDiffStyles() {
 
 // renderGhostRow draws a row the newest load removed, while it collapses
 // out: struck through, its red fading into the editor background.
-func renderGhostRow(text string, progress float64, gutterWidth, contentWidth, tabWidth int) string {
-	background := lipgloss.Color(blendHex(hexDiffDelBg, hexBg, progress))
-	gutter := lipgloss.NewStyle().Foreground(colGutter).Background(background)
-	textStyle := lipgloss.NewStyle().Foreground(colComment).Strikethrough(true).Background(background)
-	return gutter.Render(pad("", gutterWidth)) + diffGhostMarkStyle.Background(background).Render("×") + gutter.Render("│ ") +
-		plainWindowStyled(text, 0, contentWidth, textStyle, tabWidth)
+func renderGhostRow(text string, motionStyles diffMotionStyles, contentWidth, tabWidth int) string {
+	return motionStyles.ghostPrefix + plainWindowStyled(text, 0, contentWidth, motionStyles.ghostText, tabWidth)
 }
 
 // Glow backgrounds a new or recolored row starts from before it fades to
@@ -150,7 +190,7 @@ var hexDiffAddGlow, hexDiffDelGlow, hexCtxGlow string
 
 // renderDiffRow draws row i of a diff document. glow > 0 lights the row's
 // background for the motion frame, fading to its resting color.
-func renderDiffRow(document diffDocument, i int, position rowCursor, search diffSearchOverlay, marks diffRowMarks, motion diffMotionFrame, glow, gutterWidth, contentWidth, tabWidth int) string {
+func renderDiffRow(document diffDocument, i int, position rowCursor, search diffSearchOverlay, marks diffRowMarks, motionStyles diffMotionStyles, glow, gutterWidth, contentWidth, tabWidth int) string {
 	row := document.rows[i]
 	text := document.rowText(i)
 	noteMark := marks.notes[i]
@@ -188,16 +228,22 @@ func renderDiffRow(document diffDocument, i int, position rowCursor, search diff
 	if i == position.row {
 		return number + renderDiffCursorLine(text, position.column, contentWidth, diffCursorRowStyle(row.kind), tabWidth)
 	}
-	background, glowFrom, style := hexBg, hexCtxGlow, baseStyle
+	background, style := hexBg, baseStyle
 	switch row.kind {
 	case diffAdd:
-		background, glowFrom, style = hexDiffAddBg, hexDiffAddGlow, diffAddTextStyle
+		background, style = hexDiffAddBg, diffAddTextStyle
 	case diffDel:
-		background, glowFrom, style = hexDiffDelBg, hexDiffDelGlow, diffDelTextStyle
+		background, style = hexDiffDelBg, diffDelTextStyle
 	}
-	if glow > 0 && motion.active() {
-		background = blendHex(glowFrom, background, easeOut(motion.progress))
-		style = style.Background(lipgloss.Color(background))
+	if glow > 0 && motionStyles.active {
+		switch row.kind {
+		case diffAdd:
+			background, style = motionStyles.addGlowHex, motionStyles.addGlowStyle
+		case diffDel:
+			background, style = motionStyles.delGlowHex, motionStyles.delGlowStyle
+		default:
+			background, style = motionStyles.ctxGlowHex, motionStyles.ctxGlowStyle
+		}
 	}
 	if row.kind == diffDel {
 		return number + plainWindowStyled(text, 0, contentWidth, style, tabWidth)

@@ -3,6 +3,7 @@ package app
 import (
 	"regexp"
 	"strings"
+	"unicode/utf8"
 )
 
 // grepLiteral is a grep query with no regexp syntax, searched as an ASCII
@@ -56,8 +57,10 @@ func appendGrepLiteralHits(dst []grepHit, file grepFile, literal grepLiteral, li
 		if found < 0 {
 			break
 		}
-		line := lineForOffset(file.lineStarts, offset+found)
-		dst = append(dst, grepHit{rel: file.rel, line: line})
+		matchByte := offset + found
+		line := lineForOffset(file.lineStarts, matchByte)
+		column := utf8.RuneCountInString(file.content[int(file.lineStarts[line]):matchByte])
+		dst = append(dst, grepHit{rel: file.rel, line: line, column: column})
 		if len(dst) >= limit || line+1 >= len(file.lineStarts) {
 			break
 		}

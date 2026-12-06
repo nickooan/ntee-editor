@@ -508,3 +508,25 @@ func TestGrepQueryCursorEditing(t *testing.T) {
 		t.Fatalf("boundary up/down must not move the cursor: %d", m.grep.cursor)
 	}
 }
+
+func TestGrepEnterLandsOnMatchedColumn(t *testing.T) {
+	m := grepFixture(t)
+	m = key(m, ctrlKey('g'))
+	m = grepLoad(t, m)
+	m = runes(m, "grepNeedle")
+	m = grepSettle(t, m)
+	if len(m.grep.results) == 0 {
+		t.Fatal("expected grep hits for grepNeedle")
+	}
+	wantHit := m.grep.results[0]
+	m = key(m, keyPress(tea.KeyEnter))
+	if m.grep.open || m.mode != modeEdit || m.openRel != wantHit.rel || m.edit.cy != wantHit.line || m.edit.cx != wantHit.column {
+		t.Fatalf("Enter landed at rel=%q (%d,%d), want rel=%q (%d,%d)",
+			m.openRel, m.edit.cy, m.edit.cx, wantHit.rel, wantHit.line, wantHit.column)
+	}
+	line := m.edit.lines[m.edit.cy]
+	runesLine := []rune(line)
+	if m.edit.cx >= len(runesLine) || !strings.HasPrefix(strings.ToLower(string(runesLine[m.edit.cx:])), "grepneedle") {
+		t.Fatalf("cursor at col %d does not point at grepNeedle in %q", m.edit.cx, line)
+	}
+}

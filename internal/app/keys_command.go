@@ -338,35 +338,7 @@ func (m Model) handleFuzzyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	case "esc":
 		m = m.closeFuzzy()
 	case "enter":
-		if len(m.fuzzyMatches) == 0 {
-			m = m.closeFuzzy()
-			break
-		}
-		idx := input.Clamp(m.fuzzyIndex, 0, len(m.fuzzyMatches)-1)
-		matchIndex := m.fuzzyMatches[idx].Index
-		if m.fuzzyPrompt == fuzzyPromptRepo {
-			rel := ""
-			if matchIndex >= 0 && matchIndex < len(m.repoRels) {
-				rel = m.repoRels[matchIndex]
-			}
-			return m.selectWorkspaceRepo(rel)
-		}
-		rel := m.fuzzyCorpus[matchIndex].Text
-		if m.fuzzyPrompt == fuzzyPromptReview {
-			return m.closeFuzzy().pauseAutoDrive().selectReviewPath(rel)
-		}
-		if strings.HasSuffix(rel, "/") {
-			// Directory: drill down inside the finder instead of opening.
-			m.fuzzyQuery = rel
-			m = m.refreshFuzzy()
-			break
-		}
-		_, line := splitLineAnchor(m.fuzzyQuery) // read before closeFuzzy clears the query
-		m = m.closeFuzzy()
-		if m.mode == modeEdit {
-			m = m.flushBurst() // keep the abandoned buffer reachable in history
-		}
-		m = m.openFileAtLine(rel, line)
+		return m.confirmFuzzySelection()
 	case "up", "shift+up":
 		m.fuzzyIndex = max(0, m.fuzzyIndex-1)
 	case "down", "shift+down":
@@ -386,6 +358,39 @@ func (m Model) handleFuzzyKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, nil
+}
+
+// confirmFuzzySelection activates the currently selected fuzzy row (shared by
+// Enter and left-click): opens files (honoring #L<n>), drills into directories,
+// switches workspace repos, or selects a review file.
+func (m Model) confirmFuzzySelection() (tea.Model, tea.Cmd) {
+	if len(m.fuzzyMatches) == 0 {
+		return m.closeFuzzy(), nil
+	}
+	idx := input.Clamp(m.fuzzyIndex, 0, len(m.fuzzyMatches)-1)
+	matchIndex := m.fuzzyMatches[idx].Index
+	if m.fuzzyPrompt == fuzzyPromptRepo {
+		rel := ""
+		if matchIndex >= 0 && matchIndex < len(m.repoRels) {
+			rel = m.repoRels[matchIndex]
+		}
+		return m.selectWorkspaceRepo(rel)
+	}
+	rel := m.fuzzyCorpus[matchIndex].Text
+	if m.fuzzyPrompt == fuzzyPromptReview {
+		return m.closeFuzzy().pauseAutoDrive().selectReviewPath(rel)
+	}
+	if strings.HasSuffix(rel, "/") {
+		// Directory: drill down inside the finder instead of opening.
+		m.fuzzyQuery = rel
+		return m.refreshFuzzy(), nil
+	}
+	_, line := splitLineAnchor(m.fuzzyQuery) // read before closeFuzzy clears the query
+	m = m.closeFuzzy()
+	if m.mode == modeEdit {
+		m = m.flushBurst() // keep the abandoned buffer reachable in history
+	}
+	return m.openFileAtLine(rel, line), nil
 }
 
 // fuzzySelectedPath mirrors the finder's current position in the sidebar:

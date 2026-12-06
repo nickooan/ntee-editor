@@ -9,11 +9,13 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickooan/ntee-editor/internal/filetree"
 	"github.com/nickooan/ntee-editor/internal/gitcmd"
+	"github.com/nickooan/ntee-editor/internal/input"
 	"github.com/nickooan/ntee-editor/internal/syntax"
 	"github.com/nickooan/ntee-editor/internal/view"
 )
@@ -896,6 +898,10 @@ func (m Model) reviewGoToGrepHit(hit grepHit) Model {
 	m = m.pauseAutoDrive()
 	m, _ = m.selectReviewPath(hit.rel)
 	m.review.position = m.review.position.anchoredAt(hit.line, m.reviewSpan())
+	if file, ok := m.selectedReviewFile(); ok {
+		rowWidth := utf8.RuneCountInString(file.document.rowText(m.review.position.row))
+		m.review.position.column = input.Clamp(hit.column, 0, rowWidth)
+	}
 	return m
 }
 

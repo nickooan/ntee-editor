@@ -1,6 +1,7 @@
 package app
 
 import (
+	"fmt"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -16,6 +17,7 @@ type choiceOverlayKind uint8
 const (
 	choiceNone                 choiceOverlayKind = iota
 	choiceRemovePath                             // :rm confirmation — payload in confirmRm/confirmRmDir
+	choiceClearTabs                              // tab-strip right-click confirmation — closes clean non-active tabs
 	choiceExternalRequest                        // an external open/review request — payload in external.pending
 	choiceQuitReviewSession                      // leaving a live review session — the agent is told to stop
 	choiceAgentEditsReady                        // an agent ended an edit session — review it now? payload in agentEdits.choiceSession
@@ -147,6 +149,40 @@ func removePathChoice(rel string, isDirectory bool) choiceOverlay {
 	return choiceOverlay{kind: choiceRemovePath, title: title, choices: []string{"Remove", "Cancel"}}
 }
 
+func clearTabsChoice(cleanCount, unsavedCount int, activeName string) choiceOverlay {
+	summary := fmt.Sprintf("closes %s", tabCountText(cleanCount))
+	if activeName != "" {
+		summary += ", keeping " + activeName
+	}
+	body := []overlayLine{{text: summary, style: overlayLineStrong}}
+	if unsavedCount > 0 {
+		body = append(body, overlayLine{
+			text:  fmt.Sprintf("✎ %s with unsaved edits will be kept", tabCountText(unsavedCount)),
+			style: overlayLineHighlight,
+		})
+	}
+	return choiceOverlay{
+		kind:    choiceClearTabs,
+		title:   "Clear other tabs?",
+		body:    body,
+		choices: []string{"Clear", "Cancel"},
+	}
+}
+
+func (m Model) askClearOtherTabs() Model {
+	cleanCount, unsavedCount := m.otherTabCounts()
+	if cleanCount == 0 {
+		if unsavedCount > 0 {
+			m.notice = fmt.Sprintf("no clean tabs to clear (%d unsaved kept)", unsavedCount)
+		} else {
+			m.notice = "no other tabs to clear"
+		}
+		return m
+	}
+	m.choice = clearTabsChoice(cleanCount, unsavedCount, m.activeTabName())
+	return m
+}
+
 // handleChoiceKey routes a key to the open choice overlay and, once a choice
 // is made, closes it and acts on what it was asking.
 func (m Model) handleChoiceKey(key string) (tea.Model, tea.Cmd) {
@@ -165,6 +201,10 @@ func (m Model) handleChoiceKey(key string) (tea.Model, tea.Cmd) {
 			return m.queryRemove(rel)
 		}
 		m.notice = "rm cancelled"
+	case choiceClearTabs:
+		if chosen == 0 {
+			return m.closeOtherTabs(), nil
+		}
 	case choiceExternalRequest:
 		return m.resolveExternalChoice(chosen == 0)
 	case choiceQuitReviewSession:

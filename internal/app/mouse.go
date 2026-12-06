@@ -161,11 +161,14 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		switch mo.Button {
 		case tea.MouseLeft, tea.MouseRight:
 			ctrl := mo.Mod.Contains(tea.ModCtrl)
-			// Bare right-click (no Ctrl) is reserved — nothing yet. It's only
-			// handled as a safety net for terminals that map a physical
-			// Ctrl+click to the right button while still forwarding the Ctrl
-			// modifier.
+			// Bare right-click opens the clear-tabs confirm on the tab strip
+			// and is otherwise ignored. Ctrl+right-click falls through as a
+			// safety net for terminals that map physical Ctrl+click to the
+			// right button while still forwarding the Ctrl modifier.
 			if mo.Button == tea.MouseRight && !ctrl {
+				if next, handled := m.handleTabStripRightClick(mo.X, mo.Y); handled {
+					return next, nil
+				}
 				return m, nil
 			}
 			if mo.Y == 0 && mo.Button == tea.MouseLeft && m.headerAgentLabelHit(mo.X) {
@@ -594,14 +597,22 @@ func (m Model) handleSidebarClick(x, y int) (Model, bool) {
 	return m.activateSidebarRow(rowIndex)
 }
 
+func (m Model) isTabStripCell(x, y int) bool {
+	if !m.tabStripVisible() || y != 2 {
+		return false
+	}
+	paneColumn := x - (m.sidebarWidth() + 1)
+	return paneColumn >= 0 && paneColumn < m.mainPaneWidth()-2
+}
+
 // tabClickTarget maps a cell on the tab-strip row to a tab index, mirroring
 // renderTabStrip via tabStripWindow: strip row y=2, cells left to right from
 // the window start; the trailing fill and never-drawn overflow are misses.
 func (m Model) tabClickTarget(x, y int) (int, bool) {
-	if !m.tabStripVisible() || y != 2 {
+	if !m.isTabStripCell(x, y) {
 		return 0, false
 	}
-	width := max(3, m.width-m.sidebarWidth()) - 4
+	width := m.mainPaneWidth() - 4
 	col := x - (m.sidebarWidth() + 1)
 	if col < 0 || col >= width {
 		return 0, false
@@ -634,4 +645,11 @@ func (m Model) handleTabStripClick(x, y int) (Model, bool) {
 		return m, true
 	}
 	return m.activateTab(i), true
+}
+
+func (m Model) handleTabStripRightClick(x, y int) (Model, bool) {
+	if !m.isTabStripCell(x, y) {
+		return m, false
+	}
+	return m.askClearOtherTabs(), true
 }

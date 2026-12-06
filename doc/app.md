@@ -137,10 +137,10 @@ The undo timeline is a list of snapshot seqs plus a cursor; the content lives in
 Every opened file becomes a tab; the list, active index, and per-tab cursors persist on every mutation.
 
 - `activateTab` opens the i-th tab through `openFileAt` (so stash/restore happen for free) and lazily drops tabs whose files have vanished — except a never-saved new file that still has a stashed draft, which reopens through `openNewFileAt` so its work isn't lost. It serves Shift+Tab cycling, the `tab <name>` command, and tab-strip clicks alike.
-- `closeTabsSide` implements `tab cl`/`cr`: closes the clean tabs on one side, but unsaved tabs refuse to close and stay red.
+- `closeTabCandidates` is the shared filter behind `closeTabsSide` (`tab cl`/`cr`) and `closeOtherTabs` (tab-strip right-click): it drops clean tabs matching the predicate, keeps unsaved tabs red, deletes closed tabs' remembered cursors, re-indexes `tabActive`, and persists the tab list once.
 - `tabDirty` decides the red rendering: the active tab from the live buffer's dirty flag, inactive ones from having a stashed draft.
 
-*Plus small helpers: `addTab`, `persistTabs`, `recordCursor`, `cycleTab`, `findTab`, `tabCommand` — list management and the name→index resolver.*
+*Plus small helpers: `addTab`, `persistTabs`, `recordCursor`, `cycleTab`, `findTab`, `tabCommand`, `tabIsUnsaved`, `otherTabCounts`, `activeTabName`, `tabCountText` — list management, tab counts, and the name→index resolver.*
 
 ### Search & replace
 
@@ -307,7 +307,7 @@ Diff, blame, the document previews, review mode and the message history are all 
 #### choice_overlay.go
 
 - `choiceOverlay` is the editor's one modal decision box: title, styled body lines (`overlayLine`: plain, strong, dim, or a highlighted line the user must not miss), and choice buttons. ←/→ or Tab move, Enter picks, y/n pick the first/last, Esc picks the last (the safe choice); everything else is swallowed. Its keys come first in Update, and it counts in `overlayOpen` and the paste guard.
-- `handleChoiceKey` closes it and dispatches on its `kind`: the `:rm` confirmation (`removePathChoice`, payload in `confirmRm`), an external request (`resolveExternalChoice`), or leaving a live review session (`quitReviewSessionChoice` → `quitReviewSession`, review_session.go).
+- `handleChoiceKey` closes it and dispatches on its `kind`: the `:rm` confirmation (`removePathChoice`, payload in `confirmRm`), clearing clean non-active tabs (`clearTabsChoice` / `askClearOtherTabs` → `closeOtherTabs`), an external request (`resolveExternalChoice`), or leaving a live review session (`quitReviewSessionChoice` → `quitReviewSession`, review_session.go).
 
 ### Git views
 
@@ -887,7 +887,7 @@ The op-commands panel in the inspect dashboard.
 - `handleEditClick` and `handleReviewClick` move the cursor with the window frozen (`rowCursor.pressedAt`); the click's edge paging — the top visible line pages up, the bottom one down (`edgePageFlip`, `editEdgePageFlip`) — waits for the release and only when the pointer did not move, so a drag that starts on an edge row is not yanked. Diff and blame clicks, which never drag, page at once (`clickedAt`); so do a conflict click and a Ctrl+click.
 - **Drag to select.** A plain left press that lands in edit or review content arms `Model.drag` (`mouseDrag`, `armDrag`) at the cursor it placed. Each motion to a new cell (`handleMouseDrag`) maps through `dragCell` and moves the view's cursor with the selection from the press to it (`withDragSelection`: `editor.selectTo`, or the review's cursor and `draggedSelection`); the window stays put while the cursor is in it and follows a row per motion past an edge. Release ends the drag and keeps the selection, highlighted until a click, a move or Esc — nothing goes to the clipboard (`copy` in @exec does that). A new press ends a drag whose release never came; a mode change under the drag drops it.
 - `handleSidebarClick` asks `sidebarListClickIndex` which row was hit, then `activateSidebarRow` (both in sidebarlist.go). Rows start at y=2 with no tab offset — the strip lives in the main pane — and the window is the same one the list was drawn with. A miss falls through to the main-pane handler.
-- `tabClickTarget` maps a cell on the strip row to a tab index via `tabStripWindow`, honoring the sliding window and treating the trailing fill as a miss; `handleTabStripClick` switches through `activateTab` (draft stash/restore, so unsaved tabs stay red) and swallows a click on the already-active tab.
+- `isTabStripCell` tests whether a cell sits anywhere on the visible tab-strip row inside the main pane borders (tab labels or trailing fill). `tabClickTarget` maps a cell on the strip row to a tab index via `tabStripWindow`, honoring the sliding window and treating the trailing fill as a miss; `handleTabStripClick` switches through `activateTab` (draft stash/restore, so unsaved tabs stay red) and swallows a click on the already-active tab. `handleTabStripRightClick` opens the clear-other-tabs confirmation (`askClearOtherTabs`) on a bare right-click anywhere on the strip row.
 - `wheelScroll` dispatches a wheel notch per mode — moving the cursor where the viewport follows it (edit/diff/blame/preview/conflict), nudging the scroll offset in the query view.
 
 *Plus the shared layout constants — `sidebarWidth`, `statusRowCount`/`bodyHeight`/`sidebarInnerHeight` (a pinned test keeps `statusRowCount` agreeing with `renderStatusLine`), `overlayOpen`, and `tabStripVisible` (hidden in the list + detail views) — one source of truth each for render() and the hit-testers.*

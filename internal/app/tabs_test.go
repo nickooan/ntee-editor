@@ -191,6 +191,78 @@ func TestTabCloseSidesSkipUnsaved(t *testing.T) {
 	}
 }
 
+func TestCloseOtherTabsSkipsUnsavedOnBothSides(t *testing.T) {
+	m, root := newTestModel(t, nil)
+	for _, name := range []string{"b.go", "c.go", "d.go", "e.go"} {
+		must(t, os.WriteFile(filepath.Join(root, name), []byte("package main\n"), 0o644))
+	}
+	m = m.openFileAt("main.go")
+	m = runes(m, "left-dirty")
+	m = m.openFileAt("b.go")
+	m = m.openFileAt("c.go")
+	m = m.openFileAt("d.go")
+	m = m.openFileAt("e.go")
+	m = runes(m, "right-dirty")
+	m = m.openFileAt("c.go") // tabs: main.go(draft), b.go, c.go(active), d.go, e.go(draft)
+
+	m.cursorMem["b.go"] = store.TabCursor{Cy: 3, Cx: 1}
+	m.cursorMem["d.go"] = store.TabCursor{Cy: 4, Cx: 2}
+
+	m = m.closeOtherTabs()
+	if len(m.tabs) != 3 || m.tabs[0] != "main.go" || m.tabs[1] != "c.go" || m.tabs[2] != "e.go" {
+		t.Fatalf("closeOtherTabs = %v", m.tabs)
+	}
+	if m.tabActive != 1 || m.openRel != "c.go" {
+		t.Fatalf("active=%d openRel=%q", m.tabActive, m.openRel)
+	}
+	if _, ok := m.cursorMem["b.go"]; ok {
+		t.Fatal("closed left tab cursor should be deleted")
+	}
+	if _, ok := m.cursorMem["d.go"]; ok {
+		t.Fatal("closed right tab cursor should be deleted")
+	}
+	if !strings.Contains(m.notice, "cleared 2 tabs") || !strings.Contains(m.notice, "kept 2 unsaved") {
+		t.Fatalf("notice = %q", m.notice)
+	}
+	persisted, ok := m.db.LoadTabs()
+	if !ok || len(persisted.Paths) != 3 || persisted.Active != 1 {
+		t.Fatalf("persisted tabs = %+v ok=%v", persisted, ok)
+	}
+}
+
+func TestCloseOtherTabsAllClean(t *testing.T) {
+	m, root := newTestModel(t, nil)
+	must(t, os.WriteFile(filepath.Join(root, "c.go"), []byte("package main\n"), 0o644))
+	m = m.openFileAt("main.go")
+	m = m.openFileAt("lib/util.ts")
+	m = m.openFileAt("c.go")
+	m = m.openFileAt("lib/util.ts") // active in the middle
+
+	m = m.closeOtherTabs()
+	if len(m.tabs) != 1 || m.tabs[0] != "lib/util.ts" || m.tabActive != 0 {
+		t.Fatalf("tabs=%v active=%d", m.tabs, m.tabActive)
+	}
+	if m.notice != "cleared 2 tabs" {
+		t.Fatalf("notice = %q", m.notice)
+	}
+}
+
+func TestCloseOtherTabsKeepsDirtyActiveTab(t *testing.T) {
+	m, _ := newTestModel(t, nil)
+	m = m.openFileAt("main.go")
+	m = m.openFileAt("lib/util.ts")
+	m = runes(m, "// unsaved active")
+	edited := m.edit.content()
+
+	m = m.closeOtherTabs()
+	if len(m.tabs) != 1 || m.tabs[0] != "lib/util.ts" || m.tabActive != 0 {
+		t.Fatalf("tabs=%v active=%d", m.tabs, m.tabActive)
+	}
+	if !m.edit.dirty || m.edit.content() != edited {
+		t.Fatalf("active buffer should stay intact: dirty=%v content=%q", m.edit.dirty, m.edit.content())
+	}
+}
+
 func TestTabDirtyAndStrip(t *testing.T) {
 	m, _ := newTestModel(t, nil)
 	m = m.openFileAt("main.go")

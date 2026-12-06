@@ -109,39 +109,102 @@ func (m Model) tabDirty(i int) bool {
 	return m.draftSet[m.tabs[i]]
 }
 
-// closeTabsSide closes the clean tabs strictly left (or right) of the active
-// one. Unsaved tabs refuse to close and stay red; the active tab is never a
-// candidate by construction.
-func (m Model) closeTabsSide(left bool) Model {
-	lo, hi := 0, m.tabActive
-	if !left {
-		lo, hi = m.tabActive+1, len(m.tabs)
+func (m Model) tabIsUnsaved(relativePath string) bool {
+	return m.draftSet[relativePath] || (relativePath == m.openRel && m.edit.dirty)
+}
+
+func (m Model) closeTabCandidates(shouldClose func(tabIndex int) bool) (Model, int, int) {
+	closedCount := 0
+	keptUnsaved := 0
+	remaining := make([]string, 0, len(m.tabs))
+	activePath := m.openRel
+	if activePath == "" && m.tabActive >= 0 && m.tabActive < len(m.tabs) {
+		activePath = m.tabs[m.tabActive]
 	}
-	kept := 0
-	out := make([]string, 0, len(m.tabs))
-	for i, rel := range m.tabs {
-		if i >= lo && i < hi {
-			if m.draftSet[rel] || (rel == m.openRel && m.edit.dirty) {
-				kept++ // unsaved — keep, stays red
+	for index, relativePath := range m.tabs {
+		if shouldClose(index) {
+			if m.tabIsUnsaved(relativePath) {
+				keptUnsaved++
 			} else {
-				delete(m.cursorMem, rel) // closed — drop its remembered cursor
+				delete(m.cursorMem, relativePath)
+				closedCount++
 				continue
 			}
 		}
-		out = append(out, rel)
+		remaining = append(remaining, relativePath)
 	}
-	m.tabs = out
-	for i, rel := range m.tabs {
-		if rel == m.openRel {
-			m.tabActive = i
+	m.tabs = remaining
+	for index, relativePath := range m.tabs {
+		if relativePath == activePath {
+			m.tabActive = index
 			break
 		}
 	}
 	m.persistTabs()
-	if kept > 0 {
-		m.notice = fmt.Sprintf("kept %d unsaved tab(s)", kept)
+	return m, closedCount, keptUnsaved
+}
+
+func (m Model) closeTabsSide(left bool) Model {
+	low, high := 0, m.tabActive
+	if !left {
+		low, high = m.tabActive+1, len(m.tabs)
+	}
+	var keptUnsaved int
+	m, _, keptUnsaved = m.closeTabCandidates(func(tabIndex int) bool {
+		return tabIndex >= low && tabIndex < high
+	})
+	if keptUnsaved > 0 {
+		m.notice = fmt.Sprintf("kept %d unsaved tab(s)", keptUnsaved)
 	}
 	return m
+}
+
+func (m Model) closeOtherTabs() Model {
+	activeIndex := m.tabActive
+	var closedCount, keptUnsaved int
+	m, closedCount, keptUnsaved = m.closeTabCandidates(func(tabIndex int) bool {
+		return tabIndex != activeIndex
+	})
+	switch {
+	case closedCount > 0 && keptUnsaved > 0:
+		m.notice = fmt.Sprintf("cleared %s · kept %d unsaved tab(s)", tabCountText(closedCount), keptUnsaved)
+	case keptUnsaved > 0:
+		m.notice = fmt.Sprintf("kept %d unsaved tab(s)", keptUnsaved)
+	case closedCount > 0:
+		m.notice = fmt.Sprintf("cleared %s", tabCountText(closedCount))
+	}
+	return m
+}
+
+func (m Model) otherTabCounts() (cleanCount, unsavedCount int) {
+	for index, relativePath := range m.tabs {
+		if index == m.tabActive {
+			continue
+		}
+		if m.tabIsUnsaved(relativePath) {
+			unsavedCount++
+		} else {
+			cleanCount++
+		}
+	}
+	return cleanCount, unsavedCount
+}
+
+func (m Model) activeTabName() string {
+	if m.tabActive >= 0 && m.tabActive < len(m.tabs) {
+		return filepath.Base(m.tabs[m.tabActive])
+	}
+	if m.openRel != "" {
+		return filepath.Base(m.openRel)
+	}
+	return ""
+}
+
+func tabCountText(count int) string {
+	if count == 1 {
+		return "1 tab"
+	}
+	return fmt.Sprintf("%d tabs", count)
 }
 
 // tabCommand handles `tab <name|cl|cr>` from the : and @exec bars. ok is false

@@ -39,6 +39,12 @@ func mouseRelease(m Model, x, y int) Model {
 	return next.(Model)
 }
 
+func rightClick(m Model, x, y int) Model {
+	next, _ := m.Update(tea.MouseClickMsg{X: x, Y: y, Button: tea.MouseRight})
+	next, _ = next.(Model).Update(tea.MouseReleaseMsg{X: x, Y: y, Button: tea.MouseRight})
+	return next.(Model)
+}
+
 func wheel(m Model, button tea.MouseButton) Model {
 	next, _ := m.Update(tea.MouseWheelMsg{X: testTextX, Y: testTextY, Button: button})
 	return next.(Model)
@@ -628,6 +634,121 @@ func TestTabClickFromQueryModeEnters(t *testing.T) {
 	m = click(m, 27, 2)
 	if m.mode != modeEdit || m.openRel != "main.go" {
 		t.Fatalf("tab click from query mode: mode=%v openRel=%q", m.mode, m.openRel)
+	}
+}
+
+func TestTabStripRightClickOpensConfirmAndClears(t *testing.T) {
+	m, root := newTestModel(t, nil)
+	must(t, os.WriteFile(filepath.Join(root, "c.go"), []byte("package main\n"), 0o644))
+	m = m.openFileAt("main.go")
+	m = runes(m, "unsaved")
+	m = m.openFileAt("lib/util.ts")
+	m = m.openFileAt("c.go") // tabs: main.go(draft), util.ts(clean), c.go(active)
+
+	// Right-click on a tab label opens the clear-tabs confirmation box.
+	m = rightClick(m, 27, 2)
+	if m.choice.kind != choiceClearTabs || m.topOverlay() != overlayChoice {
+		t.Fatalf("right-click should open clear-tabs choice: choice=%+v overlay=%v", m.choice, m.topOverlay())
+	}
+	rendered := ansi.Strip(m.View().Content)
+	for _, want := range []string{"Clear other tabs?", "closes 1 tab, keeping c.go", "1 tab with unsaved edits will be kept", " Clear ", " Cancel "} {
+		if !strings.Contains(rendered, want) {
+			t.Fatalf("confirm overlay missing %q:\n%s", want, rendered)
+		}
+	}
+
+	// Confirming with y clears clean non-active tabs and keeps active + unsaved.
+	m = key(m, typeRune('y'))
+	if m.choice.open() {
+		t.Fatalf("choice should close after confirm: %+v", m.choice)
+	}
+	if len(m.tabs) != 2 || m.tabs[0] != "main.go" || m.tabs[1] != "c.go" || m.tabActive != 1 {
+		t.Fatalf("tabs=%v active=%d", m.tabs, m.tabActive)
+	}
+}
+
+func TestTabStripRightClickOnFillSpaceOpensConfirmAndCancels(t *testing.T) {
+	m, _ := newTestModel(t, nil)
+	m = m.openFileAt("main.go")
+	m = m.openFileAt("lib/util.ts")
+
+	// Right-click on the trailing fill space of the tab strip.
+	m = rightClick(m, 90, 2)
+	if m.choice.kind != choiceClearTabs {
+		t.Fatalf("fill-space right-click should open clear-tabs confirm: %+v", m.choice)
+	}
+
+	// Dismissing with n leaves tabs unchanged.
+	m = key(m, typeRune('n'))
+	if m.choice.open() || len(m.tabs) != 2 {
+		t.Fatalf("n should cancel without clearing: open=%v tabs=%v", m.choice.open(), m.tabs)
+	}
+
+	// Dismissing with Esc also leaves tabs unchanged, and Enter confirms Clear.
+	m = rightClick(m, 90, 2)
+	m = key(m, keyPress(tea.KeyEsc))
+	if m.choice.open() || len(m.tabs) != 2 {
+		t.Fatalf("esc should cancel without clearing: open=%v tabs=%v", m.choice.open(), m.tabs)
+	}
+
+	m = rightClick(m, 90, 2)
+	m = key(m, keyPress(tea.KeyEnter))
+	if m.choice.open() || len(m.tabs) != 1 || m.tabs[0] != "lib/util.ts" {
+		t.Fatalf("enter should confirm clear: open=%v tabs=%v", m.choice.open(), m.tabs)
+	}
+}
+
+func TestTabStripRightClickNothingToClearShowsNotice(t *testing.T) {
+	m := mouseFixture(t) // only main.go open
+	m = rightClick(m, 27, 2)
+	if m.choice.open() || m.notice != "no other tabs to clear" {
+		t.Fatalf("single tab: choice=%+v notice=%q", m.choice, m.notice)
+	}
+
+	m = runes(m, "unsaved")
+	m = m.openFileAt("lib/util.ts") // main.go is unsaved, util.ts is active
+	m = rightClick(m, 27, 2)
+	if m.choice.open() || !strings.Contains(m.notice, "no clean tabs to clear") {
+		t.Fatalf("only unsaved other tabs: choice=%+v notice=%q", m.choice, m.notice)
+	}
+}
+
+func TestTabStripRightClickOutsideStripIgnored(t *testing.T) {
+	m, _ := newTestModel(t, nil)
+	m = m.openFileAt("main.go")
+	m = m.openFileAt("lib/util.ts")
+
+	for _, cell := range [][2]int{
+		{5, 2},  // sidebar at y=2
+		{25, 2}, // main pane left border
+		{99, 2}, // main pane right border
+		{30, 1}, // top border above tab strip
+		{30, 3}, // divider row below tab strip
+		{30, 4}, // file content
+	} {
+		m = rightClick(m, cell[0], cell[1])
+		if m.choice.open() {
+			t.Fatalf("right-click at (%d,%d) should not open confirm", cell[0], cell[1])
+		}
+	}
+
+	// Hidden tab strip (inspect mode) ignores right-click on y=2.
+	m.mode = modeInspect
+	m = rightClick(m, 30, 2)
+	if m.choice.open() {
+		t.Fatal("right-click with hidden tab strip should not open confirm")
+	}
+}
+
+func TestTabStripCtrlRightClickSwitchesTab(t *testing.T) {
+	m, _ := newTestModel(t, nil)
+	m = m.openFileAt("main.go")
+	m = m.openFileAt("lib/util.ts")
+
+	next, _ := m.Update(tea.MouseClickMsg{X: 27, Y: 2, Button: tea.MouseRight, Mod: tea.ModCtrl})
+	m = next.(Model)
+	if m.choice.open() || m.openRel != "main.go" {
+		t.Fatalf("ctrl+right-click on tab should switch tab: choice=%+v openRel=%q", m.choice, m.openRel)
 	}
 }
 

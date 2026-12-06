@@ -102,42 +102,44 @@ func (panel floatPanel) height() int { return len(panel.rows) + 2*floatPanelPadd
 func (panel floatPanel) render() []string {
 	width, keys := panel.width(), panel.keyWidth()
 	horizontal := width - 2
-	title := panel.titleStyle.Render(panel.title)
+	title := renderStyledRun(panel.titleStyle, panel.title)
 	lines := make([]string, 0, panel.height())
-	lines = append(lines, floatPanelBorderStyle.Render("╭─")+title+
-		floatPanelBorderStyle.Render(strings.Repeat("─", max(0, horizontal-1-ansi.StringWidth(panel.title)))+"╮"))
-	side := floatPanelBorderStyle.Render("│")
-	padding := floatPanelLabelStyle.Render(strings.Repeat(" ", floatPanelPaddingX))
-	blank := side + floatPanelLabelStyle.Render(strings.Repeat(" ", horizontal)) + side
+	lines = append(lines, renderStyledRun(floatPanelBorderStyle, "╭─")+title+
+		renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", max(0, horizontal-1-ansiStringWidth(panel.title)))+"╮"))
+	side := renderStyledRun(floatPanelBorderStyle, "│")
+	padding := renderStyledRun(floatPanelLabelStyle, strings.Repeat(" ", floatPanelPaddingX))
+	blank := side + renderStyledRun(floatPanelLabelStyle, strings.Repeat(" ", horizontal)) + side
 	for range floatPanelPaddingY {
 		lines = append(lines, blank)
 	}
 	for _, row := range panel.rows {
 		if row.rule {
-			lines = append(lines, floatPanelBorderStyle.Render("├"+strings.Repeat("─", horizontal)+"┤"))
+			lines = append(lines, renderStyledRun(floatPanelBorderStyle, "├"+strings.Repeat("─", horizontal)+"┤"))
 			continue
 		}
 		var body string
 		used := 0
 		if row.segments != nil {
+			var built strings.Builder
 			for _, segment := range row.segments {
-				body += segment.style.Render(segment.text)
+				writeStyledRun(&built, segment.style, segment.text)
 			}
+			body = built.String()
 			used = row.segmentsWidth()
 		} else if row.key != "" {
-			body = floatPanelKeyStyle.Render(padTo(row.key, keys)) + floatPanelLabelStyle.Render("  "+row.label)
-			used = keys + 2 + ansi.StringWidth(row.label)
+			body = renderStyledRun(floatPanelKeyStyle, padTo(row.key, keys)) + renderStyledRun(floatPanelLabelStyle, "  "+row.label)
+			used = keys + 2 + ansiStringWidth(row.label)
 		} else {
-			body = floatPanelTextStyle.Render(row.label)
-			used = ansi.StringWidth(row.label)
+			body = renderStyledRun(floatPanelTextStyle, row.label)
+			used = ansiStringWidth(row.label)
 		}
-		fill := floatPanelLabelStyle.Render(strings.Repeat(" ", max(0, horizontal-2*floatPanelPaddingX-used)))
+		fill := renderStyledRun(floatPanelLabelStyle, strings.Repeat(" ", max(0, horizontal-2*floatPanelPaddingX-used)))
 		lines = append(lines, side+padding+body+fill+padding+side)
 	}
 	for range floatPanelPaddingY {
 		lines = append(lines, blank)
 	}
-	lines = append(lines, floatPanelBorderStyle.Render("╰"+strings.Repeat("─", horizontal)+"╯"))
+	lines = append(lines, renderStyledRun(floatPanelBorderStyle, "╰"+strings.Repeat("─", horizontal)+"╯"))
 	return lines
 }
 

@@ -140,7 +140,9 @@ func composeFrame(pieces framePieces) string {
 	frameWidth := max(bodyWidth, maxOf(headerWidths), maxOf(statusWidths))
 
 	var builder strings.Builder
-	builder.Grow((len(headerRows) + bodyRows + len(statusRows)) * (frameWidth + 64))
+	estimatedBytes := len(pieces.header) + len(pieces.sidebarBody) + len(pieces.mainBody) + len(pieces.asideBody) + len(pieces.status) +
+		(len(headerRows)+bodyRows+len(statusRows))*96 + frameWidth*4
+	builder.Grow(estimatedBytes)
 	for index, row := range headerRows {
 		builder.WriteString(row)
 		writeSpaces(&builder, frameWidth-headerWidths[index])
@@ -175,7 +177,7 @@ func (pane framePane) paneWidth() int {
 	}
 	widest := 0
 	for _, row := range pane.rendered {
-		widest = max(widest, ansi.StringWidth(row))
+		widest = max(widest, ansiStringWidth(row))
 	}
 	return widest
 }
@@ -189,7 +191,7 @@ func joinedRows(block string) ([]string, []int) {
 	rows := strings.Split(block, "\n")
 	widths := make([]int, len(rows))
 	for index, row := range rows {
-		widths[index] = ansi.StringWidth(row)
+		widths[index] = ansiStringWidth(row)
 	}
 	return rows, widths
 }
@@ -212,6 +214,67 @@ func writeSpaces(builder *strings.Builder, count int) {
 	}
 }
 
+const (
+	asciiPrintableMin = 0x20 // space — first printable ASCII byte
+	asciiDelete       = 0x7f // DEL control byte
+	asciiNonASCII     = 0x80 // first UTF-8 multi-byte byte (utf8.RuneSelf)
+	ansiEscapeByte    = 0x1b // ESC starting an ANSI escape sequence
+	csiParamByteMin   = 0x30 // ECMA-48 CSI parameter byte range: '0'..'?'
+	csiParamByteMax   = 0x3f
+)
+
+// ansiStringWidth returns ansi.StringWidth(s) using a fast byte scan over
+// printable ASCII and CSI SGR sequences (\x1b[...m). Non-ASCII runs delegate
+// only their local slice (including one preceding ASCII byte in case a
+// combining mark attaches to it) to ansi.StringWidth; non-SGR escapes or
+// adjacent non-ASCII runs across an escape fall back to ansi.StringWidth(s).
+func ansiStringWidth(s string) int {
+	width := 0
+	length := len(s)
+	lastWasNonASCII := false
+	prevWasASCII := false
+	for index := 0; index < length; {
+		b := s[index]
+		if b >= asciiPrintableMin && b < asciiDelete {
+			width++
+			index++
+			lastWasNonASCII = false
+			prevWasASCII = true
+			continue
+		}
+		if b == ansiEscapeByte {
+			if index+1 >= length || s[index+1] != '[' {
+				return ansi.StringWidth(s)
+			}
+			end := index + 2
+			for end < length && s[end] >= csiParamByteMin && s[end] <= csiParamByteMax {
+				end++
+			}
+			if end >= length || s[end] != 'm' {
+				return ansi.StringWidth(s)
+			}
+			index = end + 1
+			prevWasASCII = false
+			continue
+		}
+		if b < asciiPrintableMin || b == asciiDelete || lastWasNonASCII {
+			return ansi.StringWidth(s)
+		}
+		runStart := index
+		if prevWasASCII {
+			runStart = index - 1
+			width--
+		}
+		for index < length && s[index] >= asciiNonASCII {
+			index++
+		}
+		width += ansi.StringWidth(s[runStart:index])
+		lastWasNonASCII = true
+		prevWasASCII = false
+	}
+	return width
+}
+
 // fitPaneLines splits a pane body into lines cut to width terminal cells,
 // with each line's width. Row renderers window text by runes, but a tab
 // (drawn as 4 spaces) or a wide rune takes more than one cell; an over-wide
@@ -224,10 +287,10 @@ func fitPaneLines(body string, width int) ([]string, []int) {
 	lines := strings.Split(body, "\n")
 	widths := make([]int, len(lines))
 	for index, line := range lines {
-		lineWidth := ansi.StringWidth(line)
+		lineWidth := ansiStringWidth(line)
 		if width >= 1 && lineWidth > width {
 			lines[index] = ansi.Truncate(line, width, "")
-			lineWidth = ansi.StringWidth(lines[index])
+			lineWidth = ansiStringWidth(lines[index])
 		}
 		widths[index] = lineWidth
 	}

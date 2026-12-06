@@ -9,11 +9,13 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickooan/ntee-editor/internal/filetree"
 	"github.com/nickooan/ntee-editor/internal/gitcmd"
+	"github.com/nickooan/ntee-editor/internal/input"
 	"github.com/nickooan/ntee-editor/internal/syntax"
 	"github.com/nickooan/ntee-editor/internal/view"
 )
@@ -896,6 +898,10 @@ func (m Model) reviewGoToGrepHit(hit grepHit) Model {
 	m = m.pauseAutoDrive()
 	m, _ = m.selectReviewPath(hit.rel)
 	m.review.position = m.review.position.anchoredAt(hit.line, m.reviewSpan())
+	if file, ok := m.selectedReviewFile(); ok {
+		rowWidth := utf8.RuneCountInString(file.document.rowText(m.review.position.row))
+		m.review.position.column = input.Clamp(hit.column, 0, rowWidth)
+	}
 	return m
 }
 
@@ -937,10 +943,9 @@ func (m Model) exitReview() Model {
 // withHighlightJob, because the switch happens in the inspect dashboard,
 // where review results are not taken. Each file keeps its diff on screen
 // until its reload lands.
-func withReviewStyleRefresh(model tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
-	m, ok := model.(Model)
-	if !ok || m.mode != modeReview || m.review.styleEpoch == m.highlightStyleEpoch {
-		return model, cmd
+func withReviewStyleRefresh(m *Model, cmd tea.Cmd) (tea.Cmd, bool) {
+	if m.mode != modeReview || m.review.styleEpoch == m.highlightStyleEpoch {
+		return cmd, false
 	}
 	m.review.styleEpoch = m.highlightStyleEpoch
 	files := slices.Clone(m.review.files)
@@ -953,8 +958,8 @@ func withReviewStyleRefresh(model tea.Model, cmd tea.Cmd) (tea.Model, tea.Cmd) {
 		}
 	}
 	if !reloading {
-		return m, cmd
+		return cmd, true
 	}
 	m.review.files = files
-	return m, tea.Batch(cmd, m.reviewLoadBatchCmd(0))
+	return tea.Batch(cmd, m.reviewLoadBatchCmd(0)), true
 }

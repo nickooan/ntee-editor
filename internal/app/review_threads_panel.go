@@ -290,7 +290,7 @@ func (m Model) renderThreadConversation(thread store.ReviewThread, width, height
 	} else {
 		footer = wrappedHint("Enter answer · PgUp/PgDn scroll · Esc back", width)
 	}
-	body := conversationLines(thread, width)
+	body := m.cachedConversationLines(thread, width)
 	visible := max(1, height-len(header)-len(footer))
 	scroll := input.Clamp(m.review.threadsPanel.scroll, 0, max(0, len(body)-visible))
 	end := len(body) - scroll
@@ -300,6 +300,43 @@ func (m Model) renderThreadConversation(thread store.ReviewThread, width, height
 		lines = append(lines, "")
 	}
 	return strings.Join(append(lines, footer...), "\n")
+}
+
+func (m Model) cachedConversationLines(thread store.ReviewThread, width int) []string {
+	f := m.frames
+	if f == nil {
+		return conversationLines(thread, width)
+	}
+	lastLen := 0
+	var lastAt int64
+	if n := len(thread.Messages); n > 0 {
+		last := thread.Messages[n-1]
+		lastLen = len(last.Text)
+		lastAt = last.At.UnixNano()
+	}
+	if f.convOk &&
+		f.convThreadID == thread.ID &&
+		f.convWidth == width &&
+		f.convStyleEpoch == m.highlightStyleEpoch &&
+		f.convCodeCount == len(thread.Code) &&
+		f.convSelected == thread.Selected &&
+		f.convMsgCount == len(thread.Messages) &&
+		f.convLastMsgLen == lastLen &&
+		f.convLastMsgAt == lastAt {
+		return f.convLines
+	}
+	lines := conversationLines(thread, width)
+	f.convOk = true
+	f.convThreadID = thread.ID
+	f.convWidth = width
+	f.convStyleEpoch = m.highlightStyleEpoch
+	f.convCodeCount = len(thread.Code)
+	f.convSelected = thread.Selected
+	f.convMsgCount = len(thread.Messages)
+	f.convLastMsgLen = lastLen
+	f.convLastMsgAt = lastAt
+	f.convLines = lines
+	return lines
 }
 
 // conversationLines lays a thread out in full: its quoted code, then each

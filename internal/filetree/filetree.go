@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 )
 
 // FileTreeEntry is one visible row of the tree. CommandValue is the path as it
@@ -802,22 +803,21 @@ func FindFileTreeMatchIndex(entries []FileTreeEntry, input string) int {
 	startsWith := -1
 	includes := -1
 	for i, entry := range entries {
-		command := strings.ToLower(entry.CommandValue)
-		name := strings.ToLower(entry.Name)
-
-		if command == normalized {
+		if strings.EqualFold(entry.CommandValue, normalized) {
 			return i
 		}
-		if name == normalized {
-			if exactName == -1 {
-				exactName = i
+		if exactName == -1 && strings.EqualFold(entry.Name, normalized) {
+			exactName = i
+			continue
+		}
+		if startsWith == -1 && (hasPrefixFoldASCII(entry.CommandValue, normalized) || hasPrefixFoldASCII(entry.Name, normalized)) {
+			startsWith = i
+			if includes == -1 {
+				includes = i
 			}
 			continue
 		}
-		if startsWith == -1 && (strings.HasPrefix(command, normalized) || strings.HasPrefix(name, normalized)) {
-			startsWith = i
-		}
-		if includes == -1 && (strings.Contains(command, normalized) || strings.Contains(name, normalized)) {
+		if includes == -1 && (containsLower(entry.CommandValue, normalized) || containsLower(entry.Name, normalized)) {
 			includes = i
 		}
 	}
@@ -829,6 +829,68 @@ func FindFileTreeMatchIndex(entries []FileTreeEntry, input string) int {
 		return startsWith
 	}
 	return includes
+}
+
+func hasPrefixFoldASCII(text, lowerPrefix string) bool {
+	if len(text) < len(lowerPrefix) {
+		return false
+	}
+	for i := 0; i < len(lowerPrefix); i++ {
+		c := text[i]
+		p := lowerPrefix[i]
+		if c >= 0x80 || p >= 0x80 {
+			return strings.HasPrefix(strings.ToLower(text), lowerPrefix)
+		}
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != p {
+			return false
+		}
+	}
+	return true
+}
+
+func containsLower(text, lowerNeedle string) bool {
+	if len(text) < len(lowerNeedle) {
+		return false
+	}
+	for i := 0; i < len(text); i++ {
+		if text[i] >= 0x80 {
+			return strings.Contains(strings.ToLower(text), lowerNeedle)
+		}
+	}
+	for i := 0; i < len(lowerNeedle); i++ {
+		if lowerNeedle[i] >= 0x80 {
+			return strings.Contains(strings.ToLower(text), lowerNeedle)
+		}
+	}
+	first := lowerNeedle[0]
+	limit := len(text) - len(lowerNeedle)
+	for i := 0; i <= limit; i++ {
+		c := text[i]
+		if c >= 'A' && c <= 'Z' {
+			c += 'a' - 'A'
+		}
+		if c != first {
+			continue
+		}
+		match := true
+		for j := 1; j < len(lowerNeedle); j++ {
+			b := text[i+j]
+			if b >= 'A' && b <= 'Z' {
+				b += 'a' - 'A'
+			}
+			if b != lowerNeedle[j] {
+				match = false
+				break
+			}
+		}
+		if match {
+			return true
+		}
+	}
+	return false
 }
 
 // ResolveHighlightedEntry returns the entry to highlight for input: the best
@@ -882,7 +944,6 @@ func ResolveParentDirectoryCommand(commandValue string) (string, bool) {
 
 // FormatFileTreeEntryLabel renders an entry line padded/truncated to width.
 func FormatFileTreeEntryLabel(entry FileTreeEntry, width int) string {
-	indent := strings.Repeat("  ", entry.Depth)
 	marker := "  "
 	if entry.Type == "directory" {
 		if entry.IsExpanded {
@@ -891,17 +952,29 @@ func FormatFileTreeEntryLabel(entry FileTreeEntry, width int) string {
 			marker = "→ "
 		}
 	}
-	label := indent + marker + entry.Name
-	runes := []rune(label)
-	if len(runes) > width {
+	indentWidth := 2 * entry.Depth
+	nameRunes := utf8.RuneCountInString(entry.Name)
+	totalRunes := indentWidth + 2 + nameRunes
+	var builder strings.Builder
+	builder.Grow(max(width, totalRunes) + 4)
+	for range entry.Depth {
+		builder.WriteString("  ")
+	}
+	builder.WriteString(marker)
+	builder.WriteString(entry.Name)
+	if totalRunes > width {
+		runes := []rune(builder.String())
 		cut := max(0, width-1)
 		return padRight(string(runes[:cut]), width)
 	}
-	return padRight(label, width)
+	for range width - totalRunes {
+		builder.WriteByte(' ')
+	}
+	return builder.String()
 }
 
 func padRight(s string, width int) string {
-	if pad := width - len([]rune(s)); pad > 0 {
+	if pad := width - utf8.RuneCountInString(s); pad > 0 {
 		return s + strings.Repeat(" ", pad)
 	}
 	return s

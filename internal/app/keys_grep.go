@@ -10,6 +10,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -38,8 +39,9 @@ type grepFile struct {
 }
 
 type grepHit struct {
-	rel  string
-	line int
+	rel    string
+	line   int
+	column int
 }
 
 // maxGrepResults caps the hit list per query.
@@ -409,8 +411,10 @@ func appendGrepHits(dst []grepHit, f grepFile, re *regexp.Regexp, limit int) []g
 		if loc == nil {
 			break
 		}
-		line := lineForOffset(f.lineStarts, off+loc[0])
-		dst = append(dst, grepHit{rel: f.rel, line: line})
+		matchByte := off + loc[0]
+		line := lineForOffset(f.lineStarts, matchByte)
+		column := utf8.RuneCountInString(f.content[int(f.lineStarts[line]):matchByte])
+		dst = append(dst, grepHit{rel: f.rel, line: line, column: column})
 		if len(dst) >= limit || line+1 >= len(f.lineStarts) {
 			break
 		}
@@ -457,22 +461,7 @@ func (m Model) handleGrepKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		m.grep.index = min(max(0, len(m.grep.results)-1), m.grep.index+1)
 		m, cmd = m.refreshGrepPreview()
 	case "enter":
-		_, hit, ok := m.grepSelectedFile()
-		target := m.grep.target
-		m = m.closeGrep()
-		if !ok {
-			break
-		}
-		if target == grepTargetReview {
-			m = m.reviewGoToGrepHit(hit)
-			break
-		}
-		m = m.openFileAt(hit.rel)
-		if m.mode == modeEdit {
-			m.edit.cy = input.Clamp(hit.line, 0, len(m.edit.lines)-1)
-			m.edit.cx = 0
-			m = m.anchorCursorLine()
-		}
+		m = m.confirmGrepSelection()
 	default:
 		edited, changed, _ := query.editKey(msg)
 		m.grep.query, m.grep.cursor = edited.text, edited.cursor
@@ -481,6 +470,28 @@ func (m Model) handleGrepKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		}
 	}
 	return m, cmd
+}
+
+// confirmGrepSelection closes the grep overlay and jumps to the selected hit's
+// file, line, and match column (shared by Enter and mouse click).
+func (m Model) confirmGrepSelection() Model {
+	_, hit, ok := m.grepSelectedFile()
+	target := m.grep.target
+	m = m.closeGrep()
+	if !ok {
+		return m
+	}
+	if target == grepTargetReview {
+		return m.reviewGoToGrepHit(hit)
+	}
+	m = m.openFileAt(hit.rel)
+	if m.mode == modeEdit {
+		m.edit.cy = input.Clamp(hit.line, 0, len(m.edit.lines)-1)
+		m.edit.cx = hit.column
+		m.edit.clampCursor()
+		m = m.anchorCursorLine()
+	}
+	return m
 }
 
 // grepPaste lands a bracketed paste (tea.PasteMsg) into the query, newlines

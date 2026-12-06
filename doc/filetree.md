@@ -55,7 +55,7 @@ The files divide the work cleanly:
 
 - `IsEscapingRel` — whether a `filepath.Rel` result climbs out of its base (`..` or a `../` prefix), not a name that merely starts with `..`; `isInsideRoot` uses it.
 
-*Plus small helpers: `isInsideRoot`, `hardIgnored`, `softIgnored`, `IsGitRepo`, `DirsFromMtimes`, `ResolveNextFileTreeSelectionIndex`, `ResolveSidebarCommand`, `ResolveParentDirectoryCommand`, `FormatFileTreeEntryLabel`, `splitNonEmpty`, `padRight` — containment/ignore predicates, walk-signature formatting, selection movement, and label rendering.*
+*Plus small helpers: `isInsideRoot`, `hardIgnored`, `softIgnored`, `IsGitRepo`, `DirsFromMtimes`, `ResolveNextFileTreeSelectionIndex`, `ResolveSidebarCommand`, `ResolveParentDirectoryCommand`, `FormatFileTreeEntryLabel`, `hasPrefixFoldASCII`, `containsLower`, `splitNonEmpty`, `padRight` — containment/ignore predicates, walk-signature formatting, selection movement, case-folded matching, and label rendering.*
 
 ### create.go
 

@@ -195,8 +195,7 @@ func TestTheStaleCheckRunsOneAtATime(t *testing.T) {
 	m, _, receiver, _, _ := agentEditsModel(t, store.AgentEditPolicyReview)
 	receiver.Handle(replaceRequest("A", "main.go", extmsg.ReplacePayload{Old: "func main() {\n}", New: "func main() {\n\tprintln(1)\n}"}))
 	m = m.refreshAgentEditsPending()
-	model, cmd := withStagedTopsCheck(m, nil)
-	m = model.(Model)
+	cmd, _ := withStagedTopsCheck(&m, nil)
 	if !m.agentEdits.stagedTopsRunning || m.agentEdits.stagedTopsDue || cmd == nil {
 		t.Fatal("a due check starts")
 	}
@@ -205,7 +204,7 @@ func TestTheStaleCheckRunsOneAtATime(t *testing.T) {
 		t.Fatalf("it reports the tops: %+v", checked)
 	}
 	m = m.checkStagedTopsSoon()
-	if _, again := withStagedTopsCheck(m, nil); again != nil {
+	if again, _ := withStagedTopsCheck(&m, nil); again != nil {
 		t.Fatal("one due while one runs waits for it")
 	}
 	next, _ := m.Update(checked)
@@ -213,7 +212,7 @@ func TestTheStaleCheckRunsOneAtATime(t *testing.T) {
 		t.Fatal("it starts as the running one lands")
 	}
 	m.agentEdits.stagedFiles, m.agentEdits.stagedTopsRunning, m.agentEdits.stagedTopsDue = nil, false, true
-	if _, none := withStagedTopsCheck(m, nil); none != nil {
+	if none, _ := withStagedTopsCheck(&m, nil); none != nil {
 		t.Fatal("nothing staged: nothing to check")
 	}
 }

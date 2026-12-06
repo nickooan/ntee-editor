@@ -79,13 +79,13 @@ func (m Model) renderConflict(width, height int) string {
 		var number string
 		switch kind {
 		case conflictOursLine:
-			number = diffGutterAddStyle.Render(numText)
+			number = renderStyledRun(diffGutterAddStyle, numText)
 		case conflictTheirsLine:
-			number = conflictGutterInStyle.Render(numText)
+			number = renderStyledRun(conflictGutterInStyle, numText)
 		case conflictMarkerLine:
-			number = conflictGutterMarkStyle.Render(numText)
+			number = renderStyledRun(conflictGutterMarkStyle, numText)
 		default:
-			number = gutterStyle.Render(numText)
+			number = renderStyledRun(gutterStyle, numText)
 		}
 
 		var content string

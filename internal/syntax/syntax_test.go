@@ -388,6 +388,33 @@ func TestSetStyleAppliesToNextHighlight(t *testing.T) {
 	}
 }
 
+func TestHighlightLinesCoalescesEqualAdjacentStyles(t *testing.T) {
+	SetStyle("gruvbox")
+	t.Cleanup(func() { SetStyle("gruvbox") })
+	source := "func handler(w http.ResponseWriter, r *http.Request) {\n\tvalue := compute(1, \"text\") // comment\n}\n"
+	lines := HighlightLines("main.go", source)
+	src := strings.Split(source, "\n")
+	if len(lines) != len(src) {
+		t.Fatalf("row count %d != %d", len(lines), len(src))
+	}
+	for rowIndex, row := range lines {
+		var rebuilt strings.Builder
+		for segmentIndex, seg := range row {
+			if seg.Text == "" {
+				t.Fatalf("line %d segment %d is empty", rowIndex, segmentIndex)
+			}
+			rebuilt.WriteString(seg.Text)
+			if segmentIndex > 0 && sameSegmentStyle(row[segmentIndex-1], seg) {
+				t.Fatalf("line %d adjacent segments %d and %d share style %+v: %q + %q",
+					rowIndex, segmentIndex-1, segmentIndex, seg, row[segmentIndex-1].Text, seg.Text)
+			}
+		}
+		if rebuilt.String() != src[rowIndex] {
+			t.Fatalf("line %d mismatch: %q != %q", rowIndex, rebuilt.String(), src[rowIndex])
+		}
+	}
+}
+
 // BenchmarkHighlightLines measures a whole-file tokenize at the sizes that
 // decide whether the editor highlights synchronously or off the UI goroutine.
 func BenchmarkHighlightLines(b *testing.B) {

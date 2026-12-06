@@ -6,6 +6,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 
@@ -77,16 +78,74 @@ func (m Model) fuzzyPromptLabel() string {
 	return m.fuzzyPrompt
 }
 
+const fuzzyMaxVisibleRows = 12
+
+// fuzzyOverlayLayout holds the geometry shared by renderFuzzyOverlay and
+// fuzzyOverlayRowAt so mouse hit-testing stays aligned with the rendered box.
+type fuzzyOverlayLayout struct {
+	boxWidth, rowWidth   int
+	promptLine           string
+	selected, start, end int
+	boxLeft, boxTop      int
+	firstRowY            int
+}
+
+func (m Model) fuzzyOverlayLayout(placeWidth, placeHeight int) fuzzyOverlayLayout {
+	boxWidth := input.Clamp(placeWidth*8/10, 24, max(24, placeWidth-2))
+	rowWidth := max(1, boxWidth-2)
+	promptLabel := m.fuzzyPromptLabel()
+	promptLine := promptStyle.Render(promptLabel) + renderInputLine(m.fuzzyQuery, utf8.RuneCountInString(m.fuzzyQuery))
+	promptHeight := 1
+	if utf8.RuneCountInString(promptLabel)+utf8.RuneCountInString(m.fuzzyQuery)+1 > rowWidth {
+		rendered := modalStyle.Width(boxWidth + 2).Render(promptLine)
+		promptHeight = max(1, strings.Count(rendered, "\n")-1)
+	}
+	selected, start, end := listWindow(len(m.fuzzyMatches), m.fuzzyIndex, fuzzyMaxVisibleRows)
+	contentHeight := promptHeight + 1
+	if end > start {
+		contentHeight = promptHeight + 1 + (end - start)
+	}
+	boxHeight := contentHeight + 2
+	boxLeft := m.sidebarWidth() + 1 + max(0, placeWidth-(boxWidth+2))/2
+	boxTop := 2 + max(0, placeHeight-boxHeight)/2
+	return fuzzyOverlayLayout{
+		boxWidth:   boxWidth,
+		rowWidth:   rowWidth,
+		promptLine: promptLine,
+		selected:   selected,
+		start:      start,
+		end:        end,
+		boxLeft:    boxLeft,
+		boxTop:     boxTop,
+		firstRowY:  boxTop + 1 + promptHeight + 1,
+	}
+}
+
+// fuzzyOverlayRowAt maps a terminal cell (x, y) to the fuzzyMatches index drawn
+// there, or ok=false when the cell is outside the visible match rows.
+func (m Model) fuzzyOverlayRowAt(x, y int) (int, bool) {
+	if len(m.fuzzyMatches) == 0 {
+		return 0, false
+	}
+	layout := m.fuzzyOverlayLayout(m.mainPaneWidth()-4, m.bodyHeight()-2)
+	if x < layout.boxLeft+1 || x >= layout.boxLeft+1+layout.boxWidth {
+		return 0, false
+	}
+	row := y - layout.firstRowY
+	if row < 0 || layout.start+row >= layout.end {
+		return 0, false
+	}
+	return layout.start + row, true
+}
+
 // renderFuzzyOverlay draws the fuzzy file finder (Ctrl+P goto / Ctrl+U
 // uncommitted — fuzzyPrompt labels the source): query input on top, matches
 // beneath with the matched runes bold.
 func (m Model) renderFuzzyOverlay(width, height int) string {
-	const maxRows = 12
-	boxWidth := input.Clamp(width*8/10, 24, max(24, width-2))
-	rowWidth := max(1, boxWidth-2)
+	layout := m.fuzzyOverlayLayout(width, height)
 
 	var b strings.Builder
-	b.WriteString(promptStyle.Render(m.fuzzyPromptLabel()) + renderInputLine(m.fuzzyQuery, len([]rune(m.fuzzyQuery))) + "\n")
+	b.WriteString(layout.promptLine + "\n")
 
 	if len(m.fuzzyMatches) == 0 {
 		if m.corpusRebuilding && m.corpusBuiltAt.IsZero() {
@@ -96,19 +155,18 @@ func (m Model) renderFuzzyOverlay(width, height int) string {
 		}
 	}
 
-	selected, start, end := listWindow(len(m.fuzzyMatches), m.fuzzyIndex, maxRows)
 	searchText := m.fuzzySearchText()
-	for i := start; i < end; i++ {
+	for i := layout.start; i < layout.end; i++ {
 		match := m.fuzzyMatches[i]
 		cand := m.fuzzyCorpus[match.Index]
 		// Matched positions are computed here, only for the visible rows, rather
 		// than for every match during Filter.
 		positions := fuzzy.Positions(searchText, cand)
-		row := renderFuzzyRow(cand.Text, positions, rowWidth, i == selected)
+		row := renderFuzzyRow(cand.Text, positions, layout.rowWidth, i == layout.selected)
 		b.WriteString("\n" + row)
 	}
 
-	box := modalStyle.Width(boxWidth + 2).Render(b.String())
+	box := modalStyle.Width(layout.boxWidth + 2).Render(b.String())
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box,
 		lipgloss.WithWhitespaceStyle(whitespaceStyle))
 }
@@ -200,7 +258,7 @@ func renderPreviewRows(lines []string, hl [][]view.HighlightSegment, re *regexp.
 				})
 			}
 		}
-		num := gutterStyle.Render(pad(strconv.Itoa(i+1), gutterW) + " │ ")
+		num := renderStyledRun(gutterStyle, pad(strconv.Itoa(i+1), gutterW)+" │ ")
 		rows = append(rows, num+renderSearchLine(lines[i], segs, matches, nil, 0, 0, contentW, tabWidth))
 	}
 	return rows
@@ -217,16 +275,79 @@ func renderGrepInputRows(query string, cursor int, count string, innerW int) []s
 	return multiLineInput{text: query, cursor: cursor}.rows("grep ", "grep…", count, grepMaxInputRows, innerW)
 }
 
-// renderGrepOverlay draws the repo-wide content search: top ~60% is a
-// syntax-colored preview of the selected hit (match highlighted), bottom ~40%
-// is the query input plus the result list.
-func (m Model) renderGrepOverlay(width, height int) string {
-	boxWidth := input.Clamp(width*9/10, 40, max(40, width-2))
-	boxHeight := max(12, height-2)
+// grepOverlayLayout holds the geometry shared by renderGrepOverlay and
+// grepOverlayRowAt so mouse hit-testing stays aligned with the rendered box.
+type grepOverlayLayout struct {
+	boxWidth             int
+	innerW, innerH       int
+	previewH             int
+	inputRows            []string
+	selected, start, end int
+	boxLeft, boxTop      int
+	firstRowY            int
+}
+
+func (m Model) grepCountLabel() string {
+	switch {
+	case m.grep.loading:
+		return fmt.Sprintf("indexing %d/%d files…", len(m.grep.files), len(m.corpus))
+	case m.grep.resultsGen != m.grep.searchGen:
+		return "searching…"
+	default:
+		return fmt.Sprintf("%d results", len(m.grep.results))
+	}
+}
+
+func (m Model) grepOverlayLayout(placeWidth, placeHeight int) grepOverlayLayout {
+	boxWidth := input.Clamp(placeWidth*9/10, 40, max(40, placeWidth-2))
+	boxHeight := max(12, placeHeight-2)
 	innerW := max(1, boxWidth-2)
 	innerH := max(8, boxHeight-2)
 	previewH := innerH * 6 / 10
 	listH := innerH - previewH - 1 // one divider row
+	inputRows := renderGrepInputRows(m.grep.query, m.grep.cursor, m.grepCountLabel(), innerW)
+	selected, start, end := listWindow(len(m.grep.results), m.grep.index, listH-len(inputRows))
+	renderedBoxHeight := innerH + 2
+	boxLeft := m.sidebarWidth() + 1 + max(0, placeWidth-(boxWidth+2))/2
+	boxTop := 2 + max(0, placeHeight-renderedBoxHeight)/2
+	return grepOverlayLayout{
+		boxWidth:  boxWidth,
+		innerW:    innerW,
+		innerH:    innerH,
+		previewH:  previewH,
+		inputRows: inputRows,
+		selected:  selected,
+		start:     start,
+		end:       end,
+		boxLeft:   boxLeft,
+		boxTop:    boxTop,
+		firstRowY: boxTop + 1 + previewH + 1 + len(inputRows),
+	}
+}
+
+// grepOverlayRowAt maps a terminal cell (x, y) to the m.grep.results index
+// drawn there, or ok=false when the cell is outside the visible result rows.
+func (m Model) grepOverlayRowAt(x, y int) (int, bool) {
+	if len(m.grep.results) == 0 {
+		return 0, false
+	}
+	layout := m.grepOverlayLayout(m.mainPaneWidth()-4, m.bodyHeight()-2)
+	if x < layout.boxLeft+1 || x >= layout.boxLeft+1+layout.boxWidth {
+		return 0, false
+	}
+	row := y - layout.firstRowY
+	if row < 0 || layout.start+row >= layout.end {
+		return 0, false
+	}
+	return layout.start + row, true
+}
+
+// renderGrepOverlay draws the repo-wide content search: top ~60% is a
+// syntax-colored preview of the selected hit (match highlighted), bottom ~40%
+// is the query input plus the result list.
+func (m Model) renderGrepOverlay(width, height int) string {
+	layout := m.grepOverlayLayout(width, height)
+	innerW, innerH, previewH := layout.innerW, layout.innerH, layout.previewH
 
 	blank := baseStyle.Render(strings.Repeat(" ", innerW))
 	rows := make([]string, 0, innerH)
@@ -262,25 +383,16 @@ func (m Model) renderGrepOverlay(width, height int) string {
 	rows = append(rows, overlayHintStyle.Render(strings.Repeat("─", innerW)))
 
 	// --- bottom: query input + result rows ---
-	count := fmt.Sprintf("%d results", len(m.grep.results))
-	switch {
-	case m.grep.loading:
-		count = fmt.Sprintf("indexing %d/%d files…", len(m.grep.files), len(m.corpus))
-	case m.grep.resultsGen != m.grep.searchGen:
-		count = "searching…"
-	}
-	inputRows := renderGrepInputRows(m.grep.query, m.grep.cursor, count, innerW)
-	rows = append(rows, inputRows...)
+	rows = append(rows, layout.inputRows...)
 
-	selected, start, end := listWindow(len(m.grep.results), m.grep.index, listH-len(inputRows))
-	for i := start; i < end; i++ {
+	for i := layout.start; i < layout.end; i++ {
 		h := m.grep.results[i]
 		dir := path.Dir(h.rel)
 		if dir == "." {
 			dir = ""
 		}
 		name := fmt.Sprintf("%s:%d", path.Base(h.rel), h.line+1)
-		if i == selected {
+		if i == layout.selected {
 			rows = append(rows, selectedEntryStyle.Render(padTo(truncateRunes(" "+name+"  "+dir, innerW), innerW)))
 			continue
 		}
@@ -294,7 +406,7 @@ func (m Model) renderGrepOverlay(width, height int) string {
 		rows = append(rows, blank)
 	}
 
-	box := modalStyle.Width(boxWidth + 2).Render(strings.Join(rows[:innerH], "\n"))
+	box := modalStyle.Width(layout.boxWidth + 2).Render(strings.Join(rows[:innerH], "\n"))
 	return lipgloss.Place(width, height, lipgloss.Center, lipgloss.Center, box,
 		lipgloss.WithWhitespaceStyle(whitespaceStyle))
 }

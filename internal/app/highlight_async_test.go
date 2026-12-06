@@ -369,6 +369,157 @@ func TestCarriedRowsAlwaysSpellTheirLine(t *testing.T) {
 	}
 }
 
+// hugeGoSource is Go source past twoStageHighlightThresholdBytes (64 KB), so
+// opening near the top triggers Stage 1 viewport-prefix highlighting followed
+// by Stage 2 full-file highlighting.
+func hugeGoSource(seed int) string {
+	var builder strings.Builder
+	builder.WriteString("package main\n\n/* multi-line\nblock comment */\n")
+	for index := 0; builder.Len() <= twoStageHighlightThresholdBytes+32<<10; index++ {
+		fmt.Fprintf(&builder, "func helper%d_%d(value int) string { return \"text\" } // note %d\n", seed, index, index)
+	}
+	return builder.String()
+}
+
+func TestHugeFileTwoStageHighlightsViewportFirst(t *testing.T) {
+	var sizes []int
+	original := tokenizeHighlights
+	tokenizeHighlights = func(fileName, content string) [][]view.HighlightSegment {
+		sizes = append(sizes, len(content))
+		return syntax.HighlightLines(fileName, content)
+	}
+	t.Cleanup(func() { tokenizeHighlights = original })
+
+	source := hugeGoSource(1)
+	m, root := newTestModel(t, nil)
+	must(t, os.WriteFile(filepath.Join(root, "huge.go"), []byte(source), 0o644))
+	m = m.openFileAt("huge.go")
+
+	if m.highlightDue == nil || !m.highlightDue.partial {
+		t.Fatalf("expected Stage 1 partial request for %d-byte file", len(source))
+	}
+	m, stage1Cmd := highlightJobs(t, m)
+	stage1Msgs := execCmds(stage1Cmd)
+	if len(stage1Msgs) != 1 {
+		t.Fatalf("expected 1 Stage 1 message, got %d", len(stage1Msgs))
+	}
+	next, stage2Cmd := m.Update(stage1Msgs[0])
+	m = next.(Model)
+
+	if len(sizes) != 1 || sizes[0] >= len(source)/2 {
+		t.Fatalf("Stage 1 should tokenize a small prefix, got sizes=%v of %d", sizes, len(source))
+	}
+	if !m.hlRowsPending {
+		t.Fatal("hlRowsPending must stay true until Stage 2 lands")
+	}
+	if nonNilRows(m.hlLines[:60]) < 50 {
+		t.Fatalf("Stage 1 must color visible viewport rows, got %d of 60", nonNilRows(m.hlLines[:60]))
+	}
+	if nonNilRows(m.hlLines[len(m.hlLines)-50:]) != 0 {
+		t.Fatal("tail rows should still be plain before Stage 2")
+	}
+	if _, cached := m.highlightResults.get(m.highlightKeyFor(m.hlHash)); cached {
+		t.Fatal("partial Stage 1 rows must not be cached")
+	}
+	if stage2Cmd == nil || !m.highlightRunning {
+		t.Fatal("Stage 2 must start immediately after Stage 1 lands")
+	}
+	assertRowsSpellTheirLines(t, m.hlLines, m.edit.lines)
+
+	// Stage 1 prefix rows must match full-file highlighting identically (including block comment).
+	wantFull := syntax.HighlightLines("huge.go", source)
+	for rowIndex := range 60 {
+		if len(m.hlLines[rowIndex]) != len(wantFull[rowIndex]) {
+			t.Fatalf("row %d segment count mismatch: stage1=%d full=%d", rowIndex, len(m.hlLines[rowIndex]), len(wantFull[rowIndex]))
+		}
+		for segIndex := range wantFull[rowIndex] {
+			if m.hlLines[rowIndex][segIndex] != wantFull[rowIndex][segIndex] {
+				t.Fatalf("row %d seg %d mismatch: %+v != %+v", rowIndex, segIndex, m.hlLines[rowIndex][segIndex], wantFull[rowIndex][segIndex])
+			}
+		}
+	}
+
+	m = landHighlights(t, m, stage2Cmd)
+	if len(sizes) != 2 || sizes[1] != len(source) {
+		t.Fatalf("Stage 2 must tokenize full content, got sizes=%v of %d", sizes, len(source))
+	}
+	if m.hlRowsPending || m.highlightRunning {
+		t.Fatalf("Stage 2 should finish highlighting: pending=%v running=%v", m.hlRowsPending, m.highlightRunning)
+	}
+	if nonNilRows(m.hlLines) < len(m.edit.lines)-2 {
+		t.Fatalf("full file should be colored after Stage 2: %d of %d", nonNilRows(m.hlLines), len(m.edit.lines))
+	}
+	if _, cached := m.highlightResults.get(m.highlightKeyFor(m.hlHash)); !cached {
+		t.Fatal("Stage 2 full result must be cached")
+	}
+	assertRowsSpellTheirLines(t, m.hlLines, m.edit.lines)
+}
+
+func TestHugeFileTwoStageSkipsStage2OnThemeSwitch(t *testing.T) {
+	calls := countTokenizes(t)
+	source := hugeGoSource(2)
+	m, root := newTestModel(t, nil)
+	must(t, os.WriteFile(filepath.Join(root, "huge.go"), []byte(source), 0o644))
+	m = m.openFileAt("huge.go")
+	m, stage1Cmd := highlightJobs(t, m)
+
+	// Theme switch cancels the running Stage 1 and queues a fresh request.
+	m = m.invalidateHighlightCaches()
+	m.highlightDue = nil // clear the new style's request to isolate stale Stage 1 behavior
+	stage1Msg := execCmds(stage1Cmd)[0]
+	next, followUp := m.Update(stage1Msg)
+	m = next.(Model)
+	if followUp != nil || m.highlightRunning || m.highlightDue != nil {
+		t.Fatalf("stale Stage 1 must not launch Stage 2: followUp=%v running=%v due=%v", followUp != nil, m.highlightRunning, m.highlightDue != nil)
+	}
+	if *calls != 1 {
+		t.Fatalf("expected only Stage 1 call, got %d", *calls)
+	}
+}
+
+func TestHugeFileTwoStageMergesEditsDuringStage1(t *testing.T) {
+	source := hugeGoSource(3)
+	m, root := newTestModel(t, nil)
+	must(t, os.WriteFile(filepath.Join(root, "huge.go"), []byte(source), 0o644))
+	m = m.openFileAt("huge.go")
+	m, stage1Cmd := highlightJobs(t, m)
+
+	m.edit.cy, m.edit.cx = 4, 0
+	m = key(m, typeRune('x'))
+	stage1Msg := execCmds(stage1Cmd)[0]
+	next, stage2Cmd := m.Update(stage1Msg)
+	m = next.(Model)
+	assertRowsSpellTheirLines(t, m.hlLines, m.edit.lines)
+	if m.hlLines[4] != nil || m.hlLines[5] == nil || !m.hlRowsPending {
+		t.Fatalf("edited line stays plain while untouched visible lines color: row4=%v row5=%v pending=%v",
+			m.hlLines[4] != nil, m.hlLines[5] != nil, m.hlRowsPending)
+	}
+	m = landHighlights(t, m, stage2Cmd)
+	assertRowsSpellTheirLines(t, m.hlLines, m.edit.lines)
+}
+
+func TestHugeFileBottomScrollSkipsTwoStage(t *testing.T) {
+	calls := countTokenizes(t)
+	source := hugeGoSource(4)
+	m, root := newTestModel(t, nil)
+	must(t, os.WriteFile(filepath.Join(root, "huge.go"), []byte(source), 0o644))
+	m = m.openFileAt("huge.go")
+	// Simulate opening/refreshing when scrolled near the bottom (>50% into file).
+	m.hlPath = ""
+	m.highlightDue = nil
+	m.fileScrollY = len(m.edit.lines) - 10
+	m.edit.cy = len(m.edit.lines) - 5
+	m = m.refreshFileHighlights()
+	if m.highlightDue == nil || m.highlightDue.partial {
+		t.Fatalf("bottom-scrolled huge file should use single-pass full highlight")
+	}
+	m, cmd := highlightJobs(t, m)
+	m = landHighlights(t, m, cmd)
+	if *calls != 1 {
+		t.Fatalf("expected 1 single-pass call, got %d", *calls)
+	}
+}
+
 // BenchmarkSaveRescanOnTheUI is what a save's rescan of a ~128 KB Go file
 // costs the UI goroutine: the background path (carry the rows, queue the
 // job) against tokenizing there, as every save did before.

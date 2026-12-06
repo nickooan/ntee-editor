@@ -128,10 +128,14 @@ const wheelScrollLines = 3
 // release with no press of ours behind them — is intentionally ignored so a
 // trackpad swipe never moves the cursor or types anything.
 func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
-	// Only the top overlay takes the mouse: the op overlay when nothing is
-	// over it, and no clicks through a dialog (the quit question) above it.
+	// Only the top overlay takes the mouse: fuzzy, grep, and op overlays when
+	// nothing is over them, and no clicks through a dialog above them.
 	switch m.topOverlay() {
 	case overlayNone:
+	case overlayFuzzy:
+		return m.handleFuzzyMouse(msg)
+	case overlayGrep:
+		return m.handleGrepMouse(msg)
 	case overlayOpCommands:
 		return m.handleOpMouse(msg)
 	default:
@@ -239,6 +243,58 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			return m.wheelScroll(-1), nil
 		case tea.MouseWheelDown:
 			return m.wheelScroll(1), nil
+		}
+	}
+	return m, nil
+}
+
+// handleFuzzyMouse gives the fuzzy overlay (Ctrl+P / Ctrl+U / Ctrl+W / review
+// finder) left-click jump on visible rows and mouse-wheel list scrolling.
+func (m Model) handleFuzzyMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	m.drag = mouseDrag{}
+	switch msg := msg.(type) {
+	case tea.MouseClickMsg:
+		mo := msg.Mouse()
+		if mo.Button != tea.MouseLeft {
+			return m, nil
+		}
+		if idx, ok := m.fuzzyOverlayRowAt(mo.X, mo.Y); ok {
+			m.fuzzyIndex = idx
+			return m.confirmFuzzySelection()
+		}
+	case tea.MouseWheelMsg:
+		switch msg.Mouse().Button {
+		case tea.MouseWheelUp:
+			m.fuzzyIndex = max(0, m.fuzzyIndex-1)
+		case tea.MouseWheelDown:
+			m.fuzzyIndex = min(max(0, len(m.fuzzyMatches)-1), m.fuzzyIndex+1)
+		}
+	}
+	return m, nil
+}
+
+// handleGrepMouse gives the Ctrl+G overlay left-click jump on visible result
+// rows (landing on the matched line and column) and mouse-wheel scrolling.
+func (m Model) handleGrepMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
+	m.drag = mouseDrag{}
+	switch msg := msg.(type) {
+	case tea.MouseClickMsg:
+		mo := msg.Mouse()
+		if mo.Button != tea.MouseLeft {
+			return m, nil
+		}
+		if idx, ok := m.grepOverlayRowAt(mo.X, mo.Y); ok {
+			m.grep.index = idx
+			return m.confirmGrepSelection(), nil
+		}
+	case tea.MouseWheelMsg:
+		switch msg.Mouse().Button {
+		case tea.MouseWheelUp:
+			m.grep.index = max(0, m.grep.index-1)
+			return m.refreshGrepPreview()
+		case tea.MouseWheelDown:
+			m.grep.index = min(max(0, len(m.grep.results)-1), m.grep.index+1)
+			return m.refreshGrepPreview()
 		}
 	}
 	return m, nil

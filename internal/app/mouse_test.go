@@ -838,3 +838,138 @@ func TestTypingOverADragSelectionKeepsHighlightRowsAligned(t *testing.T) {
 		t.Fatalf("backspace over a drag removed only the selection: %q", got)
 	}
 }
+
+// findMainPaneCell returns the terminal (x, y) of the first occurrence of
+// needle inside the main pane of m.View().Content (stripping ANSI codes).
+func findMainPaneCell(t *testing.T, m Model, needle string) (int, int) {
+	t.Helper()
+	plain := ansi.Strip(m.View().Content)
+	lines := strings.Split(plain, "\n")
+	mainLeft := m.sidebarWidth() + 1
+	for y, line := range lines {
+		runes := []rune(line)
+		if len(runes) <= mainLeft {
+			continue
+		}
+		tail := string(runes[mainLeft:])
+		if idx := strings.Index(tail, needle); idx >= 0 {
+			x := mainLeft + len([]rune(tail[:idx]))
+			return x, y
+		}
+	}
+	t.Fatalf("could not find %q in main pane:\n%s", needle, plain)
+	return 0, 0
+}
+
+func TestFuzzyOverlayClickOpensFileDrillsDirAndScrolls(t *testing.T) {
+	for _, size := range [][2]int{{100, 30}, {101, 31}, {113, 35}} {
+		m, _ := newTestModel(t, nil)
+		m.width, m.height = size[0], size[1]
+		m = m.openFileAt("main.go")
+		m.edit.cy = 2
+
+		// Open Ctrl+P and click lib/util.ts by locating its rendered cell.
+		m = key(m, ctrlKey('p'))
+		if !m.fuzzyOpen {
+			t.Fatal("Ctrl+P must open fuzzy overlay")
+		}
+		// Clicking outside the box and on the prompt row must do nothing.
+		outside := click(m, m.sidebarWidth()+1, 2)
+		if !outside.fuzzyOpen {
+			t.Fatalf("size %v: clicking outside fuzzy box closed it", size)
+		}
+		promptX, promptY := findMainPaneCell(t, m, "goto ")
+		onPrompt := click(m, promptX, promptY)
+		if !onPrompt.fuzzyOpen {
+			t.Fatalf("size %v: clicking fuzzy prompt row closed it", size)
+		}
+
+		// Wheel down/up scrolls fuzzyIndex without moving edit.cy.
+		m = wheel(m, tea.MouseWheelDown)
+		if m.fuzzyIndex != 1 || m.edit.cy != 2 {
+			t.Fatalf("size %v: wheel down got fuzzyIndex=%d edit.cy=%d, want 1 and 2", size, m.fuzzyIndex, m.edit.cy)
+		}
+		m = wheel(m, tea.MouseWheelUp)
+		if m.fuzzyIndex != 0 {
+			t.Fatalf("size %v: wheel up got fuzzyIndex=%d, want 0", size, m.fuzzyIndex)
+		}
+
+		// Click lib/ directory row: drills down inside the finder.
+		dirX, dirY := findMainPaneCell(t, m, " lib/ ")
+		m = click(m, dirX, dirY)
+		if !m.fuzzyOpen || m.fuzzyQuery != "lib/" {
+			t.Fatalf("size %v: clicking dir row got open=%v query=%q, want open=true query=%q", size, m.fuzzyOpen, m.fuzzyQuery, "lib/")
+		}
+
+		// Click lib/util.ts with a #L2 anchor: opens file on line 2 (0-based 1).
+		m = runes(m, "#L2")
+		fileX, fileY := findMainPaneCell(t, m, "lib/util.ts")
+		m = click(m, fileX, fileY)
+		if m.fuzzyOpen || m.openRel != "lib/util.ts" || m.mode != modeEdit || m.edit.cy != 1 {
+			t.Fatalf("size %v: clicking file row got open=%v rel=%q mode=%v cy=%d", size, m.fuzzyOpen, m.openRel, m.mode, m.edit.cy)
+		}
+	}
+}
+
+func TestUncommittedOverlayClickOpensFile(t *testing.T) {
+	m := uncommittedFixture(t)
+	m.width, m.height = 101, 31
+	m = key(m, ctrlKey('u'))
+	if !m.fuzzyOpen || m.fuzzyPrompt != fuzzyPromptUncommitted {
+		t.Fatalf("Ctrl+U must open uncommitted overlay: open=%v prompt=%q", m.fuzzyOpen, m.fuzzyPrompt)
+	}
+	x, y := findMainPaneCell(t, m, "lib/util.ts")
+	m = click(m, x, y)
+	if m.fuzzyOpen || m.openRel != "lib/util.ts" || m.mode != modeEdit {
+		t.Fatalf("clicking uncommitted row got open=%v rel=%q mode=%v", m.fuzzyOpen, m.openRel, m.mode)
+	}
+}
+
+func TestGrepOverlayClickOpensFileAtMatchColumnAndScrolls(t *testing.T) {
+	for _, size := range [][2]int{{100, 30}, {101, 31}, {113, 35}} {
+		m, root := newTestModel(t, nil)
+		m.width, m.height = size[0], size[1]
+		targetLine := "const msg = \"héllo\" + findMeToken + \" tail\""
+		must(t, os.WriteFile(filepath.Join(root, "lib", "target.ts"), []byte("line0\n"+targetLine+"\n"), 0o644))
+		must(t, os.WriteFile(filepath.Join(root, "lib", "other.ts"), []byte("other findMeToken here\n"), 0o644))
+		m.corpus = append(m.corpus, "lib/other.ts", "lib/target.ts")
+
+		m = key(m, ctrlKey('g'))
+		m = grepLoad(t, m)
+		m = runes(m, "findMeToken")
+		m = grepSettle(t, m)
+		if len(m.grep.results) < 2 {
+			t.Fatalf("size %v: expected >= 2 grep hits, got %+v", size, m.grep.results)
+		}
+
+		// Clicking outside the result list (on preview or border) must do nothing.
+		outside := click(m, m.sidebarWidth()+1, 2)
+		if !outside.grep.open {
+			t.Fatalf("size %v: clicking outside grep box closed it", size)
+		}
+		previewX, previewY := findMainPaneCell(t, m, "│")
+		onPreview := click(m, previewX, previewY)
+		if !onPreview.grep.open {
+			t.Fatalf("size %v: clicking grep preview closed it", size)
+		}
+
+		// Wheel down/up scrolls grep.index.
+		m = wheel(m, tea.MouseWheelDown)
+		if m.grep.index != 1 {
+			t.Fatalf("size %v: wheel down got grep.index=%d, want 1", size, m.grep.index)
+		}
+		m = wheel(m, tea.MouseWheelUp)
+		if m.grep.index != 0 {
+			t.Fatalf("size %v: wheel up got grep.index=%d, want 0", size, m.grep.index)
+		}
+
+		// Click target.ts:2 result row directly from its rendered cell.
+		rowX, rowY := findMainPaneCell(t, m, "target.ts:2")
+		m = click(m, rowX, rowY)
+		wantCol := len([]rune("const msg = \"héllo\" + "))
+		if m.grep.open || m.openRel != "lib/target.ts" || m.mode != modeEdit || m.edit.cy != 1 || m.edit.cx != wantCol {
+			t.Fatalf("size %v: grep click got open=%v rel=%q mode=%v pos=(%d,%d), want (1,%d)",
+				size, m.grep.open, m.openRel, m.mode, m.edit.cy, m.edit.cx, wantCol)
+		}
+	}
+}

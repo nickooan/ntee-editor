@@ -1,7 +1,6 @@
 package app
 
 import (
-	"cmp"
 	"context"
 	"sync"
 
@@ -14,36 +13,16 @@ import (
 const maxRexSessionTargets = 256
 
 // RexSessionTargets stores each pending edit session's registered Rex agent
-// target and the editor's most recently inspected Rex window (tab) ID so both
-// socket goroutines (ExternalReceiver) and the Bubble Tea UI (Model) share the
-// same live state across value copies of Model.
+// target so both socket goroutines (ExternalReceiver) and the Bubble Tea UI
+// (Model) share the same live state across value copies of Model.
 type RexSessionTargets struct {
-	mu           sync.Mutex
-	targets      map[string]rexterm.Location
-	editorWindow string
+	mu      sync.Mutex
+	targets map[string]rexterm.Location
 }
 
 // NewRexSessionTargets creates an empty shared Rex target registry.
 func NewRexSessionTargets() *RexSessionTargets {
 	return &RexSessionTargets{targets: map[string]rexterm.Location{}}
-}
-
-func (store *RexSessionTargets) SetEditorWindow(windowID string) {
-	if store == nil || windowID == "" {
-		return
-	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	store.editorWindow = windowID
-}
-
-func (store *RexSessionTargets) EditorWindow() string {
-	if store == nil {
-		return ""
-	}
-	store.mu.Lock()
-	defer store.mu.Unlock()
-	return store.editorWindow
 }
 
 func (store *RexSessionTargets) Set(session string, target rexterm.Location) {
@@ -124,15 +103,11 @@ func (r *ExternalReceiver) WithRex(env rexterm.Environment, targets *RexSessionT
 	return r
 }
 
-func resolveRexTargetFromWire(env rexterm.Environment, raw *extmsg.RexTarget) (rexterm.Location, bool) {
-	if !env.Detected || raw == nil {
+func resolveRexTargetFromWire(env rexterm.Environment, agent *extmsg.RexAgent) (rexterm.Location, bool) {
+	if !env.Detected || agent == nil {
 		return rexterm.Location{}, false
 	}
-	resolved, err := env.ResolveTarget(rexterm.Location{
-		Server:  raw.Server,
-		Session: raw.Session,
-		Block:   raw.Block,
-	})
+	resolved, err := env.ResolveTarget(rexterm.Location{Server: agent.Server, Block: agent.Block})
 	if err != nil {
 		return rexterm.Location{}, false
 	}
@@ -162,34 +137,13 @@ func (m Model) activeReviewRexTarget() (rexterm.Location, bool) {
 	return m.rexTargetForSession(source.kind, source.session)
 }
 
-func (m Model) editorRexLocation() rexterm.Location {
-	location := m.rexEnv.Location
-	location.Window = cmp.Or(m.rexTargets.EditorWindow(), location.Window)
-	return location
-}
-
-func (r *ExternalReceiver) refreshEditorRexWindow() {
-	if !r.rexEnv.Detected || r.rexEnv.Location.Window != "" {
-		return
-	}
-	if info, err := r.rexEnv.InspectBlock(context.Background(), r.rexEnv.Location); err == nil && info.WindowID != "" {
-		r.rexTargets.SetEditorWindow(info.WindowID)
-	}
-}
-
-func (m Model) rexReplySuffix(agentTarget *rexterm.Location, includeIdentity, includeJump bool) string {
+// rexFocusEditorSuffix asks ntee --mcp to jump the user to the editor's tab:
+// only when both sides run in Rex and the agent registered its tab.
+func (m Model) rexFocusEditorSuffix(agentTarget *rexterm.Location) string {
 	if !m.rexEnv.Detected || agentTarget == nil {
 		return ""
 	}
-	editor := m.editorRexLocation()
-	suffix := ""
-	if includeIdentity {
-		suffix = extmsg.WithRexEditorIdentity(suffix, editor.Session, editor.Block)
-	}
-	if includeJump {
-		suffix = extmsg.WithRexJumpToEditor(suffix, rexterm.FocusCommand(editor, agentTarget.Session))
-	}
-	return suffix
+	return extmsg.WithRexFocusEditor("", m.rexEnv.Location.Block)
 }
 
 func (m Model) jumpToRexTargetCmd(target rexterm.Location) tea.Cmd {
@@ -202,28 +156,22 @@ func (m Model) jumpToRexTargetCmd(target rexterm.Location) tea.Cmd {
 	}
 }
 
-func jumpBackToAgentChoice(summary string) choiceOverlay {
-	body := []overlayLine{}
-	if summary != "" {
-		body = append(body, overlayLine{text: summary, style: overlayLineStrong})
-	}
-	body = append(body, overlayLine{text: "switches focus to the agent's Rex tab", style: overlayLineDim})
-	return choiceOverlay{
-		kind:    choiceJumpBackToAgent,
-		title:   "Session ended — jump back to agent?",
-		body:    body,
-		choices: []string{"Yes", "No"},
-	}
-}
-
-// askJumpBackToAgent opens the modal Yes/No confirmation box after a session
-// ends, only when Rex is active and no other modal overlay is already open.
-func (m Model) askJumpBackToAgent(target rexterm.Location, summary string) Model {
-	if !m.rexEnv.Detected || m.choice.open() {
+// queueJumpBackToAgent marks the agent's tab to jump to once the current
+// update finishes; withRexJumpBack turns it into the focus command.
+func (m Model) queueJumpBackToAgent(target rexterm.Location) Model {
+	if !m.rexEnv.Detected {
 		return m
 	}
 	copied := target
 	m.rexJumpPending = &copied
-	m.choice = jumpBackToAgentChoice(summary)
 	return m
+}
+
+func withRexJumpBack(m *Model, cmd tea.Cmd) (tea.Cmd, bool) {
+	if m.rexJumpPending == nil {
+		return cmd, false
+	}
+	target := *m.rexJumpPending
+	m.rexJumpPending = nil
+	return tea.Batch(cmd, m.jumpToRexTargetCmd(target)), true
 }

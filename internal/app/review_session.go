@@ -316,7 +316,7 @@ func (m Model) quitReviewSession() (Model, tea.Cmd) {
 	m = m.exitReview()
 	m.notice = "review session " + id + " ended"
 	if rexTarget != nil {
-		m = m.askJumpBackToAgent(*rexTarget, "review session "+id+" ended")
+		m = m.queueJumpBackToAgent(*rexTarget)
 	}
 	return m, save
 }

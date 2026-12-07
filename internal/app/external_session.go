@@ -98,9 +98,9 @@ func (m Model) handleSessionMessage(msg externalMessageMsg) (tea.Model, tea.Cmd)
 		}
 		rexSuffix := ""
 		if m.session.rexTarget == nil {
-			if target, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexTarget); ok {
+			if target, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexAgent); ok {
 				m.session.rexTarget = &target
-				rexSuffix = m.rexReplySuffix(m.session.rexTarget, true, true)
+				rexSuffix = m.rexFocusEditorSuffix(m.session.rexTarget)
 			}
 		}
 		if m.session.kind == extmsg.SessionReview {
@@ -129,7 +129,7 @@ func (m Model) handleSessionMessage(msg externalMessageMsg) (tea.Model, tea.Cmd)
 		m.notice = "rm cancelled"
 	}
 	var rexTarget *rexterm.Location
-	if resolved, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexTarget); ok {
+	if resolved, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexAgent); ok {
 		rexTarget = &resolved
 	}
 	m.session = externalSession{id: id, kind: msg.sessionKind, steps: []pendingExternal{pending}, base: pending.base, rexTarget: rexTarget}
@@ -141,7 +141,7 @@ func (m Model) handleSessionMessage(msg externalMessageMsg) (tea.Model, tea.Cmd)
 	}
 	m.external.pending = &pending
 	m.choice = m.sessionChoice(pending)
-	rexSuffix := m.rexReplySuffix(m.session.rexTarget, true, true)
+	rexSuffix := m.rexFocusEditorSuffix(m.session.rexTarget)
 	if m.session.kind == extmsg.SessionReview {
 		sendExternalReply(msg.reply, "file 1 queued — waiting for the user to start the review session"+rexSuffix)
 		return m, tea.Batch(cmds...)
@@ -155,7 +155,7 @@ func (m Model) handleSessionMessage(msg externalMessageMsg) (tea.Model, tea.Cmd)
 func (m Model) autoStartSession(pending pendingExternal, reply chan<- string, cmds []tea.Cmd) (Model, tea.Cmd) {
 	m, start := m.resolveSessionStart(pending, true)
 	banner, _ := sessionKindBanner(pending.sessionKind, cmp.Or(pending.base, store.ExternalDefaultBase))
-	rexSuffix := m.rexReplySuffix(m.session.rexTarget, true, true)
+	rexSuffix := m.rexFocusEditorSuffix(m.session.rexTarget)
 	if pending.sessionKind == extmsg.SessionReview {
 		m.notice = "▶ " + banner + " " + pending.session + " started — Esc quits"
 		sendExternalReply(reply, "file 1 queued — the review session started at once (the user lets sessions start without asking)"+rexSuffix)
@@ -329,7 +329,7 @@ func (m Model) handleSessionStepKey(key string) (Model, tea.Cmd, bool) {
 		m = m.endSession("was closed by the user", false)
 		m.notice = "session " + id + " ended"
 		if rexTarget != nil {
-			m = m.askJumpBackToAgent(*rexTarget, "session "+id+" ended")
+			m = m.queueJumpBackToAgent(*rexTarget)
 		}
 		return m, nil, true
 	case "up", "down", "left", "right", "pgup", "pgdown", "home", "end", "shift+up", "shift+down":
@@ -374,7 +374,7 @@ func (m Model) finishSession() Model {
 	m = m.endSession("was finished — the user went through all "+strconv.Itoa(steps)+" steps", true)
 	m.notice = "session " + id + " finished"
 	if rexTarget != nil {
-		m = m.askJumpBackToAgent(*rexTarget, "session "+id+" finished")
+		m = m.queueJumpBackToAgent(*rexTarget)
 	}
 	return m
 }
@@ -418,9 +418,8 @@ func (m Model) completeSession(id string, reply chan<- string) (Model, tea.Cmd) 
 		return m, nil
 	}
 	m.session.complete = true
-	rexSuffix := m.rexReplySuffix(m.session.rexTarget, false, true)
 	if m.session.kind == extmsg.SessionReview {
-		complete := "session " + id + " complete — the user is reviewing " + strconv.Itoa(reviewFileCount(m.session.reviews)) + " files" + rexSuffix
+		complete := "session " + id + " complete — the user is reviewing " + strconv.Itoa(reviewFileCount(m.session.reviews)) + " files"
 		sendExternalReply(reply, extmsg.WithUnreadComments(complete, store.QueuedReviewThreads(m.session.threads), extmsg.SessionReview, id))
 		if !m.session.started {
 			return m, nil
@@ -428,7 +427,7 @@ func (m Model) completeSession(id string, reply chan<- string) (Model, tea.Cmd) 
 		m.notice = "the agent finished sending files"
 		return m.saveReviewSession(store.ExternalReviewed, "the agent ended the session")
 	}
-	sendExternalReply(reply, "session "+id+" complete — it ends after step "+strconv.Itoa(len(m.session.steps))+rexSuffix)
+	sendExternalReply(reply, "session "+id+" complete — it ends after step "+strconv.Itoa(len(m.session.steps)))
 	if m.session.started && m.session.current >= len(m.session.steps) {
 		return m.finishSession(), nil // the user is already past the last step
 	}

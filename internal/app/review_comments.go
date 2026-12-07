@@ -410,6 +410,12 @@ func (m Model) receiveCommentReply(msg externalMessageMsg) (tea.Model, tea.Cmd) 
 	m, save := m.withThreads(source, threads)
 	where := thread.Rel + " " + threadLinesLabel(thread)
 	reply := "reply added to comment " + id + " — the user sees it beside " + where
+	switch {
+	case backToAgent:
+		reply += " · with a Back-to-agent link to your Rex tab"
+	case msg.backToAgent:
+		reply += " · no Back-to-agent link: the editor or this session is not in Rex — tell the user to switch to your terminal"
+	}
 	sendExternalReply(msg.reply, extmsg.WithUnreadComments(reply, store.QueuedReviewThreads(m.threadsOf(source)), source.kind, source.session))
 
 	onScreen, _ := m.reviewThreadSource()

@@ -1065,6 +1065,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	changed = changed || hookChanged
 	cmd, hookChanged = withInspectConnectionsTick(&next, cmd)
 	changed = changed || hookChanged
+	cmd, hookChanged = withRexJumpBack(&next, cmd)
+	changed = changed || hookChanged
 	if !changed {
 		return rawModel, cmd
 	}

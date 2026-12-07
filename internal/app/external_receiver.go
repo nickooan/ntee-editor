@@ -37,7 +37,7 @@ type externalMessageMsg struct {
 	// agent is the sending agent's id (--agent=), "" when unnamed.
 	agent string
 	// rexTarget and backToAgent carry optional Rex tab-jump metadata.
-	rexTarget   *extmsg.RexTarget
+	rexAgent    *extmsg.RexAgent
 	backToAgent bool
 }
 
@@ -121,22 +121,16 @@ func (r *ExternalReceiver) Handle(text string) string {
 	if err != nil {
 		return extmsg.ErrorReply("cannot read the external-message settings: " + err.Error())
 	}
-	message, parseErr := extmsg.Parse(text)
-	if parseErr == nil && message.Command == extmsg.CommandInfo {
-		return extmsg.InfoReply(r.rexEnv.Detected, settings.Enabled, r.rexEnv.Location)
-	}
 	if !settings.Enabled {
 		return extmsg.ErrorReply("external messages are disabled — enable them in ntee under Ctrl+T › external")
 	}
-	if parseErr != nil {
-		return extmsg.ErrorReply(parseErr.Error())
+	message, err := extmsg.Parse(text)
+	if err != nil {
+		return extmsg.ErrorReply(err.Error())
 	}
 	// The request that makes an edit session the user's — the last check,
 	// or an older session's last end — goes on to the UI.
 	isEditEnd := message.SessionKind == extmsg.SessionEdit && (message.Command == extmsg.CommandEnd || message.Command == extmsg.CommandCheck)
-	if r.rexEnv.Detected && (message.RexTarget != nil || isEditEnd || message.Command == extmsg.CommandEnd) {
-		r.refreshEditorRexWindow()
-	}
 	isRead := message.Command == extmsg.CommandRead || message.Command == extmsg.CommandStaged
 	if message.SessionKind == extmsg.SessionEdit || isRead {
 		if r.agentEdits == nil {
@@ -150,6 +144,9 @@ func (r *ExternalReceiver) Handle(text string) string {
 			record, allEnded, err := r.agentEdits.MarkAgentEnded(message.Session, message.Agent)
 			if err != nil {
 				return extmsg.ErrorReply(err.Error())
+			}
+			if target, ok := resolveRexTargetFromWire(r.rexEnv, message.RexAgent); ok {
+				r.rexTargets.Set(message.Session, target)
 			}
 			if !allEnded {
 				// Other agents still edit: this one's part is done, and the
@@ -238,7 +235,7 @@ func (r *ExternalReceiver) Handle(text string) string {
 		reply:            reply,
 		sessionAutoStart: settings.SessionAutoStart,
 		agent:            message.Agent,
-		rexTarget:        message.RexTarget,
+		rexAgent:         message.RexAgent,
 		backToAgent:      message.BackToAgent,
 	}
 	if isEditEnd {

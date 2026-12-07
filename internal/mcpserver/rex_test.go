@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"os"
 	"path/filepath"
@@ -88,190 +89,208 @@ func newRexHarness(t *testing.T, rexEnv rexterm.Environment, editorReply func(st
 	return h
 }
 
-func TestRexProbeControlsInitializeAndToolsList(t *testing.T) {
-	t.Run("editor in Rex exposes Rex instructions and args", func(t *testing.T) {
-		h := newRexHarness(t, rexterm.Environment{}, func(request string) string {
-			if strings.TrimSpace(request) == extmsg.CommandInfo {
-				return extmsg.InfoReply(true, true, rexterm.Location{Session: "session:ed", Block: "block:ed"})
-			}
-			return "ok"
-		})
-		h.request(1, "initialize", map[string]any{"protocolVersion": defaultProtocolVersion})
-		var initialized struct {
-			Instructions string `json:"instructions"`
-		}
-		if err := json.Unmarshal(h.await("1").Result, &initialized); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(initialized.Instructions, "enable_terminal_tab_jump") || !strings.Contains(initialized.Instructions, "SAME Rex") {
-			t.Fatalf("expected Rex instructions when editor is in Rex, got:\n%s", initialized.Instructions)
-		}
+type listedTool struct {
+	Name        string `json:"name"`
+	InputSchema struct {
+		Properties map[string]any `json:"properties"`
+	} `json:"inputSchema"`
+}
 
-		h.request(2, "tools/list", nil)
-		var listed struct {
-			Tools []struct {
-				Name        string `json:"name"`
-				InputSchema struct {
-					Properties map[string]any `json:"properties"`
-				} `json:"inputSchema"`
-			} `json:"tools"`
+func listToolsAndInstructions(t *testing.T, h *harness) ([]listedTool, string) {
+	t.Helper()
+	h.request(1, "initialize", map[string]any{"protocolVersion": defaultProtocolVersion})
+	var initialized struct {
+		Instructions string `json:"instructions"`
+	}
+	if err := json.Unmarshal(h.await("1").Result, &initialized); err != nil {
+		t.Fatal(err)
+	}
+	h.request(2, "tools/list", nil)
+	var listed struct {
+		Tools []listedTool `json:"tools"`
+	}
+	if err := json.Unmarshal(h.await("2").Result, &listed); err != nil {
+		t.Fatal(err)
+	}
+	return listed.Tools, initialized.Instructions
+}
+
+func agentRexEnvironment(runner func(ctx context.Context, binary string, args ...string) ([]byte, error)) rexterm.Environment {
+	return rexterm.Environment{
+		Detected:   true,
+		BinaryPath: "/opt/rex/rex",
+		Location:   rexterm.Location{Server: "unix:///tmp/rex/server.sock", Block: "block:agent"},
+	}.WithRunner(runner)
+}
+
+func recordingRexRunner(calls *[][]string, failSelect bool) func(context.Context, string, ...string) ([]byte, error) {
+	return func(_ context.Context, _ string, args ...string) ([]byte, error) {
+		*calls = append(*calls, args)
+		joined := strings.Join(args, " ")
+		switch {
+		case strings.HasSuffix(joined, "--json"):
+			return []byte(`{"session_id":"session:s","block":{"window_id":"window:editor","owner":"client:app"}}`), nil
+		case failSelect && strings.Contains(joined, "session.select"):
+			return []byte("Error: Rex.app is not accepting actions."), errors.New("exit status 1")
 		}
-		if err := json.Unmarshal(h.await("2").Result, &listed); err != nil {
-			t.Fatal(err)
-		}
-		for _, tool := range listed.Tools {
-			switch tool.Name {
-			case toolReplace, toolWrite, toolShow, toolWalkthrough:
-				if tool.InputSchema.Properties["enable_terminal_tab_jump"] == nil || tool.InputSchema.Properties["terminal_tab_id"] == nil {
-					t.Fatalf("%s missing Rex tab-jump properties", tool.Name)
-				}
-			case toolCommentReply:
-				if tool.InputSchema.Properties["back_to_agent"] == nil {
-					t.Fatalf("comment_reply missing back_to_agent property")
+		return nil, nil
+	}
+}
+
+var removedRexArguments = []string{"enable_terminal_tab_jump", "terminal_tab_id", "rex_session", "rex_server"}
+
+func TestRexToolsList(t *testing.T) {
+	t.Run("should list back_to_agent only on comment_reply when ntee --mcp runs in Rex", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok" })
+		tools, instructions := listToolsAndInstructions(t, h)
+		for _, tool := range tools {
+			_, hasBackToAgent := tool.InputSchema.Properties["back_to_agent"]
+			if hasBackToAgent != (tool.Name == toolCommentReply) {
+				t.Fatalf("%s back_to_agent listed = %v", tool.Name, hasBackToAgent)
+			}
+			for _, removed := range removedRexArguments {
+				if tool.InputSchema.Properties[removed] != nil {
+					t.Fatalf("%s still lists %s", tool.Name, removed)
 				}
 			}
+		}
+		if !strings.Contains(instructions, "back_to_agent: true") || !strings.Contains(instructions, "Pass no Rex ids") {
+			t.Fatalf("expected Rex instructions, got:\n%s", instructions)
 		}
 	})
 
-	t.Run("editor outside Rex hides Rex instructions and args even if MCP env has Rex", func(t *testing.T) {
-		mcpRex := rexterm.Environment{
-			Detected:   true,
-			BinaryPath: "/opt/rex/rex",
-			Location:   rexterm.Location{Session: "session:agent", Block: "block:agent"},
-		}
-		h := newRexHarness(t, mcpRex, func(request string) string {
-			if strings.TrimSpace(request) == extmsg.CommandInfo {
-				return extmsg.InfoReply(false, false, rexterm.Location{})
+	t.Run("should list no Rex arguments or instructions when ntee --mcp runs outside Rex", func(t *testing.T) {
+		h := newRexHarness(t, rexterm.Environment{}, func(string) string { return "ok" })
+		tools, instructions := listToolsAndInstructions(t, h)
+		for _, tool := range tools {
+			if tool.InputSchema.Properties["back_to_agent"] != nil {
+				t.Fatalf("%s lists back_to_agent outside Rex", tool.Name)
 			}
-			return "ok"
-		})
-		h.request(1, "initialize", map[string]any{"protocolVersion": defaultProtocolVersion})
-		var initialized struct {
-			Instructions string `json:"instructions"`
 		}
-		if err := json.Unmarshal(h.await("1").Result, &initialized); err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(initialized.Instructions, "enable_terminal_tab_jump") {
-			t.Fatalf("must not expose Rex instructions when editor is outside Rex")
-		}
-
-		h.request(2, "tools/list", nil)
-		var listed struct {
-			Tools []struct {
-				Name        string `json:"name"`
-				InputSchema struct {
-					Properties map[string]any `json:"properties"`
-				} `json:"inputSchema"`
-			} `json:"tools"`
-		}
-		if err := json.Unmarshal(h.await("2").Result, &listed); err != nil {
-			t.Fatal(err)
-		}
-		for _, tool := range listed.Tools {
-			if tool.InputSchema.Properties["enable_terminal_tab_jump"] != nil || tool.InputSchema.Properties["back_to_agent"] != nil {
-				t.Fatalf("%s unexpectedly exposed Rex properties outside Rex", tool.Name)
-			}
+		if strings.Contains(instructions, "Rex") {
+			t.Fatalf("instructions mention Rex outside Rex")
 		}
 	})
 
-	t.Run("falls back to MCP Rex env when no editor is open yet", func(t *testing.T) {
-		mcpRex := rexterm.Environment{
-			Detected:   true,
-			BinaryPath: "/opt/rex/rex",
-			Location:   rexterm.Location{Session: "session:agent", Block: "block:agent"},
-		}
-		h := newRexHarness(t, mcpRex, func(string) string { return "ok" })
-		h.mu.Lock()
-		h.noEditor = true
-		h.mu.Unlock()
-		h.request(1, "initialize", map[string]any{"protocolVersion": defaultProtocolVersion})
-		var initialized struct {
-			Instructions string `json:"instructions"`
-		}
-		if err := json.Unmarshal(h.await("1").Result, &initialized); err != nil {
-			t.Fatal(err)
-		}
-		if !strings.Contains(initialized.Instructions, "enable_terminal_tab_jump") {
-			t.Fatalf("expected MCP Rex env fallback when no editor is open")
-		}
+	t.Run("should send no info probe to the editor when listing tools", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok" })
+		listToolsAndInstructions(t, h)
+		h.noRequest()
 	})
 }
 
-func TestRexArgumentsWireForwarding(t *testing.T) {
-	mcpRex := rexterm.Environment{
-		Detected:   true,
-		BinaryPath: "/opt/rex/rex",
-		Location: rexterm.Location{
-			Server:  "unix:///tmp/rex/server.sock",
-			Session: "session:agent",
-			Block:   "block:agent-env",
-		},
-	}
-	h := newRexHarness(t, mcpRex, func(string) string {
-		return "ok staged a.go · rex editor: block=block:ed session=session:ed"
+func TestRexAgentForwarding(t *testing.T) {
+	t.Run("should attach the agent tab to write, replace and edit_end when ntee --mcp runs in Rex", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok staged a.go" })
+		want := extmsg.RexAgent{Block: "block:agent", Server: "unix:///tmp/rex/server.sock"}
+		calls := []struct {
+			tool      string
+			arguments map[string]any
+		}{
+			{toolWrite, map[string]any{"path": "a.go", "content": "package a\n"}},
+			{toolReplace, map[string]any{"path": "a.go", "old_text": "a", "new_text": "b"}},
+			{toolEnd, map[string]any{}},
+		}
+		for index, call := range calls {
+			if result := h.call(10+index, call.tool, call.arguments); result.IsError {
+				t.Fatalf("%s: %s", call.tool, result.Content[0].Text)
+			}
+			message, err := extmsg.Parse(h.nextRequest())
+			if err != nil {
+				t.Fatalf("%s: parse wire request: %v", call.tool, err)
+			}
+			if message.RexAgent == nil || *message.RexAgent != want {
+				t.Fatalf("%s: RexAgent = %+v, want %+v", call.tool, message.RexAgent, want)
+			}
+		}
 	})
 
-	// Explicit terminal_tab_id overrides env; session/server fall back to env.
-	res := h.call(1, toolWrite, map[string]any{
-		"path":                     "a.go",
-		"content":                  "package a\n",
-		"enable_terminal_tab_jump": true,
-		"terminal_tab_id":          "block:agent-explicit",
+	t.Run("should attach the agent tab to show_code and walkthrough_step when ntee --mcp runs in Rex", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok step 1 queued" })
+		for index, tool := range []string{toolShow, toolWalkthrough} {
+			if result := h.call(20+index, tool, map[string]any{"path": "a.go", "line": 1, "note": "look"}); result.IsError {
+				t.Fatalf("%s: %s", tool, result.Content[0].Text)
+			}
+			message, err := extmsg.Parse(h.nextRequest())
+			if err != nil {
+				t.Fatalf("%s: parse wire request: %v", tool, err)
+			}
+			if message.RexAgent == nil || message.RexAgent.Block != "block:agent" {
+				t.Fatalf("%s: RexAgent = %+v", tool, message.RexAgent)
+			}
+		}
 	})
-	if res.IsError {
-		t.Fatalf("unexpected error: %s", res.Content[0].Text)
-	}
-	msg, err := extmsg.Parse(h.nextRequest())
-	if err != nil {
-		t.Fatalf("Parse wire request: %v", err)
-	}
-	if msg.RexTarget == nil || msg.RexTarget.Block != "block:agent-explicit" || msg.RexTarget.Session != "session:agent" || msg.RexTarget.Server != "unix:///tmp/rex/server.sock" {
-		t.Fatalf("unexpected RexTarget: %+v", msg.RexTarget)
-	}
 
-	// Env fallback when terminal_tab_id is omitted with enable_terminal_tab_jump=true.
-	res = h.call(2, toolWalkthrough, map[string]any{
-		"path":                     "a.go",
-		"line":                     1,
-		"note":                     "walkthrough start",
-		"enable_terminal_tab_jump": true,
+	t.Run("should attach no agent tab when ntee --mcp runs outside Rex", func(t *testing.T) {
+		h := newRexHarness(t, rexterm.Environment{}, func(string) string { return "ok staged a.go" })
+		if result := h.call(30, toolWrite, map[string]any{"path": "a.go", "content": "x\n"}); result.IsError {
+			t.Fatalf("write: %s", result.Content[0].Text)
+		}
+		message, err := extmsg.Parse(h.nextRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message.RexAgent != nil {
+			t.Fatalf("unexpected RexAgent %+v", message.RexAgent)
+		}
 	})
-	if res.IsError {
-		t.Fatalf("walkthrough error: %s", res.Content[0].Text)
-	}
-	walkMsg, err := extmsg.Parse(h.nextRequest())
-	if err != nil {
-		t.Fatalf("Parse walkthrough: %v", err)
-	}
-	if walkMsg.RexTarget == nil || walkMsg.RexTarget.Block != "block:agent-env" {
-		t.Fatalf("expected env fallback block:agent-env, got %+v", walkMsg.RexTarget)
-	}
 
-	// comment_reply with back_to_agent=true forwards --back-to-agent.
-	res = h.call(3, toolCommentReply, map[string]any{
-		"comment":       "c1",
-		"text":          "Full answer is in the agent tab.",
-		"back_to_agent": true,
+	t.Run("should forward back_to_agent on comment_reply when it is set", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok reply added to comment c1" })
+		if result := h.call(40, toolCommentReply, map[string]any{"comment": "c1", "text": "See my terminal.", "back_to_agent": true}); result.IsError {
+			t.Fatalf("comment_reply: %s", result.Content[0].Text)
+		}
+		message, err := extmsg.Parse(h.nextRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !message.BackToAgent {
+			t.Fatalf("expected BackToAgent on the wire")
+		}
 	})
-	if res.IsError {
-		t.Fatalf("comment_reply error: %s", res.Content[0].Text)
-	}
-	replyMsg, err := extmsg.Parse(h.nextRequest())
-	if err != nil {
-		t.Fatalf("Parse comment_reply: %v", err)
-	}
-	if !replyMsg.BackToAgent {
-		t.Fatalf("expected BackToAgent=true on wire")
-	}
 
-	// Passing terminal_tab_id without enable_terminal_tab_jump is refused.
-	badRes := h.call(4, toolWrite, map[string]any{
-		"path":            "a.go",
-		"content":         "x\n",
-		"terminal_tab_id": "block:agent",
+	t.Run("should reject back_to_agent when it is passed to another tool", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok" })
+		result := h.call(50, toolWrite, map[string]any{"path": "a.go", "content": "x\n", "back_to_agent": true})
+		if !result.IsError || !strings.Contains(result.Content[0].Text, "back_to_agent") {
+			t.Fatalf("expected back_to_agent error, got %+v", result)
+		}
+		h.noRequest()
 	})
-	if !badRes.IsError || !strings.Contains(badRes.Content[0].Text, "enable_terminal_tab_jump") {
-		t.Fatalf("expected error without enable_terminal_tab_jump, got %+v", badRes)
-	}
+}
+
+func TestRexJumpToEditor(t *testing.T) {
+	readyReply := extmsg.WithRexFocusEditor("ok edit session s1 ended — the user is reviewing 1 staged file", "block:editor")
+
+	t.Run("should focus the editor block and strip the marker when the reply asks to focus the editor", func(t *testing.T) {
+		var calls [][]string
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(&calls, false)), func(string) string { return readyReply })
+		result := h.call(60, toolCheck, map[string]any{"session": "s1", "result": "pass", "note": "ok"})
+		text := result.Content[0].Text
+		if result.IsError || strings.Contains(text, "rex focus editor=") || !strings.Contains(text, "jumped the user to the editor's Rex tab") {
+			t.Fatalf("unexpected result %+v", result)
+		}
+		if len(calls) != 3 || calls[len(calls)-2][len(calls[len(calls)-2])-1] != "block:editor" {
+			t.Fatalf("expected inspect, focus and select of block:editor, got %#v", calls)
+		}
+	})
+
+	t.Run("should report the jump failure when Rex refuses to switch tabs", func(t *testing.T) {
+		var calls [][]string
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(&calls, true)), func(string) string { return readyReply })
+		result := h.call(61, toolCheck, map[string]any{"session": "s1", "result": "pass", "note": "ok"})
+		text := result.Content[0].Text
+		if !strings.Contains(text, "could not jump the user to the editor's Rex tab") || !strings.Contains(text, "not accepting actions") {
+			t.Fatalf("expected jump failure note, got %q", text)
+		}
+	})
+
+	t.Run("should not focus when the reply has no marker", func(t *testing.T) {
+		var calls [][]string
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(&calls, false)), func(string) string { return "ok staged a.go" })
+		h.call(62, toolWrite, map[string]any{"path": "a.go", "content": "x\n"})
+		if len(calls) != 0 {
+			t.Fatalf("unexpected rex calls %#v", calls)
+		}
+	})
 }

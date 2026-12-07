@@ -106,7 +106,14 @@ The sending side of edit sessions and reads, shared by `ntee --msg --msg-edit-se
 
 Wire helpers for optional Superlogical Rex terminal tab jumping (see [rexterm.md](rexterm.md)):
 
-- `CommandInfo` / `InfoRequest` / `InfoReply` / `ParseInfoReply` — lightweight capability probe (`info`) reporting `terminal=rex` (plus editor block/session/server when external messages are enabled) or `terminal=other`.
-- `RexTargetOption` (`--rex-target=`) / `EncodeRexTarget` / `DecodeRexTarget` / `WithRexTarget` — URL-encoded agent Rex target (`block`, optional `session`/`server`) attached to `write`, `replace`, `open`, or `review`.
-- `BackToAgentOption` (`--back-to-agent`) / `WithBackToAgent` — flag on `reply` asking the editor to append a clickable `↗ Back to agent` link to the agent's review comment reply.
-- `WithRexEditorIdentity` / `RexEditorIn` and `WithRexJumpToEditor` / `RexJumpIn` — shared reply markers carrying the editor's own Rex block/session IDs on session start and its `rex block focus` jump command when ready for review.
+| Direction | Wire form | Meaning |
+|---|---|---|
+| agent → editor, first-line option | `--rex-agent=block=<id>&server=<escaped>` | the agent's Rex tab; `ntee --mcp` adds it on its own to `write`, `replace`, `end`, `open` and `review` when it runs in Rex |
+| editor → agent, reply suffix | ` · rex focus editor=<editor block>` | the user should look at the editor now; `ntee --mcp` strips it and runs the jump |
+| agent → editor, first-line option | `--back-to-agent` | on `reply` only: add a clickable `↗ Back to agent` link to the answer |
+
+- `RexAgentOption` / `RexAgent` / `EncodeRexAgent` / `DecodeRexAgent` / `WithRexAgent` — the agent's tab (`block`, optional `server`), validated so a socket message can never smuggle a CLI flag. A nil agent leaves a request unchanged.
+- `BackToAgentOption` / `WithBackToAgent` — the reply-only link flag.
+- `WithRexFocusEditor` / `RexFocusEditorIn` — the focus-editor reply marker; `RexFocusEditorIn` returns the editor block and the line without the marker (it stops at a space or newline, and rejects an invalid block).
+
+*Plus: `withFirstLineOption`.*

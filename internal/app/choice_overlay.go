@@ -26,7 +26,6 @@ const (
 	choiceLeaveAgentEditReview                   // Esc on a staged review: apply, discard or keep for later — same payload
 	choiceForceEndAgentEdits                     // stop waiting for a session's agents still editing — same payload
 	choiceAgentEditsUnsaved                      // before applying: replace or skip files with unsaved work — same payload
-	choiceJumpBackToAgent                        // session ended under Rex — jump back to agent tab? payload in rexJumpPending
 	choiceQuitEditor                             // Ctrl+C / Ctrl+Q: quit or cancel — in quitConfirm, above every other overlay
 )
 
@@ -214,12 +213,6 @@ func (m Model) handleChoiceKey(key string) (tea.Model, tea.Cmd) {
 		}
 	case choiceAgentEditsReady, choiceApplyAgentEdits, choiceDiscardAgentEdits, choiceLeaveAgentEditReview, choiceForceEndAgentEdits, choiceAgentEditsUnsaved:
 		return m.resolveAgentEditsChoice(kind, chosen, choiceCount)
-	case choiceJumpBackToAgent:
-		target := m.rexJumpPending
-		m.rexJumpPending = nil
-		if chosen == 0 && target != nil {
-			return m, m.jumpToRexTargetCmd(*target)
-		}
 	}
 	return m, nil
 }

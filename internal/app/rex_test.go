@@ -18,21 +18,12 @@ func testRexEnv() rexterm.Environment {
 	return rexterm.Environment{
 		Detected:   true,
 		BinaryPath: "/opt/rex/rex",
-		Location: rexterm.Location{
-			Server:  "unix:///tmp/rex/server.sock",
-			Session: "session:editor",
-			Window:  "window:editor",
-			Block:   "block:editor",
-		},
+		Location:   rexterm.Location{Server: "unix:///tmp/rex/server.sock", Block: "block:editor"},
 	}
 }
 
-func testAgentRexTarget() *extmsg.RexTarget {
-	return &extmsg.RexTarget{
-		Server:  "unix:///tmp/rex/server.sock",
-		Session: "session:editor",
-		Block:   "block:agent",
-	}
+func testRexAgent() *extmsg.RexAgent {
+	return &extmsg.RexAgent{Server: "unix:///tmp/rex/server.sock", Block: "block:agent"}
 }
 
 func rexAgentEditsSetup(t *testing.T, policy string, rexEnv rexterm.Environment) (Model, string, *ExternalReceiver, *store.MemoryExternalSettings, *[]rexterm.Location) {
@@ -51,159 +42,131 @@ func rexAgentEditsSetup(t *testing.T, policy string, rexEnv rexterm.Environment)
 	return m, root, receiver, settings, &jumped
 }
 
-func TestRexInfoProbeAndGating(t *testing.T) {
-	t.Run("outside Rex disables all Rex responses", func(t *testing.T) {
-		m, root, receiver, settings, jumped := rexAgentEditsSetup(t, store.AgentEditPolicyReview, rexterm.Environment{})
-		if detected, ok := extmsg.ParseInfoReply(receiver.Handle(extmsg.InfoRequest())); !ok || detected {
-			t.Fatalf("expected terminal=other outside Rex, got %q", receiver.Handle(extmsg.InfoRequest()))
-		}
-		targetFile := filepath.Join(root, "a.txt")
-		if err := os.WriteFile(targetFile, []byte("old\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		req, err := extmsg.EditRequest(extmsg.CommandWrite, "s1", "", targetFile, "new\n")
-		if err != nil {
-			t.Fatal(err)
-		}
-		reply := receiver.Handle(extmsg.WithRexTarget(req, testAgentRexTarget()))
-		if _, _, found := extmsg.RexEditorIn(reply); found {
-			t.Fatalf("unexpected rex editor identity when not in Rex: %q", reply)
-		}
-		curSettings, _ := settings.LoadExternalSettings()
-		m, endReply := sendAgentEditControl(t, m, receiver, extmsg.CommandEnd, "s1", curSettings)
-		if _, found := extmsg.RexJumpIn(<-endReply); found {
-			t.Fatalf("unexpected rex jump instruction outside Rex")
-		}
-		m, cmd := m.startAgentEditDiscard("s1")
-		m = settleAgentEdits(m, cmd)
-		if m.choice.kind == choiceJumpBackToAgent {
-			t.Fatalf("must not prompt to jump back outside Rex")
-		}
-		if len(*jumped) != 0 {
-			t.Fatalf("unexpected jumps: %+v", *jumped)
-		}
-	})
-
-	t.Run("info probe hides IDs when external messages disabled", func(t *testing.T) {
-		_, _, receiver, settings, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
-		enabledReply := receiver.Handle(extmsg.InfoRequest())
-		if detected, ok := extmsg.ParseInfoReply(enabledReply); !ok || !detected || !strings.Contains(enabledReply, "block=block:editor") {
-			t.Fatalf("unexpected enabled info reply: %q", enabledReply)
-		}
-		_ = settings.SaveExternalSettings(store.ExternalSettings{Enabled: false})
-		disabledReply := receiver.Handle(extmsg.InfoRequest())
-		if detected, ok := extmsg.ParseInfoReply(disabledReply); !ok || !detected || strings.Contains(disabledReply, "block=") {
-			t.Fatalf("disabled info reply should report terminal=rex without IDs, got %q", disabledReply)
-		}
-	})
-
-	t.Run("mismatched Rex server ignores tab jump", func(t *testing.T) {
-		m, root, receiver, settings, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
-		targetFile := filepath.Join(root, "a.txt")
-		if err := os.WriteFile(targetFile, []byte("old\n"), 0o644); err != nil {
-			t.Fatal(err)
-		}
-		req, _ := extmsg.EditRequest(extmsg.CommandWrite, "s1", "", targetFile, "new\n")
-		otherServer := &extmsg.RexTarget{Server: "unix:///other/server.sock", Session: "session:editor", Block: "block:agent"}
-		reply := receiver.Handle(extmsg.WithRexTarget(req, otherServer))
-		if _, _, found := extmsg.RexEditorIn(reply); found {
-			t.Fatalf("mismatched Rex server must not register tab jump: %q", reply)
-		}
-		curSettings, _ := settings.LoadExternalSettings()
-		m, _ = sendAgentEditControl(t, m, receiver, extmsg.CommandEnd, "s1", curSettings)
-		m, cmd := m.startAgentEditDiscard("s1")
-		m = settleAgentEdits(m, cmd)
-		if m.choice.kind == choiceJumpBackToAgent {
-			t.Fatalf("mismatched Rex server must not open jump-back prompt")
-		}
-	})
-}
-
-func TestRexEditSessionLifecycleAndConfirmOverlay(t *testing.T) {
-	m, root, receiver, settings, jumped := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
-	filePath := filepath.Join(root, "main.go")
-	if err := os.WriteFile(filePath, []byte("package main\n"), 0o644); err != nil {
+func stageRexEdit(t *testing.T, receiver *ExternalReceiver, root, session string, agent *extmsg.RexAgent) {
+	t.Helper()
+	filePath := filepath.Join(root, session+".txt")
+	if err := os.WriteFile(filePath, []byte("old\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-
-	// 1. Session start registers agent Rex target and returns editor Rex IDs.
-	req, err := extmsg.EditRequest(extmsg.CommandWrite, "s-apply", "", filePath, "package main\n// updated\n")
+	request, err := extmsg.EditRequest(extmsg.CommandWrite, session, "", filePath, "new\n")
 	if err != nil {
 		t.Fatal(err)
 	}
-	startReply := receiver.Handle(extmsg.WithRexTarget(req, testAgentRexTarget()))
-	edSession, edBlock, found := extmsg.RexEditorIn(startReply)
-	if !found || edSession != "session:editor" || edBlock != "block:editor" {
-		t.Fatalf("session start missing editor Rex identity: %q", startReply)
-	}
-
-	// 2. Ready-for-review reply includes jump-to-editor command.
-	curSettings, _ := settings.LoadExternalSettings()
-	m, endReply := sendAgentEditControl(t, m, receiver, extmsg.CommandEnd, "s-apply", curSettings)
-	readyLine := <-endReply
-	jumpCmd, found := extmsg.RexJumpIn(readyLine)
-	if !found || jumpCmd != "rex block focus -s session:editor block:editor && rex do session.select session_id=session:editor window_id=window:editor" {
-		t.Fatalf("ready reply missing jump command: %q", readyLine)
-	}
-
-	// 3. Park a waiter, then user applies -> waiter hears outcome, confirm box opens, No does not jump.
-	m, waitReply := sendAgentEditControl(t, m, receiver, extmsg.CommandWait, "s-apply", curSettings)
-	m, applyCmd := m.startAgentEditApply("s-apply", store.AgentEditPolicyReview, false, store.GitFollowUpCommit, 10, nil)
-	m = settleAgentEdits(m, applyCmd)
-
-	select {
-	case outcome := <-waitReply:
-		if !strings.Contains(outcome, "finished") {
-			t.Fatalf("unexpected waiter outcome: %q", outcome)
-		}
-	default:
-		t.Fatalf("waiter should receive outcome before jump-back overlay")
-	}
-	if m.choice.kind != choiceJumpBackToAgent {
-		t.Fatalf("expected choiceJumpBackToAgent overlay, got %v", m.choice.kind)
-	}
-	nextModel, cmd := m.handleChoiceKey("n")
-	m = nextModel.(Model)
-	if cmd != nil || len(*jumped) != 0 {
-		t.Fatalf("choosing No must not jump: cmd=%v jumped=%+v", cmd, *jumped)
-	}
-
-	// 4. Discard session -> confirm box opens, Yes triggers focusRex(agentTarget).
-	req2, _ := extmsg.EditRequest(extmsg.CommandWrite, "s-discard", "", filePath, "package main\n// discard me\n")
-	_ = receiver.Handle(extmsg.WithRexTarget(req2, testAgentRexTarget()))
-	m, _ = sendAgentEditControl(t, m, receiver, extmsg.CommandEnd, "s-discard", curSettings)
-	m.choice = choiceOverlay{} // dismiss ready overlay if shown
-	m, discardCmd := m.startAgentEditDiscard("s-discard")
-	m = settleAgentEdits(m, discardCmd)
-	if m.choice.kind != choiceJumpBackToAgent {
-		t.Fatalf("expected choiceJumpBackToAgent after discard, got %v", m.choice.kind)
-	}
-	nextModel, jumpExec := m.handleChoiceKey("y")
-	m = nextModel.(Model)
-	for _, msg := range execCmds(jumpExec) {
-		m, _ = deliver(m, msg)
-	}
-	if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" || (*jumped)[0].Session != "session:editor" {
-		t.Fatalf("expected jump to agent block, got %+v", *jumped)
-	}
-
-	// 5. Auto-apply policy must NOT open jump-back overlay.
-	mAuto, rootAuto, receiverAuto, settingsAuto, jumpedAuto := rexAgentEditsSetup(t, store.AgentEditPolicyApply, testRexEnv())
-	autoFile := filepath.Join(rootAuto, "auto.txt")
-	_ = os.WriteFile(autoFile, []byte("a\n"), 0o644)
-	autoReq, _ := extmsg.EditRequest(extmsg.CommandWrite, "s-auto", "", autoFile, "b\n")
-	_ = receiverAuto.Handle(extmsg.WithRexTarget(autoReq, testAgentRexTarget()))
-	autoSettings, _ := settingsAuto.LoadExternalSettings()
-	mAuto, _ = sendAgentEditControl(t, mAuto, receiverAuto, extmsg.CommandEnd, "s-auto", autoSettings)
-	if mAuto.choice.kind == choiceJumpBackToAgent || len(*jumpedAuto) != 0 {
-		t.Fatalf("auto-apply must not prompt to jump back")
+	if reply := receiver.Handle(extmsg.WithRexAgent(request, agent)); extmsg.IsErrorReply(reply) {
+		t.Fatalf("write refused: %q", reply)
 	}
 }
 
-func TestRexWalkthroughAndTourLifecycle(t *testing.T) {
+func endRexEdit(t *testing.T, m Model, receiver *ExternalReceiver, settings *store.MemoryExternalSettings, session string) (Model, string) {
+	t.Helper()
+	current, _ := settings.LoadExternalSettings()
+	m, endReply := sendAgentEditControl(t, m, receiver, extmsg.CommandEnd, session, current)
+	return m, <-endReply
+}
+
+func TestRexEditSession(t *testing.T) {
+	t.Run("should ask ntee --mcp to focus the editor when the edit session is ready for review", func(t *testing.T) {
+		m, root, receiver, settings, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		stageRexEdit(t, receiver, root, "s1", testRexAgent())
+		_, ready := endRexEdit(t, m, receiver, settings, "s1")
+		if block, _, found := extmsg.RexFocusEditorIn(ready); !found || block != "block:editor" {
+			t.Fatalf("ready reply missing focus-editor marker: %q", ready)
+		}
+	})
+
+	t.Run("should register the agent tab when only edit_end carries it", func(t *testing.T) {
+		m, root, receiver, settings, jumped := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		stageRexEdit(t, receiver, root, "s1", nil)
+		endRequest := extmsg.WithRexAgent(extmsg.BuildRequest(extmsg.CommandEnd, "", extmsg.EditSessionOption+"s1", nil, ""), testRexAgent())
+		if reply := receiver.Handle(endRequest); extmsg.IsErrorReply(reply) {
+			t.Fatalf("end refused: %q", reply)
+		}
+		if _, ok := receiver.rexTargets.Get("s1"); !ok {
+			t.Fatalf("edit_end did not register the agent tab")
+		}
+		m, ready := endRexEdit(t, m, receiver, settings, "s1")
+		if _, _, found := extmsg.RexFocusEditorIn(ready); !found {
+			t.Fatalf("ready reply missing focus-editor marker: %q", ready)
+		}
+		m, discard := m.startAgentEditDiscard("s1")
+		settleAgentEdits(m, discard)
+		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
+			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
+		}
+	})
+
+	t.Run("should jump back to the agent without a prompt when the user applies the session", func(t *testing.T) {
+		m, root, receiver, settings, jumped := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		stageRexEdit(t, receiver, root, "s1", testRexAgent())
+		m, _ = endRexEdit(t, m, receiver, settings, "s1")
+		m.choice = choiceOverlay{}
+		m, apply := m.startAgentEditApply("s1", store.AgentEditPolicyReview, false, store.GitFollowUpNone, 10, nil)
+		m = settleAgentEdits(m, apply)
+		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
+			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
+		}
+		if m.rexJumpPending != nil {
+			t.Fatalf("the queued jump was not consumed")
+		}
+	})
+
+	t.Run("should jump back to the agent when the user discards the session", func(t *testing.T) {
+		m, root, receiver, settings, jumped := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		stageRexEdit(t, receiver, root, "s1", testRexAgent())
+		m, _ = endRexEdit(t, m, receiver, settings, "s1")
+		m, discard := m.startAgentEditDiscard("s1")
+		settleAgentEdits(m, discard)
+		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
+			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
+		}
+	})
+
+	t.Run("should not jump back when the editor applies the session itself", func(t *testing.T) {
+		m, root, receiver, settings, jumped := rexAgentEditsSetup(t, store.AgentEditPolicyApply, testRexEnv())
+		stageRexEdit(t, receiver, root, "s1", testRexAgent())
+		m, ready := endRexEdit(t, m, receiver, settings, "s1")
+		settleAgentEdits(m, nil)
+		if _, _, found := extmsg.RexFocusEditorIn(ready); found {
+			t.Fatalf("an auto-applied session must not ask to focus the editor: %q", ready)
+		}
+		if len(*jumped) != 0 {
+			t.Fatalf("unexpected jumps %+v", *jumped)
+		}
+	})
+
+	t.Run("should neither mark nor jump when the editor runs outside Rex", func(t *testing.T) {
+		m, root, receiver, settings, jumped := rexAgentEditsSetup(t, store.AgentEditPolicyReview, rexterm.Environment{})
+		stageRexEdit(t, receiver, root, "s1", testRexAgent())
+		m, ready := endRexEdit(t, m, receiver, settings, "s1")
+		if _, _, found := extmsg.RexFocusEditorIn(ready); found {
+			t.Fatalf("unexpected focus-editor marker outside Rex: %q", ready)
+		}
+		m, discard := m.startAgentEditDiscard("s1")
+		settleAgentEdits(m, discard)
+		if len(*jumped) != 0 {
+			t.Fatalf("unexpected jumps %+v", *jumped)
+		}
+	})
+
+	t.Run("should ignore the agent tab when it is on a different Rex server", func(t *testing.T) {
+		m, root, receiver, settings, jumped := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		stageRexEdit(t, receiver, root, "s1", &extmsg.RexAgent{Server: "unix:///other/server.sock", Block: "block:agent"})
+		m, ready := endRexEdit(t, m, receiver, settings, "s1")
+		if _, _, found := extmsg.RexFocusEditorIn(ready); found {
+			t.Fatalf("a different Rex server must not ask to focus the editor: %q", ready)
+		}
+		m, discard := m.startAgentEditDiscard("s1")
+		settleAgentEdits(m, discard)
+		if len(*jumped) != 0 {
+			t.Fatalf("unexpected jumps %+v", *jumped)
+		}
+	})
+}
+
+func rexSessionModel(t *testing.T) (Model, *[]rexterm.Location) {
+	t.Helper()
 	m, root := newTestModel(t, nil)
-	filePath := filepath.Join(root, "tour.go")
-	if err := os.WriteFile(filePath, []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
+	if err := os.WriteFile(filepath.Join(root, "tour.go"), []byte("package main\nfunc main() {}\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
 	m = m.WithRex(testRexEnv(), NewRexSessionTargets())
@@ -212,61 +175,123 @@ func TestRexWalkthroughAndTourLifecycle(t *testing.T) {
 		jumped = append(jumped, target)
 		return nil
 	}
+	return m, &jumped
+}
 
-	// Walkthrough (SessionReview): step 1 returns editor Rex ID and jump command.
-	reply1 := make(chan string, 1)
-	next, cmd := m.handleSessionMessage(externalMessageMsg{
-		record: store.ExternalRecord{
-			Command:  extmsg.CommandReview,
-			Paths:    []string{"tour.go#L2"},
-			LineNote: "Entry point.",
-			Session:  "walk-1",
-		},
-		sessionKind:      extmsg.SessionReview,
-		sessionAutoStart: true,
-		reply:            reply1,
-		rexTarget:        testAgentRexTarget(),
-	})
-	m = settleComments(next.(Model), cmd)
-	startLine := <-reply1
-	if _, _, ok := extmsg.RexEditorIn(startLine); !ok {
-		t.Fatalf("walkthrough start missing editor Rex ID: %q", startLine)
+func sendRexSessionStep(t *testing.T, m Model, kind extmsg.SessionKind, command string, agent *extmsg.RexAgent) (Model, string) {
+	t.Helper()
+	reply := make(chan string, 1)
+	record := store.ExternalRecord{Command: command, Session: "walk-1"}
+	if command != extmsg.CommandEnd {
+		record.Paths, record.LineNote = []string{"tour.go#L2"}, "Entry point."
 	}
-	if _, ok := extmsg.RexJumpIn(startLine); !ok {
-		t.Fatalf("walkthrough start missing jump command: %q", startLine)
-	}
+	next, cmd := m.handleSessionMessage(externalMessageMsg{record: record, sessionKind: kind, sessionAutoStart: true, reply: reply, rexAgent: agent})
+	return settleComments(next.(Model), cmd), <-reply
+}
 
-	// Complete walkthrough -> reply includes jump command.
-	replyEnd := make(chan string, 1)
-	next, cmd = m.handleSessionMessage(externalMessageMsg{
-		record:      store.ExternalRecord{Command: extmsg.CommandEnd, Session: "walk-1"},
-		sessionKind: extmsg.SessionReview,
-		reply:       replyEnd,
-	})
-	m = settleComments(next.(Model), cmd)
-	if _, ok := extmsg.RexJumpIn(<-replyEnd); !ok {
-		t.Fatalf("walkthrough end missing jump command")
-	}
-
-	// Quit review session -> prompts jump back; Yes jumps.
-	m, _ = m.quitReviewSession()
-	if m.choice.kind != choiceJumpBackToAgent {
-		t.Fatalf("expected jump-back overlay after quitting walkthrough, got %v", m.choice.kind)
-	}
-	next, jumpCmd := m.handleChoiceKey("enter")
-	m = next.(Model)
-	for _, msg := range execCmds(jumpCmd) {
+func runQueuedJump(m Model) Model {
+	cmd, _ := withRexJumpBack(&m, nil)
+	for _, msg := range execCmds(cmd) {
 		m, _ = deliver(m, msg)
 	}
-	if len(jumped) != 1 || jumped[0].Block != "block:agent" {
-		t.Fatalf("expected jump to block:agent, got %+v", jumped)
-	}
+	return m
+}
+
+func TestRexWalkthroughAndTour(t *testing.T) {
+	t.Run("should ask to focus the editor only on the first walkthrough step", func(t *testing.T) {
+		m, _ := rexSessionModel(t)
+		m, first := sendRexSessionStep(t, m, extmsg.SessionReview, extmsg.CommandReview, testRexAgent())
+		if block, _, found := extmsg.RexFocusEditorIn(first); !found || block != "block:editor" {
+			t.Fatalf("first step missing focus-editor marker: %q", first)
+		}
+		m, second := sendRexSessionStep(t, m, extmsg.SessionReview, extmsg.CommandReview, testRexAgent())
+		if _, _, found := extmsg.RexFocusEditorIn(second); found {
+			t.Fatalf("second step must not ask to focus the editor again: %q", second)
+		}
+		_, ended := sendRexSessionStep(t, m, extmsg.SessionReview, extmsg.CommandEnd, nil)
+		if _, _, found := extmsg.RexFocusEditorIn(ended); found {
+			t.Fatalf("the agent's end must not ask to focus the editor: %q", ended)
+		}
+	})
+
+	t.Run("should jump back to the agent without a prompt when the user quits the review", func(t *testing.T) {
+		m, jumped := rexSessionModel(t)
+		m, _ = sendRexSessionStep(t, m, extmsg.SessionReview, extmsg.CommandReview, testRexAgent())
+		m, _ = m.quitReviewSession()
+		if m.choice.open() {
+			t.Fatalf("no prompt expected, got %v", m.choice.kind)
+		}
+		m = runQueuedJump(m)
+		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
+			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
+		}
+	})
+
+	t.Run("should jump back to the agent when the user ends a tour", func(t *testing.T) {
+		m, jumped := rexSessionModel(t)
+		m, _ = sendRexSessionStep(t, m, extmsg.SessionNote, extmsg.CommandOpen, testRexAgent())
+		m, _, handled := m.handleSessionStepKey("esc")
+		if !handled {
+			t.Fatalf("esc was not handled by the tour")
+		}
+		m = runQueuedJump(m)
+		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
+			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
+		}
+	})
+
+	t.Run("should jump back to the agent when the user finishes a tour", func(t *testing.T) {
+		m, jumped := rexSessionModel(t)
+		m, _ = sendRexSessionStep(t, m, extmsg.SessionNote, extmsg.CommandOpen, testRexAgent())
+		m, _ = sendRexSessionStep(t, m, extmsg.SessionNote, extmsg.CommandEnd, nil)
+		m = m.finishSession()
+		m = runQueuedJump(m)
+		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
+			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
+		}
+	})
+
+	t.Run("should not jump back when the session carried no agent tab", func(t *testing.T) {
+		m, jumped := rexSessionModel(t)
+		m, first := sendRexSessionStep(t, m, extmsg.SessionReview, extmsg.CommandReview, nil)
+		if _, _, found := extmsg.RexFocusEditorIn(first); found {
+			t.Fatalf("unexpected focus-editor marker: %q", first)
+		}
+		m, _ = m.quitReviewSession()
+		runQueuedJump(m)
+		if len(*jumped) != 0 {
+			t.Fatalf("unexpected jumps %+v", *jumped)
+		}
+	})
+}
+
+func TestRexCommentReplyWithoutTarget(t *testing.T) {
+	t.Run("should tell the agent no link was added when the session has no Rex target", func(t *testing.T) {
+		m, _, _ := startedReviewSession(t)
+		m = m.WithRex(testRexEnv(), NewRexSessionTargets())
+		m = keySettled(m, shiftKey(tea.KeyUp))
+		m = writeComment(t, m, "Why?")
+		threads := reviewThreads(m)
+		reply := make(chan string, 1)
+		next, cmd := m.receiveCommentReply(externalMessageMsg{
+			record:      store.ExternalRecord{Command: extmsg.CommandReply, Args: []string{threads[0].ID}, LineNote: "See my terminal."},
+			reply:       reply,
+			backToAgent: true,
+		})
+		m = settleComments(next.(Model), cmd)
+		if text := <-reply; !strings.Contains(text, "no Back-to-agent link") {
+			t.Fatalf("agent was not told the link is missing: %q", text)
+		}
+		if reviewThreads(m)[0].Messages[len(reviewThreads(m)[0].Messages)-1].BackToAgent {
+			t.Fatalf("the reply must not be stored with a link")
+		}
+	})
 }
 
 func TestRexReviewChatBackToAgentLink(t *testing.T) {
 	m, _, _ := startedReviewSession(t)
 	m = m.WithRex(testRexEnv(), NewRexSessionTargets())
-	target := rexterm.Location{Server: "unix:///tmp/rex/server.sock", Session: "session:editor", Block: "block:agent"}
+	target := rexterm.Location{Server: "unix:///tmp/rex/server.sock", Block: "block:agent"}
 	m.session.rexTarget = &target
 	var jumped []rexterm.Location
 	m.focusRex = func(loc rexterm.Location) error {
@@ -292,7 +317,9 @@ func TestRexReviewChatBackToAgentLink(t *testing.T) {
 		backToAgent: true,
 	})
 	m = settleComments(next.(Model), cmd)
-	<-replyCh
+	if reply := <-replyCh; !strings.Contains(reply, "with a Back-to-agent link") {
+		t.Fatalf("agent was not told the link was added: %q", reply)
+	}
 
 	// Verify link renders in floating comment box and clicking its cell jumps immediately.
 	file, ok := m.selectedReviewFile()

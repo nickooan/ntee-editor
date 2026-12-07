@@ -94,10 +94,13 @@ func TestFocus(t *testing.T) {
 		},
 	}
 
-	t.Run("same session runs block focus only", func(t *testing.T) {
+	t.Run("same session focuses block, inspects window, and selects tab in app", func(t *testing.T) {
 		var calls [][]string
 		env := baseEnv.WithRunner(func(_ context.Context, binary string, args ...string) ([]byte, error) {
 			calls = append(calls, append([]string{binary}, args...))
+			if len(args) > 0 && args[len(args)-1] == "--json" {
+				return []byte(`{"block":{"window_id":"window:agent-tab","owner":"client:mac-app"}}`), nil
+			}
 			return nil, nil
 		})
 		if err := env.Focus(context.Background(), Location{Block: "block:agent"}); err != nil {
@@ -105,16 +108,21 @@ func TestFocus(t *testing.T) {
 		}
 		want := [][]string{
 			{"/opt/rex/rex", "--server", "unix:///tmp/rex.sock", "--timeout", "4s", "block", "focus", "--session", "session:editor", "block:agent"},
+			{"/opt/rex/rex", "--server", "unix:///tmp/rex.sock", "--timeout", "4s", "block", "inspect", "--session", "session:editor", "block:agent", "--json"},
+			{"/opt/rex/rex", "--server", "unix:///tmp/rex.sock", "--client", "client:mac-app", "--timeout", "4s", "do", "session.select", "session_id=session:editor", "window_id=window:agent-tab"},
 		}
 		if !reflect.DeepEqual(calls, want) {
 			t.Fatalf("calls = %#v, want %#v", calls, want)
 		}
 	})
 
-	t.Run("different session runs block focus then session.select", func(t *testing.T) {
+	t.Run("different session omits client when unowned and selects session + window", func(t *testing.T) {
 		var calls [][]string
 		env := baseEnv.WithRunner(func(_ context.Context, binary string, args ...string) ([]byte, error) {
 			calls = append(calls, append([]string{binary}, args...))
+			if len(args) > 0 && args[len(args)-1] == "--json" {
+				return []byte(`{"block":{"window_id":"window:other-tab","owner":""}}`), nil
+			}
 			return nil, nil
 		})
 		target := Location{Server: "unix:///tmp/rex.sock", Session: "session:agent", Block: "block:agent"}
@@ -123,7 +131,8 @@ func TestFocus(t *testing.T) {
 		}
 		want := [][]string{
 			{"/opt/rex/rex", "--server", "unix:///tmp/rex.sock", "--timeout", "4s", "block", "focus", "--session", "session:agent", "block:agent"},
-			{"/opt/rex/rex", "--server", "unix:///tmp/rex.sock", "--timeout", "4s", "do", "session.select", "session_id=session:agent"},
+			{"/opt/rex/rex", "--server", "unix:///tmp/rex.sock", "--timeout", "4s", "block", "inspect", "--session", "session:agent", "block:agent", "--json"},
+			{"/opt/rex/rex", "--server", "unix:///tmp/rex.sock", "--timeout", "4s", "do", "session.select", "session_id=session:agent", "window_id=window:other-tab"},
 		}
 		if !reflect.DeepEqual(calls, want) {
 			t.Fatalf("calls = %#v, want %#v", calls, want)
@@ -164,6 +173,10 @@ func TestFocus(t *testing.T) {
 }
 
 func TestFocusCommand(t *testing.T) {
+	editorWithWindow := Location{Session: "session:ed", Window: "window:ed", Block: "block:ed"}
+	if got := FocusCommand(editorWithWindow, "session:ed"); got != "rex block focus -s session:ed block:ed && rex do session.select session_id=session:ed window_id=window:ed" {
+		t.Fatalf("same-session FocusCommand with window = %q", got)
+	}
 	editor := Location{Session: "session:ed", Block: "block:ed"}
 	if got := FocusCommand(editor, "session:ed"); got != "rex block focus -s session:ed block:ed" {
 		t.Fatalf("same-session FocusCommand = %q", got)

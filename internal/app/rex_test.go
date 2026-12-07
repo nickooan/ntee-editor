@@ -21,6 +21,7 @@ func testRexEnv() rexterm.Environment {
 		Location: rexterm.Location{
 			Server:  "unix:///tmp/rex/server.sock",
 			Session: "session:editor",
+			Window:  "window:editor",
 			Block:   "block:editor",
 		},
 	}
@@ -141,7 +142,7 @@ func TestRexEditSessionLifecycleAndConfirmOverlay(t *testing.T) {
 	m, endReply := sendAgentEditControl(t, m, receiver, extmsg.CommandEnd, "s-apply", curSettings)
 	readyLine := <-endReply
 	jumpCmd, found := extmsg.RexJumpIn(readyLine)
-	if !found || jumpCmd != "rex block focus -s session:editor block:editor" {
+	if !found || jumpCmd != "rex block focus -s session:editor block:editor && rex do session.select session_id=session:editor window_id=window:editor" {
 		t.Fatalf("ready reply missing jump command: %q", readyLine)
 	}
 

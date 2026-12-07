@@ -1,6 +1,7 @@
 package app
 
 import (
+	"cmp"
 	"context"
 	"sync"
 
@@ -13,16 +14,36 @@ import (
 const maxRexSessionTargets = 256
 
 // RexSessionTargets stores each pending edit session's registered Rex agent
-// target so both socket goroutines (ExternalReceiver) and the Bubble Tea UI
-// (Model) share the same live map across value copies of Model.
+// target and the editor's most recently inspected Rex window (tab) ID so both
+// socket goroutines (ExternalReceiver) and the Bubble Tea UI (Model) share the
+// same live state across value copies of Model.
 type RexSessionTargets struct {
-	mu      sync.Mutex
-	targets map[string]rexterm.Location
+	mu           sync.Mutex
+	targets      map[string]rexterm.Location
+	editorWindow string
 }
 
 // NewRexSessionTargets creates an empty shared Rex target registry.
 func NewRexSessionTargets() *RexSessionTargets {
 	return &RexSessionTargets{targets: map[string]rexterm.Location{}}
+}
+
+func (store *RexSessionTargets) SetEditorWindow(windowID string) {
+	if store == nil || windowID == "" {
+		return
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	store.editorWindow = windowID
+}
+
+func (store *RexSessionTargets) EditorWindow() string {
+	if store == nil {
+		return ""
+	}
+	store.mu.Lock()
+	defer store.mu.Unlock()
+	return store.editorWindow
 }
 
 func (store *RexSessionTargets) Set(session string, target rexterm.Location) {
@@ -141,16 +162,32 @@ func (m Model) activeReviewRexTarget() (rexterm.Location, bool) {
 	return m.rexTargetForSession(source.kind, source.session)
 }
 
+func (m Model) editorRexLocation() rexterm.Location {
+	location := m.rexEnv.Location
+	location.Window = cmp.Or(m.rexTargets.EditorWindow(), location.Window)
+	return location
+}
+
+func (r *ExternalReceiver) refreshEditorRexWindow() {
+	if !r.rexEnv.Detected || r.rexEnv.Location.Window != "" {
+		return
+	}
+	if info, err := r.rexEnv.InspectBlock(context.Background(), r.rexEnv.Location); err == nil && info.WindowID != "" {
+		r.rexTargets.SetEditorWindow(info.WindowID)
+	}
+}
+
 func (m Model) rexReplySuffix(agentTarget *rexterm.Location, includeIdentity, includeJump bool) string {
 	if !m.rexEnv.Detected || agentTarget == nil {
 		return ""
 	}
+	editor := m.editorRexLocation()
 	suffix := ""
 	if includeIdentity {
-		suffix = extmsg.WithRexEditorIdentity(suffix, m.rexEnv.Location.Session, m.rexEnv.Location.Block)
+		suffix = extmsg.WithRexEditorIdentity(suffix, editor.Session, editor.Block)
 	}
 	if includeJump {
-		suffix = extmsg.WithRexJumpToEditor(suffix, rexterm.FocusCommand(m.rexEnv.Location, agentTarget.Session))
+		suffix = extmsg.WithRexJumpToEditor(suffix, rexterm.FocusCommand(editor, agentTarget.Session))
 	}
 	return suffix
 }

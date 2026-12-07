@@ -3,7 +3,9 @@
 package rexterm
 
 import (
+	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -21,12 +23,20 @@ const (
 	maxServerLength = 512
 )
 
-// Location identifies one terminal pane (block) inside a Rex session and
-// optional server endpoint.
+// Location identifies one terminal pane (block) inside a Rex session, optional
+// window (tab), and optional server endpoint.
 type Location struct {
 	Server  string
 	Session string
+	Window  string
 	Block   string
+}
+
+// BlockInfo holds the live window (tab) and owning Rex app client returned by
+// `rex block inspect --json`.
+type BlockInfo struct {
+	WindowID      string
+	OwnerClientID string
 }
 
 // Environment holds the Rex terminal context detected from the current process.
@@ -123,16 +133,63 @@ func (env Environment) ResolveTarget(target Location) (Location, error) {
 	if server == "" {
 		server = env.Location.Server
 	}
+	window := strings.TrimSpace(target.Window)
+	if window != "" && !ValidateID(window) {
+		return Location{}, fmt.Errorf("invalid Rex window id %q", target.Window)
+	}
 	return Location{
 		Server:  server,
 		Session: session,
+		Window:  window,
 		Block:   block,
 	}, nil
 }
 
-// Focus switches Rex focus to target's block (and its window/tab). When target
-// lives in another session on the same Rex server, Focus also asks the Rex app
-// client to select that session.
+// InspectBlock queries the Rex server for target's current window (tab) ID and
+// owning app client ID.
+func (env Environment) InspectBlock(ctx context.Context, target Location) (BlockInfo, error) {
+	resolved, err := env.ResolveTarget(target)
+	if err != nil {
+		return BlockInfo{}, err
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	inspectCtx, cancel := context.WithTimeout(ctx, focusTimeout)
+	defer cancel()
+
+	runner := env.runCommand
+	if runner == nil {
+		runner = defaultRunCommand
+	}
+	args := baseArgs(resolved.Server, "", "block", "inspect", "--session", resolved.Session, resolved.Block, "--json")
+	output, err := runner(inspectCtx, env.BinaryPath, args...)
+	if err != nil {
+		return BlockInfo{}, formatCommandError("rex block inspect", output, err)
+	}
+	var payload struct {
+		Block struct {
+			WindowID string `json:"window_id"`
+			Owner    string `json:"owner"`
+		} `json:"block"`
+	}
+	if err := json.Unmarshal(output, &payload); err != nil {
+		return BlockInfo{}, fmt.Errorf("parse rex block inspect: %w", err)
+	}
+	var info BlockInfo
+	if ValidateID(payload.Block.WindowID) {
+		info.WindowID = payload.Block.WindowID
+	}
+	if ValidateID(payload.Block.Owner) {
+		info.OwnerClientID = payload.Block.Owner
+	}
+	return info, nil
+}
+
+// Focus switches Rex focus to target's block and instructs the Rex app client
+// to display its window (tab) via `session.select`. `rex block focus` alone
+// only updates server-side session state; Rex.app tracks its visible tab
+// locally, so `session.select` is required to switch tabs in the GUI.
 func (env Environment) Focus(ctx context.Context, target Location) error {
 	resolved, err := env.ResolveTarget(target)
 	if err != nil {
@@ -149,24 +206,32 @@ func (env Environment) Focus(ctx context.Context, target Location) error {
 		runner = defaultRunCommand
 	}
 
-	focusArgs := baseArgs(resolved.Server, "block", "focus", "--session", resolved.Session, resolved.Block)
+	focusArgs := baseArgs(resolved.Server, "", "block", "focus", "--session", resolved.Session, resolved.Block)
 	if output, err := runner(focusCtx, env.BinaryPath, focusArgs...); err != nil {
 		return formatCommandError("rex block focus", output, err)
 	}
-	if resolved.Session != env.Location.Session {
-		selectArgs := baseArgs(resolved.Server, "do", "session.select", "session_id="+resolved.Session)
-		if output, err := runner(focusCtx, env.BinaryPath, selectArgs...); err != nil {
-			return formatCommandError("rex do session.select", output, err)
-		}
+
+	info, _ := env.InspectBlock(focusCtx, resolved)
+	windowID := cmp.Or(info.WindowID, resolved.Window)
+	selectTail := []string{"do", "session.select", "session_id=" + resolved.Session}
+	if windowID != "" {
+		selectTail = append(selectTail, "window_id="+windowID)
+	}
+	selectArgs := baseArgs(resolved.Server, info.OwnerClientID, selectTail...)
+	if output, err := runner(focusCtx, env.BinaryPath, selectArgs...); err != nil {
+		return formatCommandError("rex do session.select", output, err)
 	}
 	return nil
 }
 
 // FocusCommand returns the Rex CLI command an agent should run to switch focus
-// to editor's block (and session when callerSession differs).
+// to editor's block and display its tab in Rex.app.
 func FocusCommand(editor Location, callerSession string) string {
 	command := fmt.Sprintf("rex block focus -s %s %s", editor.Session, editor.Block)
-	if callerSession != "" && callerSession != editor.Session {
+	switch {
+	case editor.Window != "":
+		command += fmt.Sprintf(" && rex do session.select session_id=%s window_id=%s", editor.Session, editor.Window)
+	case callerSession != "" && callerSession != editor.Session:
 		command += fmt.Sprintf(" && rex do session.select session_id=%s", editor.Session)
 	}
 	return command
@@ -205,10 +270,13 @@ func ValidateServer(value string) bool {
 	return true
 }
 
-func baseArgs(server string, rest ...string) []string {
-	args := make([]string, 0, len(rest)+4)
+func baseArgs(server, client string, rest ...string) []string {
+	args := make([]string, 0, len(rest)+6)
 	if server != "" {
 		args = append(args, "--server", server)
+	}
+	if client != "" {
+		args = append(args, "--client", client)
 	}
 	args = append(args, "--timeout", cliTimeoutValue)
 	return append(args, rest...)

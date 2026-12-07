@@ -134,6 +134,9 @@ func (r *ExternalReceiver) Handle(text string) string {
 	// The request that makes an edit session the user's — the last check,
 	// or an older session's last end — goes on to the UI.
 	isEditEnd := message.SessionKind == extmsg.SessionEdit && (message.Command == extmsg.CommandEnd || message.Command == extmsg.CommandCheck)
+	if r.rexEnv.Detected && (message.RexTarget != nil || isEditEnd || message.Command == extmsg.CommandEnd) {
+		r.refreshEditorRexWindow()
+	}
 	isRead := message.Command == extmsg.CommandRead || message.Command == extmsg.CommandStaged
 	if message.SessionKind == extmsg.SessionEdit || isRead {
 		if r.agentEdits == nil {

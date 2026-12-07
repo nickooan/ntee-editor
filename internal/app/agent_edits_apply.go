@@ -214,6 +214,7 @@ func (m Model) handleAgentEditsFinished(msg agentEditsFinishedMsg) (tea.Model, t
 	}
 	sendExternalReply(msg.reply, agentEditOutcomeReply(msg.record))
 	agentHeard := msg.reply != nil || len(m.agentEdits.waiters[msg.session]) > 0
+	rexTarget, hasRexTarget := m.rexTargets.Take(msg.session)
 	m = m.agentEditSessionOver(msg.session, msg.record)
 	outcome := "edit session " + msg.session + " " + msg.record.Outcome
 	if agentEditGitFollowUpText(msg.record) != "" {
@@ -228,6 +229,11 @@ func (m Model) handleAgentEditsFinished(msg agentEditsFinishedMsg) (tea.Model, t
 		m.notice = outcome
 	} else {
 		m.errText = outcome
+	}
+	if hasRexTarget && msg.reply == nil {
+		// Offer jump-back only for user-initiated finishes, after waiters heard
+		// the outcome.
+		m = m.askJumpBackToAgent(rexTarget, outcome)
 	}
 	var gitCmd tea.Cmd
 	if msg.record.Status != store.AgentEditDiscarded {

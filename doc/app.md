@@ -307,7 +307,16 @@ Diff, blame, the document previews, review mode and the message history are all 
 #### choice_overlay.go
 
 - `choiceOverlay` is the editor's one modal decision box: title, styled body lines (`overlayLine`: plain, strong, dim, or a highlighted line the user must not miss), and choice buttons. ←/→ or Tab move, Enter picks, y/n pick the first/last, Esc picks the last (the safe choice); everything else is swallowed. Its keys come first in Update, and it counts in `overlayOpen` and the paste guard.
-- `handleChoiceKey` closes it and dispatches on its `kind`: the `:rm` confirmation (`removePathChoice`, payload in `confirmRm`), clearing clean non-active tabs (`clearTabsChoice` / `askClearOtherTabs` → `closeOtherTabs`), an external request (`resolveExternalChoice`), or leaving a live review session (`quitReviewSessionChoice` → `quitReviewSession`, review_session.go).
+- `handleChoiceKey` closes it and dispatches on its `kind`: the `:rm` confirmation (`removePathChoice`, payload in `confirmRm`), clearing clean non-active tabs (`clearTabsChoice` / `askClearOtherTabs` → `closeOtherTabs`), an external request (`resolveExternalChoice`), leaving a live review session (`quitReviewSessionChoice` → `quitReviewSession`, review_session.go), agent edit decisions (`resolveAgentEditsChoice`), or jumping back to an agent's Rex tab (`choiceJumpBackToAgent` → `jumpToRexTargetCmd`, rex.go).
+
+#### rex.go
+
+- `RexSessionTargets` (`NewRexSessionTargets`) — mutex-protected map shared between `ExternalReceiver` and `Model` storing each pending edit session's registered Rex agent target (`Set`, `Get`, `Take`, `Delete`). Walkthrough and tour sessions store their target on `externalSession.rexTarget`.
+- `Model.WithRex` / `ExternalReceiver.WithRex` — attaches the detected `rexterm.Environment` and shared `RexSessionTargets`. When `env.Detected` is false, all Rex replies, jump-back prompts, and chat links stay disabled.
+- `askJumpBackToAgent` / `jumpBackToAgentChoice` / `jumpToRexTargetCmd` — after a user-initiated edit session finish (apply, apply & commit, apply & PR, discard) or walkthrough/tour end delivers its outcome to waiting agents, asks via a modal Yes/No overlay whether to switch focus back to the agent's Rex tab; only `Yes` runs `focusRex` off the UI goroutine (`rexJumpResultMsg`).
+- **Clickable `"↗ Back to agent"` links** (`review_comments.go`, `review_threads_panel.go`, `render_line_note.go`, `mouse.go`): when an agent's `reply` carries `--back-to-agent` on a Rex-enabled session, both the floating comment box beside the code (`reviewNoteBackToAgentHit`) and the `Ctrl+H` conversation pane (`handleThreadsPanelClick`) render a styled underlined `↗ Back to agent` link that invokes `jumpToRexTargetCmd` immediately on click.
+
+*Plus: `resolveRexTargetFromWire`, `rexTargetForSession`, `activeReviewRexTarget`, `rexReplySuffix`, `threadConversationFooter`.*
 
 ### Git views
 

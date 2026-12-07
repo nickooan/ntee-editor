@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/nickooan/ntee-editor/internal/extmsg"
+	"github.com/nickooan/ntee-editor/internal/rexterm"
 )
 
 const (
@@ -43,27 +44,32 @@ const (
 )
 
 type toolArguments struct {
-	Session        string   `json:"session"`
-	Path           string   `json:"path"`
-	OldText        *string  `json:"old_text"`
-	NewText        *string  `json:"new_text"`
-	ReplaceAll     bool     `json:"replace_all"`
-	Line           int      `json:"line"`
-	Content        *string  `json:"content"`
-	TimeoutSeconds int      `json:"timeout_seconds"`
-	Offset         int      `json:"offset"`
-	Limit          int      `json:"limit"`
-	Fresh          bool     `json:"fresh"`
-	Drop           bool     `json:"drop"`
-	Include        []string `json:"include"`
-	Result         string   `json:"result"`
-	Note           string   `json:"note"`
-	WorkingDir     string   `json:"working_dir"`
-	Commit         string   `json:"commit"`
-	PullRequest    string   `json:"pull_request"`
-	Base           string   `json:"base"`
-	Comment        string   `json:"comment"`
-	Text           string   `json:"text"`
+	Session               string   `json:"session"`
+	Path                  string   `json:"path"`
+	OldText               *string  `json:"old_text"`
+	NewText               *string  `json:"new_text"`
+	ReplaceAll            bool     `json:"replace_all"`
+	Line                  int      `json:"line"`
+	Content               *string  `json:"content"`
+	TimeoutSeconds        int      `json:"timeout_seconds"`
+	Offset                int      `json:"offset"`
+	Limit                 int      `json:"limit"`
+	Fresh                 bool     `json:"fresh"`
+	Drop                  bool     `json:"drop"`
+	Include               []string `json:"include"`
+	Result                string   `json:"result"`
+	Note                  string   `json:"note"`
+	WorkingDir            string   `json:"working_dir"`
+	Commit                string   `json:"commit"`
+	PullRequest           string   `json:"pull_request"`
+	Base                  string   `json:"base"`
+	Comment               string   `json:"comment"`
+	Text                  string   `json:"text"`
+	EnableTerminalTabJump bool     `json:"enable_terminal_tab_jump"`
+	TerminalTabID         string   `json:"terminal_tab_id"`
+	RexSession            string   `json:"rex_session"`
+	RexServer             string   `json:"rex_server"`
+	BackToAgent           bool     `json:"back_to_agent"`
 }
 
 type textContent struct {
@@ -270,6 +276,12 @@ func (tools *editTools) call(ctx context.Context, name string, raw json.RawMessa
 	if arguments.WorkingDir != "" && !takesWorkingDir(name) {
 		return textResult(name+" takes no working_dir", true)
 	}
+	if arguments.BackToAgent && name != toolCommentReply {
+		return textResult(name+" takes no back_to_agent — only "+toolCommentReply+" does", true)
+	}
+	if (arguments.EnableTerminalTabJump || arguments.TerminalTabID != "" || arguments.RexSession != "" || arguments.RexServer != "") && !takesRexTarget(name) {
+		return textResult(name+" takes no Rex tab-jump arguments", true)
+	}
 	workingDirNote := ""
 	if arguments.WorkingDir != "" {
 		changed, err := tools.useWorkingDir(arguments.WorkingDir)
@@ -296,6 +308,10 @@ func (tools *editTools) call(ctx context.Context, name string, raw json.RawMessa
 
 func (tools *editTools) callEditor(ctx context.Context, name string, arguments toolArguments) toolResult {
 	command, payload, err := commandFor(name, arguments)
+	if err != nil {
+		return textResult(err.Error(), true)
+	}
+	rexTarget, err := tools.resolveRexTarget(arguments)
 	if err != nil {
 		return textResult(err.Error(), true)
 	}
@@ -352,6 +368,7 @@ func (tools *editTools) callEditor(ctx context.Context, name string, arguments t
 		}
 		if name == toolReplace || name == toolWrite {
 			request = extmsg.WithExpect(request, tools.versionOf(absolutePath))
+			request = extmsg.WithRexTarget(request, rexTarget)
 		}
 		if name == toolEnd {
 			timeout = tools.config.EndTimeout
@@ -489,6 +506,38 @@ func needsPath(name string) bool {
 
 func takesWorkingDir(name string) bool {
 	return needsPath(name) || showNeedsPath(name) || name == toolSandbox
+}
+
+func takesRexTarget(name string) bool {
+	return name == toolReplace || name == toolWrite || name == toolShow || name == toolWalkthrough
+}
+
+// resolveRexTarget validates optional Rex tab-jump arguments, falling back to
+// this MCP process's inherited REX_* environment variables when enabled
+// without explicit IDs.
+func (tools *editTools) resolveRexTarget(arguments toolArguments) (*extmsg.RexTarget, error) {
+	if !arguments.EnableTerminalTabJump {
+		if arguments.TerminalTabID != "" || arguments.RexSession != "" || arguments.RexServer != "" {
+			return nil, errors.New("pass enable_terminal_tab_jump: true to use terminal_tab_id, rex_session or rex_server")
+		}
+		return nil, nil
+	}
+	block := cmp.Or(strings.TrimSpace(arguments.TerminalTabID), tools.config.RexEnv.Location.Block)
+	session := cmp.Or(strings.TrimSpace(arguments.RexSession), tools.config.RexEnv.Location.Session)
+	server := cmp.Or(strings.TrimSpace(arguments.RexServer), tools.config.RexEnv.Location.Server)
+	if block == "" {
+		return nil, errors.New("enable_terminal_tab_jump requires terminal_tab_id ($REX_BLOCK) — none was given and REX_BLOCK is not set in the MCP environment")
+	}
+	if !rexterm.ValidateID(block) {
+		return nil, fmt.Errorf("bad terminal_tab_id %q — pass your Rex block id ($REX_BLOCK)", block)
+	}
+	if session != "" && !rexterm.ValidateID(session) {
+		return nil, fmt.Errorf("bad rex_session %q — pass your Rex session id ($REX_SESSION)", session)
+	}
+	if server != "" && !rexterm.ValidateServer(server) {
+		return nil, fmt.Errorf("bad rex_server %q — pass your Rex server ($REX_SERVER)", server)
+	}
+	return &extmsg.RexTarget{Block: block, Session: session, Server: server}, nil
 }
 
 func knownTool(name string) bool {

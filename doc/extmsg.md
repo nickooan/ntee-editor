@@ -101,3 +101,12 @@ The sending side of edit sessions and reads, shared by `ntee --msg --msg-edit-se
 - `EditRequest` — an edit command's wire text: command and `--edit-session=` option (left out for a `read` or `staged` without a session), the `--agent=` option for `write`/`replace`/`end`/`status` when an agent is given, the file when there is one, and for `write`/`replace` the payload after the `---` line. A request over `MaxMessageBytes` is refused before it is sent.
 - `EditWaitRequest` — an edit session's `wait` carrying the sender's `--wait=` budget.
 - `SendEdit` — sends one edit request under a context: `show`, `read` and `status` read a body reply, the rest one line.
+
+### rex.go
+
+Wire helpers for optional Superlogical Rex terminal tab jumping (see [rexterm.md](rexterm.md)):
+
+- `CommandInfo` / `InfoRequest` / `InfoReply` / `ParseInfoReply` — lightweight capability probe (`info`) reporting `terminal=rex` (plus editor block/session/server when external messages are enabled) or `terminal=other`.
+- `RexTargetOption` (`--rex-target=`) / `EncodeRexTarget` / `DecodeRexTarget` / `WithRexTarget` — URL-encoded agent Rex target (`block`, optional `session`/`server`) attached to `write`, `replace`, `open`, or `review`.
+- `BackToAgentOption` (`--back-to-agent`) / `WithBackToAgent` — flag on `reply` asking the editor to append a clickable `↗ Back to agent` link to the agent's review comment reply.
+- `WithRexEditorIdentity` / `RexEditorIn` and `WithRexJumpToEditor` / `RexJumpIn` — shared reply markers carrying the editor's own Rex block/session IDs on session start and its `rex block focus` jump command when ready for review.

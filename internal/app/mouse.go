@@ -152,8 +152,13 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 		if _, onNote := m.lineNoteHit(mo.X, mo.Y); onNote {
 			return m, nil // the box covers the code under it: no cursor jump there
 		}
-		if _, onNote := m.reviewNoteHit(mo.X, mo.Y); onNote {
+		if box, onNote := m.reviewNoteHit(mo.X, mo.Y); onNote {
 			if mo.Button == tea.MouseLeft {
+				if m.reviewNoteBackToAgentHit(box, mo.X, mo.Y) {
+					if target, ok := m.activeReviewRexTarget(); ok {
+						return m, m.jumpToRexTargetCmd(target)
+					}
+				}
 				return m.reviewNoteClick(), nil
 			}
 			return m, nil
@@ -188,6 +193,11 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 				return next, nil
 			}
 			if m.mode == modeReview {
+				if mo.Button == tea.MouseLeft {
+					if next, cmd, handled := m.handleThreadsPanelClick(mo.X, mo.Y); handled {
+						return next, cmd
+					}
+				}
 				next, hit := m.handleReviewClick(mo.X, mo.Y)
 				if hit && mo.Button == tea.MouseLeft {
 					next = next.armDrag(modeReview)

@@ -274,6 +274,15 @@ func (m Model) renderThreadsPanel(width, height int) string {
 	return strings.Join(lines, "\n")
 }
 
+func (m Model) threadConversationFooter(thread store.ReviewThread, width int) []string {
+	if draft := m.review.comment; draft.open && draft.inPane && draft.thread == thread.ID {
+		footer := append([]string{panelRuleStyle.Render(strings.Repeat("─", width))},
+			draft.input.rows("› ", "… ", "", paneChatRows, width)...)
+		return append(footer, wrappedHint("Enter send · Shift+Enter/Ctrl+J newline · PgUp/PgDn scroll · Esc back", width)...)
+	}
+	return wrappedHint("Enter answer · PgUp/PgDn scroll · Esc back", width)
+}
+
 // renderThreadConversation is one thread in full — its code, then every
 // message under its author and time — scrolled from its end, over the chat
 // input the user keeps talking in.
@@ -282,15 +291,9 @@ func (m Model) renderThreadConversation(thread store.ReviewThread, width, height
 		panelStrongStyle.Render(truncateRunes(thread.ID+" · "+shortPath(thread.Rel)+" "+threadLinesLabel(thread), width)),
 		panelDimStyle.Render(truncateRunes(m.threadStatusText(thread), width)),
 	}
-	var footer []string
-	if draft := m.review.comment; draft.open && draft.inPane && draft.thread == thread.ID {
-		footer = append([]string{panelRuleStyle.Render(strings.Repeat("─", width))},
-			draft.input.rows("› ", "… ", "", paneChatRows, width)...)
-		footer = append(footer, wrappedHint("Enter send · Shift+Enter/Ctrl+J newline · PgUp/PgDn scroll · Esc back", width)...)
-	} else {
-		footer = wrappedHint("Enter answer · PgUp/PgDn scroll · Esc back", width)
-	}
-	body := m.cachedConversationLines(thread, width)
+	footer := m.threadConversationFooter(thread, width)
+	_, canJump := m.activeReviewRexTarget()
+	body, _ := m.cachedConversationLines(thread, width, canJump)
 	visible := max(1, height-len(header)-len(footer))
 	scroll := input.Clamp(m.review.threadsPanel.scroll, 0, max(0, len(body)-visible))
 	end := len(body) - scroll
@@ -302,10 +305,57 @@ func (m Model) renderThreadConversation(thread store.ReviewThread, width, height
 	return strings.Join(append(lines, footer...), "\n")
 }
 
-func (m Model) cachedConversationLines(thread store.ReviewThread, width int) []string {
+// handleThreadsPanelClick maps a left-click in the right-side comments pane to
+// clickable actions (such as "↗ Back to agent" on a reply). It returns handled
+// true for any click inside the aside pane so clicks never fall through to the
+// review diff beside it.
+func (m Model) handleThreadsPanelClick(x, y int) (Model, tea.Cmd, bool) {
+	asideWidth := m.threadsPanelWidth()
+	if asideWidth == 0 {
+		return m, nil, false
+	}
+	asideLeft := m.sidebarWidth() + m.mainPaneWidth()
+	if x < asideLeft || x >= asideLeft+asideWidth {
+		return m, nil, false
+	}
+	innerHeight := m.bodyHeight() - 2
+	asideRow := y - 2
+	asideCol := x - (asideLeft + 1)
+	if asideRow < 0 || asideRow >= innerHeight || asideCol < 0 || asideCol >= asideWidth-2 {
+		return m, nil, true
+	}
+	threads := reviewThreadsOf(m)
+	panel := m.review.threadsPanel
+	if !panel.detail || len(threads) == 0 {
+		return m, nil, true
+	}
+	target, canJump := m.activeReviewRexTarget()
+	if !canJump {
+		return m, nil, true
+	}
+	thread := threads[input.Clamp(panel.index, 0, len(threads)-1)]
+	width := asideWidth - 4
+	const headerRows = 2
+	footer := m.threadConversationFooter(thread, width)
+	body, linkRows := m.cachedConversationLines(thread, width, true)
+	visible := max(1, innerHeight-headerRows-len(footer))
+	scroll := input.Clamp(panel.scroll, 0, max(0, len(body)-visible))
+	end := len(body) - scroll
+	start := max(0, end-visible)
+	bodyRow := asideRow - headerRows
+	if bodyRow < 0 || bodyRow >= end-start {
+		return m, nil, true
+	}
+	if linkRows[start+bodyRow] && asideCol >= 2 && asideCol < 2+ansi.StringWidth(backToAgentLinkLabel) {
+		return m, m.jumpToRexTargetCmd(target), true
+	}
+	return m, nil, true
+}
+
+func (m Model) cachedConversationLines(thread store.ReviewThread, width int, canJump bool) ([]string, map[int]bool) {
 	f := m.frames
 	if f == nil {
-		return conversationLines(thread, width)
+		return conversationLines(thread, width, canJump)
 	}
 	lastLen := 0
 	var lastAt int64
@@ -322,10 +372,11 @@ func (m Model) cachedConversationLines(thread store.ReviewThread, width int) []s
 		f.convSelected == thread.Selected &&
 		f.convMsgCount == len(thread.Messages) &&
 		f.convLastMsgLen == lastLen &&
-		f.convLastMsgAt == lastAt {
-		return f.convLines
+		f.convLastMsgAt == lastAt &&
+		f.convCanJump == canJump {
+		return f.convLines, f.convLinkRows
 	}
-	lines := conversationLines(thread, width)
+	lines, linkRows := conversationLines(thread, width, canJump)
 	f.convOk = true
 	f.convThreadID = thread.ID
 	f.convWidth = width
@@ -335,14 +386,18 @@ func (m Model) cachedConversationLines(thread store.ReviewThread, width int) []s
 	f.convMsgCount = len(thread.Messages)
 	f.convLastMsgLen = lastLen
 	f.convLastMsgAt = lastAt
+	f.convCanJump = canJump
 	f.convLines = lines
-	return lines
+	f.convLinkRows = linkRows
+	return lines, linkRows
 }
 
 // conversationLines lays a thread out in full: its quoted code, then each
-// message under its author and time, word-wrapped to width.
-func conversationLines(thread store.ReviewThread, width int) []string {
+// message under its author and time, word-wrapped to width, plus the row
+// indices of any clickable Back-to-agent links.
+func conversationLines(thread store.ReviewThread, width int, canJump bool) ([]string, map[int]bool) {
 	lines := []string{""}
+	var linkRows map[int]bool
 	for index, code := range thread.Code {
 		if index == maxConversationCodeLines {
 			lines = append(lines, panelDimStyle.Render("│ … "+strconv.Itoa(len(thread.Code)-index)+" more lines"))
@@ -362,8 +417,15 @@ func conversationLines(thread store.ReviewThread, width int) []string {
 		for _, line := range strings.Split(ansi.Wordwrap(message.Text, max(10, width-2), ""), "\n") {
 			lines = append(lines, baseStyle.Render(truncateRunes("  "+line, width)))
 		}
+		if message.Author == store.ThreadAuthorAgent && message.BackToAgent && canJump {
+			if linkRows == nil {
+				linkRows = map[int]bool{}
+			}
+			linkRows[len(lines)] = true
+			lines = append(lines, baseStyle.Render("  ")+reviewLinkStyle.Render(truncateRunes(backToAgentLinkLabel, max(1, width-2))))
+		}
 	}
-	return lines
+	return lines, linkRows
 }
 
 // maxConversationCodeLines caps the code quoted above a conversation.

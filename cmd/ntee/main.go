@@ -30,6 +30,7 @@ import (
 	"github.com/nickooan/ntee-editor/internal/extmsg"
 	"github.com/nickooan/ntee-editor/internal/lsp"
 	"github.com/nickooan/ntee-editor/internal/lspsetup"
+	"github.com/nickooan/ntee-editor/internal/rexterm"
 	"github.com/nickooan/ntee-editor/internal/staging"
 	"github.com/nickooan/ntee-editor/internal/store"
 )
@@ -203,20 +204,23 @@ func runEditor(absRoot, startFile string, startLine int) int {
 		settingsStore = store.NewCachedExternalSettings(store.NewGlobalExternalSettings(globalDir))
 	}
 
+	rexEnv := rexterm.Detect()
+	rexTargets := app.NewRexSessionTargets()
+
 	var historyStore store.ExternalHistoryStore = store.NewMemoryExternalHistory()
 	var receiver *app.ExternalReceiver
 	if startFile == "" {
 		if history, err := store.NewExternalHistory(absRoot); err == nil {
 			historyStore = history
 		}
-		receiver = app.NewExternalReceiver(absRoot, settingsStore, historyStore).WithAgentEdits(agentEdits)
+		receiver = app.NewExternalReceiver(absRoot, settingsStore, historyStore).WithAgentEdits(agentEdits).WithRex(rexEnv, rexTargets)
 		model = model.WithAgentEdits(agentEdits)
 	}
 	server, socketPath, socketProblem := listenForExternalMessages(absRoot, receiver)
 	if server != nil {
 		defer server.Close()
 	}
-	model = model.WithExternal(settingsStore, historyStore, socketPath, socketProblem)
+	model = model.WithExternal(settingsStore, historyStore, socketPath, socketProblem).WithRex(rexEnv, rexTargets)
 	if startFile != "" {
 		model = model.WithOnlyFile(startFile).WithStartFile(startFile, startLine)
 	}

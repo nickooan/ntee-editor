@@ -12,6 +12,7 @@ import (
 
 	"github.com/nickooan/ntee-editor/internal/extmsg"
 	"github.com/nickooan/ntee-editor/internal/filetree"
+	"github.com/nickooan/ntee-editor/internal/rexterm"
 	"github.com/nickooan/ntee-editor/internal/staging"
 	"github.com/nickooan/ntee-editor/internal/store"
 )
@@ -35,6 +36,9 @@ type externalMessageMsg struct {
 	sessionAutoStart bool
 	// agent is the sending agent's id (--agent=), "" when unnamed.
 	agent string
+	// rexTarget and backToAgent carry optional Rex tab-jump metadata.
+	rexTarget   *extmsg.RexTarget
+	backToAgent bool
 }
 
 // externalReplyWait bounds how long a sender waits for the UI's outcome
@@ -61,6 +65,8 @@ type ExternalReceiver struct {
 	replyWait     time.Duration // how long a request waits for the UI's outcome
 	sessionWait   time.Duration // how long a session's wait waits for the user
 	agentEdits    *staging.Registry
+	rexEnv        rexterm.Environment
+	rexTargets    *RexSessionTargets
 
 	sinkMu sync.Mutex
 	sink   func(msg any)
@@ -115,12 +121,15 @@ func (r *ExternalReceiver) Handle(text string) string {
 	if err != nil {
 		return extmsg.ErrorReply("cannot read the external-message settings: " + err.Error())
 	}
+	message, parseErr := extmsg.Parse(text)
+	if parseErr == nil && message.Command == extmsg.CommandInfo {
+		return extmsg.InfoReply(r.rexEnv.Detected, settings.Enabled, r.rexEnv.Location)
+	}
 	if !settings.Enabled {
 		return extmsg.ErrorReply("external messages are disabled — enable them in ntee under Ctrl+T › external")
 	}
-	message, err := extmsg.Parse(text)
-	if err != nil {
-		return extmsg.ErrorReply(err.Error())
+	if parseErr != nil {
+		return extmsg.ErrorReply(parseErr.Error())
 	}
 	// The request that makes an edit session the user's — the last check,
 	// or an older session's last end — goes on to the UI.
@@ -220,7 +229,15 @@ func (r *ExternalReceiver) Handle(text string) string {
 	}
 
 	reply := make(chan string, 1)
-	queued := externalMessageMsg{record: record, sessionKind: message.SessionKind, reply: reply, sessionAutoStart: settings.SessionAutoStart, agent: message.Agent}
+	queued := externalMessageMsg{
+		record:           record,
+		sessionKind:      message.SessionKind,
+		reply:            reply,
+		sessionAutoStart: settings.SessionAutoStart,
+		agent:            message.Agent,
+		rexTarget:        message.RexTarget,
+		backToAgent:      message.BackToAgent,
+	}
 	if isEditEnd {
 		queued.agentEdits = agentEditSettings{policy: settings.AgentEditPolicy, keep: settings.AgentEditKeep}
 	}

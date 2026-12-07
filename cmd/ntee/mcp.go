@@ -9,6 +9,7 @@ import (
 
 	"github.com/nickooan/ntee-editor/internal/app"
 	"github.com/nickooan/ntee-editor/internal/mcpserver"
+	"github.com/nickooan/ntee-editor/internal/rexterm"
 )
 
 // serveAgentTools is --mcp: the agent edit tools over MCP on stdio until
@@ -25,6 +26,7 @@ func serveAgentTools(editorRoot string) int {
 		RequestTimeout: editRequestTimeout,
 		EndTimeout:     editEndTimeout,
 		SandboxTimeout: editSandboxTimeout,
+		RexEnv:         rexterm.Detect(),
 	})
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "ntee --mcp:", err)

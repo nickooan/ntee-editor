@@ -86,10 +86,14 @@ func (m Model) handleExternalMessage(msg externalMessageMsg) (tea.Model, tea.Cmd
 		return m, m.saveExternalStatusCmd(pending, store.ExternalFailed, problem)
 	}
 
+	rexSuffix := ""
+	if target, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexTarget); ok {
+		rexSuffix = m.rexReplySuffix(&target, true, true)
+	}
 	m, cmds := m.supersedePendingExternal()
 	if m.mode == modeQuery && !m.overlayOpen() {
 		next, cmd := m.carryOutExternal(pending)
-		sendExternalReply(msg.reply, next.externalOutcome(pending))
+		sendExternalReply(msg.reply, next.externalOutcome(pending)+rexSuffix)
 		return next, tea.Batch(append(cmds, cmd)...)
 	}
 	if m.choice.kind == choiceRemovePath {
@@ -100,7 +104,7 @@ func (m Model) handleExternalMessage(msg externalMessageMsg) (tea.Model, tea.Cmd
 	}
 	m.external.pending = &pending
 	m.choice = m.externalChoice(pending)
-	sendExternalReply(msg.reply, "waiting for the user to confirm")
+	sendExternalReply(msg.reply, "waiting for the user to confirm"+rexSuffix)
 	return m, tea.Batch(cmds...)
 }
 

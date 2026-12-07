@@ -53,10 +53,11 @@ const (
 
 // ReviewThreadMessage is one message of a thread.
 type ReviewThreadMessage struct {
-	Author ReviewThreadAuthor `json:"author"`
-	Agent  string             `json:"agent"` // the answering agent's id; "" for the user or an unnamed agent
-	Text   string             `json:"text"`
-	At     time.Time          `json:"at"`
+	Author      ReviewThreadAuthor `json:"author"`
+	Agent       string             `json:"agent"` // the answering agent's id; "" for the user or an unnamed agent
+	Text        string             `json:"text"`
+	At          time.Time          `json:"at"`
+	BackToAgent bool               `json:"backToAgent,omitempty"`
 }
 
 // The caps that keep one session's threads — and so its one record —

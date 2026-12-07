@@ -1,6 +1,9 @@
 package mcpserver
 
-import "fmt"
+import (
+	"fmt"
+	"maps"
+)
 
 // instructions is sent at initialize: it teaches the agent when and how to
 // use the edit tools instead of writing files itself, and the show tools to
@@ -40,6 +43,81 @@ User comments: in a walkthrough's review or an edit session's review, the user c
 - Answer each with comment_reply (comment id, text): a few short, clear lines (ideally 1–4, at most 2 KiB). The user reads it in a small box beside the code (cut with … when long) and chats on with you from the review, so keep each answer to the point — no long text, logs or big code blocks. For a longer explanation, say so in one line and continue in your terminal.
 - To change the code, change it as usual (an edit session: stage it, edit_end, edit_wait; a walkthrough: edit the file and send it again with walkthrough_step). If your change touches the commented lines, answer first with what you changed and why: the comment then shows as outdated.
 - Then wait again. In an edit session the user is deciding, stage a change only when they ask for one or it is clearly needed: that edit sends the session back to editing, and you end it again once done.`
+
+const rexInstructions = `
+
+Rex terminal tab jump (Superlogical Rex): the running ntee editor is inside Rex terminal.
+- Double-check that you are also running in the SAME Rex terminal ($TERM_PROGRAM=rex, $REX_BLOCK, $REX_SESSION, $REX_SERVER). If you are not in Rex or are connected to a different Rex server, do NOT pass enable_terminal_tab_jump.
+- When starting an edit session (edit_replace or edit_write), a walkthrough (walkthrough_step), or show_code, you may pass enable_terminal_tab_jump: true and terminal_tab_id: "$REX_BLOCK" (plus optional rex_session: "$REX_SESSION" and rex_server: "$REX_SERVER"; if omitted, ntee --mcp falls back to its inherited REX_* environment variables).
+- On session creation, the editor returns its own Rex block and session ID (rex editor: block=… session=…).
+- When the session is ready for the user to review, the editor's reply includes a jump command (rex jump to editor: rex block focus …) — run that command to switch the user to the editor tab, then call edit_wait or walkthrough_wait.
+- After the user applies, commits, opens a PR, discards, or finishes a walkthrough/tour, the editor asks the user whether to jump back to your Rex tab.
+- In review comments (comment_reply), if your reply needs too much detail for the small box beside the code, write a short pointer and pass back_to_agent: true so the editor appends a clickable "↗ Back to agent" link that jumps the user straight to your Rex tab.`
+
+func instructionsFor(rexEnabled bool) string {
+	if !rexEnabled {
+		return instructions
+	}
+	return instructions + rexInstructions
+}
+
+var (
+	enableTerminalTabJumpProperty = map[string]any{
+		"type":        "boolean",
+		"description": "Enable Rex terminal tab jumping between your agent tab and the ntee editor tab. Set true only after confirming you are in the same Rex terminal.",
+	}
+	terminalTabIDProperty = map[string]any{
+		"type":        "string",
+		"description": "Your Rex block/pane ID ($REX_BLOCK) so the editor can jump back to your tab. Optional when ntee --mcp inherited REX_BLOCK.",
+	}
+	rexSessionProperty = map[string]any{
+		"type":        "string",
+		"description": "Your Rex session ID ($REX_SESSION). Optional when ntee --mcp inherited REX_SESSION or when sharing the editor's session.",
+	}
+	rexServerProperty = map[string]any{
+		"type":        "string",
+		"description": "Your Rex server endpoint ($REX_SERVER), checked by the editor to ensure both tabs share the same Rex server. Optional when ntee --mcp inherited REX_SERVER.",
+	}
+	backToAgentProperty = map[string]any{
+		"type":        "boolean",
+		"description": "Append a clickable '↗ Back to agent' link at the end of this reply when the full explanation belongs in your Rex terminal tab.",
+	}
+)
+
+// toolDefinitionsFor returns the MCP tool definitions for tools/list; Rex
+// optional arguments are included only when Rex integration is active.
+func toolDefinitionsFor(rexEnabled bool) []toolDefinition {
+	if !rexEnabled {
+		return toolDefinitions
+	}
+	out := make([]toolDefinition, len(toolDefinitions))
+	for index, definition := range toolDefinitions {
+		out[index] = definition
+		var extra map[string]any
+		switch definition.Name {
+		case toolReplace, toolWrite, toolShow, toolWalkthrough:
+			extra = map[string]any{
+				"enable_terminal_tab_jump": enableTerminalTabJumpProperty,
+				"terminal_tab_id":          terminalTabIDProperty,
+				"rex_session":              rexSessionProperty,
+				"rex_server":               rexServerProperty,
+			}
+		case toolCommentReply:
+			extra = map[string]any{
+				"back_to_agent": backToAgentProperty,
+			}
+		}
+		if len(extra) == 0 {
+			continue
+		}
+		schema := maps.Clone(definition.InputSchema)
+		properties := maps.Clone(schema["properties"].(map[string]any))
+		maps.Copy(properties, extra)
+		schema["properties"] = properties
+		out[index].InputSchema = schema
+	}
+	return out
+}
 
 type toolDefinition struct {
 	Name        string         `json:"name"`

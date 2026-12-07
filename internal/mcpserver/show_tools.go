@@ -111,6 +111,10 @@ func (tools *editTools) callShow(ctx context.Context, name string, arguments too
 	if err := checkShowArguments(name, arguments); err != nil {
 		return textResult(err.Error()+" — nothing was sent", true)
 	}
+	rexTarget, err := tools.resolveRexTarget(arguments)
+	if err != nil {
+		return textResult(err.Error()+" — nothing was sent", true)
+	}
 	var paths []string
 	if showNeedsPath(name) {
 		target := tools.resolve(arguments.Path)
@@ -124,7 +128,7 @@ func (tools *editTools) callShow(ctx context.Context, name string, arguments too
 		return textResult(noShowEditorText(err), true)
 	}
 	if name == toolShow {
-		request := extmsg.BuildRequest(extmsg.CommandOpen, "", "", paths, arguments.Note)
+		request := extmsg.WithRexTarget(extmsg.BuildRequest(extmsg.CommandOpen, "", "", paths, arguments.Note), rexTarget)
 		line, _, _, err := extmsg.SendEdit(ctx, socketPath, extmsg.CommandOpen, request, tools.config.RequestTimeout)
 		if err != nil {
 			return textResult("cannot reach the editor: "+err.Error(), true)
@@ -140,7 +144,8 @@ func (tools *editTools) callShow(ctx context.Context, name string, arguments too
 	command, request, timeout := "", "", tools.config.RequestTimeout
 	switch name {
 	case toolWalkthrough:
-		command, request = extmsg.CommandReview, extmsg.BuildRequest(extmsg.CommandReview, arguments.Base, option, paths, arguments.Note)
+		command = extmsg.CommandReview
+		request = extmsg.WithRexTarget(extmsg.BuildRequest(extmsg.CommandReview, arguments.Base, option, paths, arguments.Note), rexTarget)
 	case toolWalkthroughEnd:
 		command, request = extmsg.CommandEnd, extmsg.BuildRequest(extmsg.CommandEnd, "", option, nil, "")
 	case toolWalkthroughWait:
@@ -236,6 +241,9 @@ func (tools *editTools) callCommentReply(ctx context.Context, arguments toolArgu
 		return textResult(noShowEditorText(err), true)
 	}
 	request := extmsg.BuildRequest(extmsg.CommandReply, arguments.Comment, "", nil, text)
+	if arguments.BackToAgent {
+		request = extmsg.WithBackToAgent(request)
+	}
 	line, _, _, err := extmsg.SendEdit(ctx, socketPath, extmsg.CommandReply, request, tools.config.RequestTimeout)
 	if err != nil {
 		return textResult("cannot reach the editor: "+err.Error(), true)

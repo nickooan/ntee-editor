@@ -306,7 +306,7 @@ func (m Model) quitReviewSession() (Model, tea.Cmd) {
 	if !m.reviewSessionRunning() {
 		return m.exitReview(), nil
 	}
-	id, files := m.session.id, reviewFileCount(m.session.reviews)
+	id, files, rexTarget := m.session.id, reviewFileCount(m.session.reviews), m.session.rexTarget
 	m, save := m.saveReviewSession(store.ExternalReviewed, "the user quit the review")
 	if m.session.complete {
 		m = m.endSession("was finished — the user reviewed all "+strconv.Itoa(files)+" files", true)
@@ -315,6 +315,9 @@ func (m Model) quitReviewSession() (Model, tea.Cmd) {
 	}
 	m = m.exitReview()
 	m.notice = "review session " + id + " ended"
+	if rexTarget != nil {
+		m = m.askJumpBackToAgent(*rexTarget, "review session "+id+" ended")
+	}
 	return m, save
 }
 

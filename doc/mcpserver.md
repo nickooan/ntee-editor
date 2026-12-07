@@ -46,7 +46,7 @@ Sessions are automatic: one generated id per server process (`mcp-<start time>-<
 
 ### server.go
 
-- `Serve` — the server loop: reads one message per line (at most `maxLineBytes`, 16 MiB; a longer line is drained and answered with a parse error), answers until stdin ends or the context is done. `initialize` echoes a known protocol version (else `2025-06-18`) and carries the instructions. Bad JSON gets -32700, a request without `jsonrpc: "2.0"` or a method -32600, an unknown method -32601, a call without a known tool name -32602.
+- `Serve` — the server loop: reads one message per line (at most `maxLineBytes`, 16 MiB; a longer line is drained and answered with a parse error), answers until stdin ends or the context is done. `initialize` echoes a known protocol version (else `2025-06-18`) and carries the instructions (`instructionsFor`), and `tools/list` serves `toolDefinitionsFor`. Both call `rexEnabled`, which probes the running editor with `extmsg.CommandInfo` (falling back to `Config.RexEnv.Detected` when no editor is open yet) so Rex instructions and optional tab-jump / `back_to_agent` parameters are exposed only when Rex terminal integration is active. Bad JSON gets -32700, a request without `jsonrpc: "2.0"` or a method -32600, an unknown method -32601, a call without a known tool name -32602.
 - `startCall` — runs one tool call on its goroutine, tracked in `inflight` for cancellation; its result is written only if it was not cancelled.
 
 *Plus: `readLine`, `dispatch`, `initializeResult`, `cancel`, `reply`.*
@@ -61,7 +61,7 @@ Every part of a reply the tools act on — the phrases `overReply` and the `edit
 - `forTools` — rewrites the editor's `ntee --msg` hints into tool terms (`call edit_wait`, `read_file shows`, `read it again (read_file)`, `pass line`, `with replace_all`), so the agent is never told to run a command it does not use.
 - `sessionFor` / `sessionClosed` / `sessionOver` (with `overReply`) — the automatic session id, as described under Architecture. `sessionReopened` undoes `sessionOver` when an `edit_wait` brings the user's comments: a follow-up edit without a session goes back to that session (a ready one takes it from its own agent and goes back to editing).
 
-*Plus: `newEditTools`, `textResult`, `noEditorText`, `stillWaitingText`, `needsPath`, `knownTool`.*
+*Plus: `newEditTools`, `resolveRexTarget`, `takesRexTarget`, `textResult`, `noEditorText`, `stillWaitingText`, `needsPath`, `knownTool`.*
 
 ### show_tools.go
 
@@ -77,7 +77,7 @@ The show tools change nothing; they put code in front of the user. They take no 
 
 ### instructions.go
 
-- `instructions` — the teaching text sent at `initialize` (its last part, "User comments", teaches the comment flow above): when to use the tools, the read → replace → end → wait flow (read with `read_file`, since Read, Grep and Glob see only the disk), the matching rules, and what each outcome asks of the agent. Its "Showing code" part teaches the show tools: `show_code` for one key place, a walkthrough for several (read first, plan the stops in reading order, one point per stop), and how to write a note for the small box beside the code — a few short, friendly lines, light markdown, no long paragraphs.
-- `toolDefinitions` — `editToolDefinitions` then `showToolDefinitions` (no `session` property: the show tools have none), with their JSON schemas and hints (`readOnlyHint` for read_file, status and wait; `destructiveHint` for discard).
+- `instructions` / `instructionsFor` — the teaching text sent at `initialize` (its last part, "User comments", teaches the comment flow above; when Rex is active, `rexInstructions` adds the same-Rex verification rule, tab-jump args, jump-to-editor handling, and `comment_reply`'s `back_to_agent` link): when to use the tools, the read → replace → end → wait flow (read with `read_file`, since Read, Grep and Glob see only the disk), the matching rules, and what each outcome asks of the agent. Its "Showing code" part teaches the show tools: `show_code` for one key place, a walkthrough for several (read first, plan the stops in reading order, one point per stop), and how to write a note for the small box beside the code — a few short, friendly lines, light markdown, no long paragraphs.
+- `toolDefinitions` / `toolDefinitionsFor` — `editToolDefinitions` then `showToolDefinitions` (no `session` property: the show tools have none), with their JSON schemas and hints (`readOnlyHint` for read_file, status and wait; `destructiveHint` for discard). When Rex is active, `toolDefinitionsFor` clones and adds optional `enable_terminal_tab_jump`, `terminal_tab_id`, `rex_session`, and `rex_server` to `edit_replace`, `edit_write`, `show_code`, and `walkthrough_step`, plus `back_to_agent` to `comment_reply`.
 
 *Plus: `objectSchema`, which adds the optional `session` property to every edit tool (`read_file` has its own schema, with `offset` and `limit`).*

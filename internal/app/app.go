@@ -24,6 +24,7 @@ import (
 	"github.com/nickooan/ntee-editor/internal/input"
 	"github.com/nickooan/ntee-editor/internal/keymap"
 	"github.com/nickooan/ntee-editor/internal/lsp"
+	"github.com/nickooan/ntee-editor/internal/rexterm"
 	"github.com/nickooan/ntee-editor/internal/store"
 	"github.com/nickooan/ntee-editor/internal/syntax"
 	"github.com/nickooan/ntee-editor/internal/view"
@@ -104,6 +105,12 @@ type Model struct {
 	// openBrowser opens a clicked op-command output link; injectable like
 	// copyClipboard.
 	openBrowser func(string) error
+	// Rex terminal integration (rex.go): active only when rexEnv.Detected is
+	// true. focusRex is injectable for tests like copyClipboard/openBrowser.
+	rexEnv         rexterm.Environment
+	rexTargets     *RexSessionTargets
+	rexJumpPending *rexterm.Location
+	focusRex       func(rexterm.Location) error
 
 	// gitignore matches the project's .gitignore; matched sidebar entries render
 	// gray. nil when the project has no .gitignore.
@@ -1125,6 +1132,14 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 		}
 		return m, nil
 
+	case rexJumpResultMsg:
+		if msg.err != nil {
+			m.errText = "rex jump: " + msg.err.Error()
+		} else {
+			m.notice = "jumped to agent tab in Rex"
+		}
+		return m, nil
+
 	case inspectMaintMsg:
 		// Landing after Esc is harmless: only cached fields and the transient
 		// notice are touched (same contract as lsp.NoticeMsg).
@@ -1767,7 +1782,9 @@ type frameCache struct {
 	convMsgCount   int
 	convLastMsgLen int
 	convLastMsgAt  int64
+	convCanJump    bool
 	convLines      []string
+	convLinkRows   map[int]bool
 }
 
 // treeEntriesMaxAge bounds how stale the sidebar memo may get when no event

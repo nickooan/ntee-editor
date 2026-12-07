@@ -25,6 +25,7 @@ This directory contains one document per internal package. Each follows the same
 | `internal/mcpserver` | `ntee --mcp`: the agent edit sessions as MCP tools on stdio, each call forwarded to the running editor's socket | [mcpserver.md](mcpserver.md) |
 | `internal/opcmd` | Op-command templates: parses `{$1}`/`{$fpath}`/`{$dpath}` placeholders and renders a shell-quoted command line | [opcmd.md](opcmd.md) |
 | `internal/openapi` | Parses OpenAPI v3 YAML (order-preserving), resolves cross-file `$ref`s, renders the spec preview | [openapi.md](openapi.md) |
+| `internal/rexterm` | Superlogical Rex terminal detection and time-bounded tab/block focusing via the `rex` CLI | [rexterm.md](rexterm.md) |
 | `internal/staging` | Agent edit sessions: edits staged on a copy of each file, saved as one traceable record per session, stacked across sessions (any agent reads the latest content), applied all at once unless a file changed on disk | [staging.md](staging.md) |
 | `internal/store` | Per-project persistence on ntee-db: recents, undo snapshots, drafts, session, corpus cache | [store.md](store.md) |
 | `internal/syntax` | Syntax highlighting: tokenizers and themes producing per-line styled segments | [syntax.md](syntax.md) |

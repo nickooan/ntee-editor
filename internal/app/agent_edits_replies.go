@@ -11,6 +11,7 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickooan/ntee-editor/internal/extmsg"
+	"github.com/nickooan/ntee-editor/internal/rexterm"
 	"github.com/nickooan/ntee-editor/internal/staging"
 	"github.com/nickooan/ntee-editor/internal/store"
 )
@@ -70,7 +71,11 @@ func (m Model) handleAgentEditMessage(msg externalMessageMsg) (tea.Model, tea.Cm
 	case len(failed) > 0 && msg.agentEdits.policy == store.AgentEditPolicyApply:
 		reviewing += " (a check failed, so the user decides)"
 	}
-	sendExternalReply(msg.reply, reviewing+"; to hear the outcome run: ntee --msg --msg-edit-session "+id+" wait")
+	reply := reviewing + "; to hear the outcome run: ntee --msg --msg-edit-session " + id + " wait"
+	if target, ok := m.rexTargetForSession(extmsg.SessionEdit, id); ok {
+		reply = extmsg.WithRexJumpToEditor(reply, rexterm.FocusCommand(m.editorRexLocation(), target.Session))
+	}
+	sendExternalReply(msg.reply, reply)
 	switch {
 	case msg.agentEdits.policy == store.AgentEditPolicyApply && len(bases) > 0:
 		m.notice = "✎ edit session " + id + " builds on " + strings.Join(bases, ", ") + "'s pending edits — review it"

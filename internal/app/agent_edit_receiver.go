@@ -165,6 +165,7 @@ func (r *ExternalReceiver) handleAgentEdit(message extmsg.Message, settings stor
 		if err != nil {
 			return extmsg.ErrorReply(err.Error())
 		}
+		r.rexTargets.Delete(id)
 		r.notify(agentEditsChangedMsg{session: id})
 		return extmsg.OkReply("discarded edit session " + id + " — " + countText(len(record.Files), "staged file") + " dropped, nothing written")
 	case extmsg.CommandSandbox:
@@ -244,6 +245,13 @@ func (r *ExternalReceiver) handleAgentEdit(message extmsg.Message, settings stor
 		if repo, others := r.agentEdits.SessionsInRepo(rel, id, result.BaseSession); len(others) > 0 {
 			text += " · edit session " + others[0].Session + " is also changing " + staging.RepoName(repo) + editingText(others[0].Editing) +
 				" — to join it instead, discard this session and edit in session " + others[0].Session
+		}
+	}
+	if target, ok := resolveRexTargetFromWire(r.rexEnv, message.RexTarget); ok {
+		_, alreadyRegistered := r.rexTargets.Get(id)
+		r.rexTargets.Set(id, target)
+		if result.SessionStart || !alreadyRegistered {
+			text = extmsg.WithRexEditorIdentity(text, r.rexEnv.Location.Session, r.rexEnv.Location.Block)
 		}
 	}
 	if record, ok := r.agentEdits.Snapshot(id); ok {

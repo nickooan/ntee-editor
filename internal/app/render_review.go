@@ -137,6 +137,7 @@ var (
 	reviewHeaderDelStyle  lipgloss.Style
 	reviewUnseenStyle     lipgloss.Style
 	reviewNoteCountStyle  lipgloss.Style
+	reviewLinkStyle       lipgloss.Style
 )
 
 func rebuildReviewStyles() {
@@ -146,6 +147,7 @@ func rebuildReviewStyles() {
 	reviewHeaderDelStyle = lipgloss.NewStyle().Foreground(colRed).Background(colBg)
 	reviewUnseenStyle = lipgloss.NewStyle().Foreground(colOrange).Bold(true).Background(colBgChrome)
 	reviewNoteCountStyle = lipgloss.NewStyle().Foreground(colAqua).Background(colBgChrome)
+	reviewLinkStyle = lipgloss.NewStyle().Foreground(colAqua).Underline(true).Background(colBg)
 }
 
 // renderReview draws the main pane: a one-line header naming the selected

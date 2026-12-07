@@ -31,8 +31,10 @@ type Message struct {
 	// Payload is a write's new content or a replace's EncodeReplace JSON:
 	// everything after the separator line, byte for byte. HasPayload tells
 	// an empty payload (an empty file) from none.
-	Payload    string
-	HasPayload bool
+	Payload     string
+	HasPayload  bool
+	RexTarget   *RexTarget // optional Rex terminal target for tab jumping
+	BackToAgent bool       // reply only: append a clickable Back-to-agent link
 }
 
 const (
@@ -40,6 +42,7 @@ const (
 	CommandReview = "review"
 	CommandEnd    = "end"  // session: the agent closes it
 	CommandWait   = "wait" // session: wait for the current step's answer
+	CommandInfo   = "info" // read-only editor capability probe (e.g. Rex detection)
 
 	// Edit session commands: stage edits without touching the files.
 	CommandWrite   = "write"   // stage a file's whole new content
@@ -99,6 +102,12 @@ const (
 	// agent read (from read or an earlier edit's reply), so an edit made on
 	// a stale read is caught.
 	ExpectOption = "--expect="
+	// RexTargetOption carries the agent's URL-encoded Rex location for tab
+	// jumping (block, optional session, optional server).
+	RexTargetOption = "--rex-target="
+	// BackToAgentOption on a comment reply asks the editor to append a
+	// clickable Back-to-agent link when Rex tab jumping is active.
+	BackToAgentOption = "--back-to-agent"
 )
 
 // Option is the first-line option naming a session of this kind.
@@ -206,6 +215,14 @@ func Parse(text string) (Message, error) {
 						return Message{}, errors.New("bad " + field + " — give a duration such as " + WaitOption + "10m")
 					}
 					message.WaitBudget = budget
+				case strings.HasPrefix(field, RexTargetOption):
+					target, err := DecodeRexTarget(strings.TrimPrefix(field, RexTargetOption))
+					if err != nil {
+						return Message{}, errors.New("bad " + field + " — " + err.Error())
+					}
+					message.RexTarget = &target
+				case field == BackToAgentOption:
+					message.BackToAgent = true
 				case strings.HasPrefix(field, "--"):
 					return Message{}, errors.New("unknown option " + field + " — the options are " + sessionOptionsText)
 				default:
@@ -228,6 +245,12 @@ func Parse(text string) (Message, error) {
 	}
 	if message.WaitBudget > 0 && message.Command != CommandWait {
 		return Message{}, errors.New(WaitOption + " goes with wait only")
+	}
+	if message.RexTarget != nil && !slices.Contains([]string{CommandWrite, CommandReplace, CommandOpen, CommandReview}, message.Command) {
+		return Message{}, errors.New(RexTargetOption + " goes with write, replace, open or review only")
+	}
+	if message.BackToAgent && message.Command != CommandReply {
+		return Message{}, errors.New(BackToAgentOption + " goes with reply only")
 	}
 	switch message.Command {
 	case CommandOpen:
@@ -358,6 +381,10 @@ func Parse(text string) (Message, error) {
 			return Message{}, errors.New("reply needs the answer after a " + LineNoteSeparator + " line")
 		case len(message.LineNote) > MaxCommentReplyBytes:
 			return Message{}, fmt.Errorf("answer is too long (max %d KiB) — keep it to a few short lines, and point the user to your terminal for more", MaxCommentReplyBytes>>10)
+		}
+	case CommandInfo:
+		if message.Session != "" || len(message.Args) > 0 || len(message.Paths) > 0 || noteSeen || message.HasPayload {
+			return Message{}, errors.New("info takes no arguments, options, paths or note")
 		}
 	case CommandStatus, CommandDiscard:
 		if err := checkEditSessionCommand(message, noteSeen); err != nil {

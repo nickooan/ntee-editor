@@ -394,7 +394,17 @@ func (m Model) receiveCommentReply(msg externalMessageMsg) (tea.Model, tea.Cmd) 
 	}
 	threads = slices.Clone(threads)
 	thread := threads[index]
-	thread.Messages = append(slices.Clip(thread.Messages), store.ReviewThreadMessage{Author: store.ThreadAuthorAgent, Agent: msg.agent, Text: text, At: time.Now()})
+	backToAgent := false
+	if msg.backToAgent {
+		_, backToAgent = m.rexTargetForSession(source.kind, source.session)
+	}
+	thread.Messages = append(slices.Clip(thread.Messages), store.ReviewThreadMessage{
+		Author:      store.ThreadAuthorAgent,
+		Agent:       msg.agent,
+		Text:        text,
+		At:          time.Now(),
+		BackToAgent: backToAgent,
+	})
 	thread.State = store.ThreadReplied
 	threads[index] = thread
 	m, save := m.withThreads(source, threads)
@@ -491,6 +501,41 @@ func threadStateLabel(thread store.ReviewThread) string {
 	return "replied"
 }
 
+// backToAgentLinkLabel is the clickable action appended to an agent review
+// reply when the agent asked the user to continue in its Rex terminal tab.
+const backToAgentLinkLabel = "↗ Back to agent"
+
+// reviewNoteBackToAgentHit reports whether a click at terminal cell (x, y)
+// landed on the Back-to-agent link inside the active floating comment note box.
+func (m Model) reviewNoteBackToAgentHit(box lineNoteBox, x, y int) bool {
+	if _, ok := m.activeReviewRexTarget(); !ok {
+		return false
+	}
+	file, ok := m.selectedReviewFile()
+	if !ok {
+		return false
+	}
+	note, ok := file.activeReviewNote()
+	if !ok || note.thread == "" {
+		return false
+	}
+	paneRow := y - 2 - 1
+	paneCol := x - (m.sidebarWidth() + 1)
+	bodyRow := paneRow - (box.top + 1)
+	if bodyRow < 0 || bodyRow >= box.bodyRows {
+		return false
+	}
+	lineIndex := box.scroll + bodyRow
+	if lineIndex < 0 || lineIndex >= len(box.lines) {
+		return false
+	}
+	if strings.TrimSpace(ansi.Strip(box.lines[lineIndex])) != backToAgentLinkLabel {
+		return false
+	}
+	innerCol := paneCol - (box.left + 2)
+	return innerCol >= 0 && innerCol < ansi.StringWidth(backToAgentLinkLabel)
+}
+
 // threadNoteText is a thread's box: only its last message, who wrote it,
 // and how many came before — the whole conversation is in Ctrl+T ›
 // comments.
@@ -503,7 +548,13 @@ func (m Model) threadNoteText(thread store.ReviewThread) string {
 	if earlier := len(thread.Messages) - 1; earlier > 0 {
 		lines = append(lines, "> … "+strconv.Itoa(earlier)+" earlier "+pluralize("message", earlier)+" · Ctrl+H shows them", "──────────")
 	}
-	lines = append(lines, threadBoxText(last.Text), "")
+	lines = append(lines, threadBoxText(last.Text))
+	if last.Author == store.ThreadAuthorAgent && last.BackToAgent {
+		if _, canJump := m.activeReviewRexTarget(); canJump {
+			lines = append(lines, "", backToAgentLinkLabel)
+		}
+	}
+	lines = append(lines, "")
 	if last.Author == store.ThreadAuthorAgent {
 		lines = append(lines, "> from: @agent"+cmp.Or(" "+last.Agent, ""))
 	} else {

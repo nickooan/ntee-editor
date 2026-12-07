@@ -22,6 +22,7 @@ var (
 	lineNoteCodeBlockStyle    lipgloss.Style
 	lineNoteMarkerStyle       lipgloss.Style
 	lineNoteQuoteStyle        lipgloss.Style
+	lineNoteLinkStyle         lipgloss.Style
 )
 
 func rebuildLineNoteStyles() {
@@ -36,6 +37,7 @@ func rebuildLineNoteStyles() {
 	lineNoteCodeBlockStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBg)
 	lineNoteMarkerStyle = lipgloss.NewStyle().Foreground(colOrange).Background(colBgChrome)
 	lineNoteQuoteStyle = lipgloss.NewStyle().Foreground(colComment).Italic(true).Background(colBgChrome)
+	lineNoteLinkStyle = lipgloss.NewStyle().Foreground(colAqua).Underline(true).Background(colBgChrome)
 }
 
 // noteBoxLabels are what a note box says on its borders: the title (in
@@ -211,6 +213,11 @@ func layoutLineNote(text string, innerWidth, tabWidth int) []string {
 		}
 		if trimmed == "" {
 			out = append(out, lineNoteTextStyle.Render(strings.Repeat(" ", innerWidth)))
+			continue
+		}
+		if trimmed == backToAgentLinkLabel {
+			label := ansi.Truncate(backToAgentLinkLabel, innerWidth, "")
+			out = append(out, padStyled(lineNoteLinkStyle.Render(label), ansi.StringWidth(label), innerWidth, lineNoteTextStyle))
 			continue
 		}
 

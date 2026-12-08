@@ -27,7 +27,7 @@ At startup an editor computes this for the folder it opened and listens there. `
   - It checks the current directory, then each parent up to `/`.
   - For each folder it computes the socket path and probes it: it connects and closes without sending anything, which `serve` ignores.
   - The first folder whose socket answers wins, so the **nearest enclosing** editor gets the message.
-  - A missing file means no editor has that exact folder open. A file nobody answers on is left over from a crash. Either way the search moves to the parent.
+  - A missing file means no editor has that exact folder open. A socket that refuses the connection is left over from an editor that was killed or crashed: the probe removes it (unless it is under `staleSocketMinimumAge`, 2 s, old — an editor may be starting on it), so it never lingers for later lookups. Either way the search moves to the parent.
 - **If nothing encloses the current directory**, it runs `Discover` again from the folder of the first path in the message. This covers a sender running outside the project.
 - **If neither search finds an editor**, the sender fails with `ErrNoEditor`.
 
@@ -58,7 +58,7 @@ For `write` and `replace` (`carriesPayload`), the text after the first separator
 
 - `Listen` — prepares the private directory, probes an existing socket file (live → `ErrInUse`; dead → removed), listens, and restricts the socket to the user. `acceptLoop` serves each connection on its own goroutine, holding one of the server's `connectionSlots` while it does (none free → the busy reply), and backs off briefly on transient accept errors.
 - `serve` — reads one request up to the half-close (deadline + size cap), skips empty connections (liveness probes from `Discover` or a second instance), and writes the handler's reply line. An oversize request is drained (still under the deadline) before the refusal is written, so the sender's in-flight write doesn't fail before it reads the answer.
-- `Close` — stops accepting and removes the socket file; requests already being served finish on their own.
+- `Close` — stops accepting and removes the socket file; requests already being served finish on their own. The editor (`runEditor`, cmd/ntee/main.go) calls it as soon as the UI loop ends, before the language servers and stores shut down, so nothing waits on an editor that can no longer answer and a kill during that shutdown leaves no socket behind.
 
 *Plus: `Path`.*
 
@@ -72,7 +72,7 @@ For `write` and `replace` (`carriesPayload`), the text after the first separator
 
 - `BuildRequest` — a request's wire text: the command, its session option and base revision on the first line, one path per line, then the note after `---`. The `ntee --msg` client and the MCP show tools (`show_code`, the walkthrough) both build their requests with it, so the two can never drift apart.
 
-*Plus: `writeRequest` (write + half-close), `isLive` — the liveness probe, `trimReply`.*
+*Plus: `writeRequest` (write + half-close), `isLive` — the liveness probe, `removeStaleSocket` — its cleanup of a refused socket file, `trimReply`.*
 
 ### comments.go
 

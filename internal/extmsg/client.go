@@ -5,8 +5,10 @@ import (
 	"errors"
 	"io"
 	"net"
+	"os"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 )
 
@@ -20,6 +22,10 @@ var ErrNoReply = errors.New("the editor closed the connection without answering 
 const (
 	dialTimeout  = 2 * time.Second
 	replyTimeout = 10 * time.Second
+	// staleSocketMinimumAge keeps Discover from removing a socket an editor
+	// is still starting up on: a refused connection to a younger file may be
+	// the moment between its bind and listen.
+	staleSocketMinimumAge = 2 * time.Second
 )
 
 // Send delivers one request and returns the editor's reply line.
@@ -120,13 +126,27 @@ func Discover(startDir string, socketFor func(projectRoot string) (string, error
 	}
 }
 
+// isLive reports whether an editor answers on socketPath. A socket file
+// nobody listens on — left by an editor that was killed or crashed — is
+// removed, so it does not linger for every later lookup.
 func isLive(socketPath string) bool {
 	conn, err := net.DialTimeout("unix", socketPath, staleDialTimeout)
 	if err != nil {
+		if errors.Is(err, syscall.ECONNREFUSED) {
+			removeStaleSocket(socketPath, time.Now())
+		}
 		return false
 	}
 	conn.Close()
 	return true
+}
+
+func removeStaleSocket(socketPath string, now time.Time) {
+	info, err := os.Lstat(socketPath)
+	if err != nil || info.Mode()&os.ModeSocket == 0 || now.Sub(info.ModTime()) < staleSocketMinimumAge {
+		return
+	}
+	_ = os.Remove(socketPath)
 }
 
 // BuildRequest is a request's wire text: the command, the optional session

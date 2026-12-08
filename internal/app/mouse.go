@@ -156,7 +156,7 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			if mo.Button == tea.MouseLeft {
 				if m.reviewNoteBackToAgentHit(box, mo.X, mo.Y) {
 					if target, ok := m.activeReviewRexTarget(); ok {
-						return m, m.jumpToRexTargetCmd(target)
+						return m.backToAgentFromReview(target)
 					}
 				}
 				return m.reviewNoteClick(), nil

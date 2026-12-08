@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"sync"
 	"time"
@@ -300,6 +301,64 @@ func (m Model) finishJumpBack(jump bool) (Model, tea.Cmd) {
 	}
 	sendRecallReply(countdown.reply, extmsg.WithRexEditorTab(extmsg.PhraseRecallJumped+" to your Rex tab", m.rexEnv.Location.Block))
 	return m, m.jumpToRexTargetCmd(countdown.target)
+}
+
+// backToAgentFromReview is a click on the review's Back-to-agent link: the
+// user goes to the agent's tab, and the agent hears they are there.
+func (m Model) backToAgentFromReview(target rexterm.Location) (Model, tea.Cmd) {
+	jump := m.jumpToRexTargetCmd(target)
+	if source, ok := m.reviewThreadSource(); ok {
+		m = m.tellAgentUserBack(source)
+	}
+	return m, jump
+}
+
+// tellAgentUserBack answers the session's waiting agents that the user came
+// to their tab; with none waiting, the next wait hears it (rexUserBack). The
+// session goes on: coming back is no end.
+func (m Model) tellAgentUserBack(source threadSource) Model {
+	reply := userBackReply(source)
+	switch {
+	case source.kind == extmsg.SessionEdit && len(m.agentEdits.waiters[source.session]) > 0:
+		return m.answerAgentEditWaiters(source.session, reply)
+	case source.kind == extmsg.SessionReview && m.session.id == source.session && len(m.session.waiters) > 0:
+		for _, waiter := range m.session.waiters {
+			select {
+			case waiter <- reply:
+			default:
+			}
+		}
+		m.session.waiters = nil
+		return m
+	}
+	pending := maps.Clone(m.rexUserBack)
+	if pending == nil {
+		pending = map[string]bool{}
+	}
+	pending[source.session] = true
+	m.rexUserBack = pending
+	return m
+}
+
+// takeUserBack reports, once, that the user came back to the agent's tab
+// while nothing of the session's waited.
+func (m Model) takeUserBack(session string) (Model, bool) {
+	if !m.rexUserBack[session] {
+		return m, false
+	}
+	pending := maps.Clone(m.rexUserBack)
+	delete(pending, session)
+	m.rexUserBack = pending
+	return m, true
+}
+
+func userBackReply(source threadSource) string {
+	what := "review session "
+	if source.kind == extmsg.SessionEdit {
+		what = "edit session "
+	}
+	return extmsg.PhraseUserBack + " from the editor's review of " + what + source.session +
+		" — it stays open: talk with them in your terminal, then wait again; run: ntee --msg " + source.kind.MsgFlag() + " " + source.session + " wait"
 }
 
 // handleFocusEditor answers an agent asking for the editor's Rex tab, on the

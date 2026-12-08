@@ -17,6 +17,84 @@ func recallMessage(reason string, reply chan string) externalMessageMsg {
 	return externalMessageMsg{record: record, reply: reply, rexAgent: testRexAgent()}
 }
 
+func TestRexUserBack(t *testing.T) {
+	agentTab := rexterm.Location{Server: "unix:///tmp/rex/server.sock", Block: "block:agent"}
+
+	reviewSessionWithRex := func(t *testing.T) (Model, *[]rexterm.Location) {
+		m, _, _ := startedReviewSession(t)
+		m = m.WithRex(testRexEnv(), NewRexSessionTargets())
+		target := agentTab
+		m.session.rexTarget = &target
+		var jumped []rexterm.Location
+		m.focusRex = func(location rexterm.Location) error {
+			jumped = append(jumped, location)
+			return nil
+		}
+		return m, &jumped
+	}
+
+	t.Run("should answer the waiting agent and keep the session when the user clicks Back to agent", func(t *testing.T) {
+		m, jumped := reviewSessionWithRex(t)
+		session := m.session.id
+		reply := make(chan string, 1)
+		m, _ = m.waitForSessionEnd(session, reply)
+		m, jump := m.backToAgentFromReview(agentTab)
+		for _, msg := range execCmds(jump) {
+			m, _ = deliver(m, msg)
+		}
+		select {
+		case outcome := <-reply:
+			if !strings.Contains(outcome, extmsg.PhraseUserBack) || !strings.Contains(outcome, "stays open") {
+				t.Fatalf("the agent hears the user is back: %q", outcome)
+			}
+		default:
+			t.Fatal("the waiting agent was answered")
+		}
+		if m.session.id != session || !m.reviewSessionRunning() || len(*jumped) != 1 {
+			t.Fatalf("the session goes on and the user jumps: session %q running %v jumps %d", m.session.id, m.reviewSessionRunning(), len(*jumped))
+		}
+	})
+
+	t.Run("should tell the next wait once when no agent was waiting", func(t *testing.T) {
+		m, _ := reviewSessionWithRex(t)
+		session := m.session.id
+		m, _ = m.backToAgentFromReview(agentTab)
+		first := make(chan string, 1)
+		m, _ = m.waitForSessionEnd(session, first)
+		if outcome := <-first; !strings.Contains(outcome, extmsg.PhraseUserBack) {
+			t.Fatalf("the next wait hears it: %q", outcome)
+		}
+		second := make(chan string, 1)
+		m, _ = m.waitForSessionEnd(session, second)
+		select {
+		case outcome := <-second:
+			t.Fatalf("only once: %q", outcome)
+		default:
+		}
+	})
+
+	t.Run("should answer an edit session's waiting agent when the user comes back", func(t *testing.T) {
+		m, root, receiver, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		stageRexEdit(t, receiver, root, "e1", testRexAgent())
+		m, cmd := deliver(m, agentEditsChangedMsg{session: "e1"})
+		m = settleAgentEdits(m, cmd)
+		reply := make(chan string, 1)
+		m, _ = deliver(m, externalMessageMsg{record: sessionRecord(extmsg.CommandWait, "e1", "", ""), sessionKind: extmsg.SessionEdit, reply: reply})
+		m = m.tellAgentUserBack(threadSource{kind: extmsg.SessionEdit, session: "e1"})
+		select {
+		case outcome := <-reply:
+			if !strings.Contains(outcome, extmsg.PhraseUserBack) || !strings.Contains(outcome, "edit session e1") {
+				t.Fatalf("reply = %q", outcome)
+			}
+		default:
+			t.Fatal("the waiting agent was answered")
+		}
+		if _, pending := m.agentEditsPendingRecord("e1"); !pending {
+			t.Fatal("the edit session stays pending")
+		}
+	})
+}
+
 func TestRexRecall(t *testing.T) {
 	t.Run("should show the reason in the countdown when a recall arrives", func(t *testing.T) {
 		m, _, _, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())

@@ -38,6 +38,10 @@ const (
 	PhraseRecallJumped = "jumped the user back"
 	PhraseRecallStayed = "the user chose to stay"
 	PhraseRecallBusy   = "the editor is busy"
+	// PhraseUserBack answers a wait when the user clicked the review's
+	// Back-to-agent link: they are in the agent's tab now, and the session
+	// stays open.
+	PhraseUserBack = "the user came back to your tab"
 )
 
 // Edit session replies are written for people — an agent on the command

@@ -413,6 +413,9 @@ func (tools *editTools) callEditor(ctx context.Context, name string, arguments t
 	if name == toolWait && extmsg.IsCommentsReply(line) {
 		return textResult(commentsText(line, toolWait)+"\nedit session: "+session, false)
 	}
+	if name == toolWait && strings.Contains(line, extmsg.PhraseUserBack) {
+		return textResult(userBackText("edit session "+session, toolWait)+"\nedit session: "+session, false)
+	}
 	if overReply(line) {
 		tools.sessionOver(session)
 		if (name == toolReplace || name == toolWrite) && arguments.Session == "" && strings.Contains(line, extmsg.PhraseStartNewSession) {

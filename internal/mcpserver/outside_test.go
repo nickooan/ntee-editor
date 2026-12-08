@@ -66,6 +66,36 @@ func TestOutsideEditTools(t *testing.T) {
 	})
 }
 
+func TestUserBackFromEditor(t *testing.T) {
+	t.Run("should tell the agent the user is back and the session stays open when edit_wait hears it", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string {
+			return "ok " + extmsg.PhraseUserBack + " from the editor's review of edit session s1 — it stays open"
+		})
+		result := h.call(80, toolWait, map[string]any{"session": "s1", "timeout_seconds": 5})
+		text := result.Content[0].Text
+		for _, want := range []string{extmsg.PhraseUserBack, "edit session s1 stays open", "call " + toolWait + " again", toolFocusEditor} {
+			if result.IsError || !strings.Contains(text, want) {
+				t.Fatalf("the reply says %q:\n%s", want, text)
+			}
+		}
+	})
+
+	t.Run("should tell the agent the walkthrough stays open when walkthrough_wait hears it", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(request string) string {
+			if strings.HasPrefix(request, "wait") {
+				return "ok " + extmsg.PhraseUserBack + " from the editor's review of review session w — it stays open"
+			}
+			return "ok step 1 queued"
+		})
+		h.call(81, toolWalkthrough, map[string]any{"path": "a.go", "line": 1, "note": "look"})
+		h.nextRequest()
+		result := h.call(82, toolWalkthroughWait, map[string]any{"timeout_seconds": 5})
+		if text := result.Content[0].Text; result.IsError || !strings.Contains(text, "stays open") || !strings.Contains(text, "call "+toolWalkthroughWait+" again") {
+			t.Fatalf("result = %+v", result)
+		}
+	})
+}
+
 func TestFocusEditor(t *testing.T) {
 	t.Run("should list focus_editor only when running in Rex", func(t *testing.T) {
 		for _, inRex := range []bool{true, false} {

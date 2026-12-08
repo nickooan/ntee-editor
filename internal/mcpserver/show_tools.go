@@ -171,6 +171,8 @@ func (tools *editTools) callShow(ctx context.Context, name string, arguments too
 		return textResult(walkthroughWaitingText(walkthrough), false)
 	case name == toolWalkthroughWait && strings.HasPrefix(line, "ok finished"):
 		tools.walkthroughOver(walkthrough)
+	case name == toolWalkthroughWait && strings.Contains(line, extmsg.PhraseUserBack):
+		return textResult(userBackText("walkthrough "+walkthrough, toolWalkthroughWait)+walkthroughTag(walkthrough), false)
 	case name == toolWalkthroughWait && extmsg.IsCommentsReply(line):
 		// A comment is no end: the walkthrough goes on.
 		return textResult(commentsText(line, toolWalkthroughWait)+walkthroughTag(walkthrough), false)

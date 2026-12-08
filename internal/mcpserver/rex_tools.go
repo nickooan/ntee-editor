@@ -119,6 +119,15 @@ func (tools *editTools) focusOwnTab(ctx context.Context, why string) toolResult 
 	return textResult(why+"; "+extmsg.PhraseRecallJumped+" to your Rex tab directly — explain in your terminal what you need"+tools.editorTabText()+tools.stillOpenText(), false)
 }
 
+// userBackText is a wait answered because the user clicked the review's
+// Back-to-agent link: they are in this agent's terminal now, and what they
+// left stays open.
+func userBackText(what, waitTool string) string {
+	return extmsg.PhraseUserBack + ": the user clicked Back to agent in the editor's review and is in your terminal now. " +
+		what + " stays open — do not end, discard or stop waiting because of it. Greet them and talk here (answer what they ask, or say what you need), " +
+		"then call " + waitTool + " again; call " + toolFocusEditor + " when they should go back to the editor."
+}
+
 func (tools *editTools) editorTabText() string {
 	if block := tools.rememberedEditorBlock(); block != "" {
 		return "\neditor tab: " + block + " — call " + toolFocusEditor + " to take the user back to the editor"

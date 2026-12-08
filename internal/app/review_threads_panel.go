@@ -350,7 +350,8 @@ func (m Model) handleThreadsPanelClick(x, y int) (Model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	if linkRows[start+bodyRow] && asideCol >= 2 && asideCol < 2+ansi.StringWidth(backToAgentLinkLabel) {
-		return m, m.jumpToRexTargetCmd(target), true
+		next, jump := m.backToAgentFromReview(target)
+		return next, jump, true
 	}
 	return m, nil, true
 }

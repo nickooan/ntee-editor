@@ -442,6 +442,10 @@ func (m Model) waitForSessionEnd(id string, reply chan<- string) (Model, tea.Cmd
 		if next, save, delivered := m.deliverReviewSessionComments(reply); delivered {
 			return next, save
 		}
+		if next, back := m.takeUserBack(id); back {
+			sendExternalReply(reply, userBackReply(threadSource{kind: m.session.kind, session: id}))
+			return next, nil
+		}
 		m.session.waiters = append(slices.Clip(m.session.waiters), reply)
 		return m, nil
 	}

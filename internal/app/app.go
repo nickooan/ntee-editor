@@ -111,6 +111,7 @@ type Model struct {
 	rexTargets          *RexSessionTargets
 	rexJumpPending      *rexterm.Location
 	rexJumpBack         *rexJumpBack
+	rexUserBack         map[string]bool // sessions whose agent has yet to hear the user came back (replaced, never mutated)
 	rexJumpGeneration   int
 	rexJumpTickInterval time.Duration
 	focusRex            func(rexterm.Location) error

@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"slices"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/nickooan/ntee-editor/internal/extmsg"
@@ -67,6 +68,14 @@ type ExternalReceiver struct {
 	agentEdits    *staging.Registry
 	rexEnv        rexterm.Environment
 	rexTargets    *RexSessionTargets
+	recallWait    time.Duration // how long a recall waits for the user's jump or stay
+
+	// outsideActions logs the agents' edits to files outside the project;
+	// outsideConfirmWait is how long such an edit waits for the user's
+	// answer when the setting asks first.
+	outsideActions     store.OutsideActionStore
+	outsideConfirmWait time.Duration
+	outsideAskSequence atomic.Int64
 
 	sinkMu sync.Mutex
 	sink   func(msg any)
@@ -97,6 +106,10 @@ func NewExternalReceiver(workspaceRoot string, settings store.ExternalSettingsSt
 		noticeWake:    make(chan struct{}, 1),
 		replyWait:     externalReplyWait,
 		sessionWait:   extmsg.MaxSessionWait,
+		recallWait:    extmsg.EditorRecallWait,
+
+		outsideActions:     store.NewMemoryOutsideActionLog(),
+		outsideConfirmWait: extmsg.OutsideConfirmWait,
 	}
 }
 
@@ -191,7 +204,7 @@ func (r *ExternalReceiver) Handle(text string) string {
 	}
 	// A review session's note may go without a line: it then sits at the
 	// file's first change.
-	if message.LineNote != "" && message.SessionKind != extmsg.SessionReview && message.SessionKind != extmsg.SessionEdit && message.Command != extmsg.CommandReply {
+	if message.LineNote != "" && message.SessionKind != extmsg.SessionReview && message.SessionKind != extmsg.SessionEdit && message.Command != extmsg.CommandReply && message.Command != extmsg.CommandRecall {
 		if _, line := splitLineAnchor(paths[0]); line == 0 {
 			return extmsg.ErrorReply("a note needs a line: " + message.Paths[0] + "#L<n>")
 		}
@@ -218,7 +231,7 @@ func (r *ExternalReceiver) Handle(text string) string {
 	historyWarning := ""
 	// A session's end/wait is no request to replay, and a review session is
 	// saved whole by the editor once it is over.
-	control := message.Command == extmsg.CommandEnd || message.Command == extmsg.CommandWait || message.Command == extmsg.CommandReply
+	control := message.Command == extmsg.CommandEnd || message.Command == extmsg.CommandWait || message.Command == extmsg.CommandReply || message.Command == extmsg.CommandRecall
 	recorded := false
 	if !control && message.SessionKind != extmsg.SessionReview {
 		if err := r.history.AppendExternal(record, settings.HistoryLimit); err != nil {
@@ -260,6 +273,8 @@ func (r *ExternalReceiver) Handle(text string) string {
 		wait = r.waitFor(message.WaitBudget)
 	case isEditEnd:
 		wait = max(wait, agentEditEndWait)
+	case message.Command == extmsg.CommandRecall:
+		wait = max(wait, r.recallWait)
 	}
 	timer := time.NewTimer(wait)
 	defer timer.Stop()

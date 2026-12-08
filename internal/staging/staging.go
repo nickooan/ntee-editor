@@ -874,6 +874,14 @@ func replaceText(content, rel string, replacement Replacement) (string, store.Ag
 	return next, edit, len(offsets), nil
 }
 
+// ReplaceText applies a replacement to content under the same matching rules
+// as a staged replace, for edits that are not staged (files outside the
+// project). name is how the errors call the file.
+func ReplaceText(content, name string, replacement Replacement) (next string, replaced int, err error) {
+	next, _, replaced, err = replaceText(content, name, replacement)
+	return next, replaced, err
+}
+
 // matchOffsets are the byte offsets of old's non-overlapping matches.
 func matchOffsets(content, old string) []int {
 	var offsets []int

@@ -17,6 +17,9 @@ func (m Model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	if m.review.threadsPanel.open {
 		return m.handleThreadsPanelKey(msg.String())
 	}
+	if m.outsideEdits.panel.open {
+		return m.handleOutsideLogPanelKey(msg.String())
+	}
 	if m.review.search.active {
 		return m.handleReviewSearchKey(msg)
 	}
@@ -49,6 +52,8 @@ func (m Model) handleReviewKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 		return m.openGrepOver(m.reviewGrepFiles(), grepTargetReview), nil
 	case m.keys.Matches(keymap.AutoDrive, k):
 		return m.toggleAutoDrive()
+	case m.isOutsideLogKey(k) && m.reviewIsLive():
+		return m.toggleOutsideLogPanel()
 	}
 
 	span := m.reviewSpan()

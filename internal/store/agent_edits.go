@@ -378,6 +378,22 @@ type AgentEditLog struct {
 	// on its next save, so a header never names a file that is not there.
 	apartMu sync.Mutex
 	apart   map[string]bool
+
+	sessionsTrimmed func(sessions []string)
+}
+
+// OnSessionsTrimmed hands the ids of finished sessions the keep limit
+// evicted to trimmed, after the log's connection call ends, so records kept
+// elsewhere for those sessions (the outside action log) go with them. Set
+// it before the log is used.
+func (log *AgentEditLog) OnSessionsTrimmed(trimmed func(sessions []string)) {
+	log.sessionsTrimmed = trimmed
+}
+
+func (log *AgentEditLog) reportTrimmed(sessions []string) {
+	if len(sessions) > 0 && log.sessionsTrimmed != nil {
+		log.sessionsTrimmed(sessions)
+	}
 }
 
 // NewAgentEditLog is the agent edit log of the project at projectRoot.
@@ -472,6 +488,8 @@ func (log *AgentEditLog) FinishAgentEdit(session AgentEditSession, keep int) err
 	if err != nil {
 		return err
 	}
+	var trimmed []string
+	defer func() { log.reportTrimmed(trimmed) }()
 	return log.withDBUse(connectionUse{end: agentEditPendingKey(session)}, func(db *nteedb.DB) error {
 		if err := db.Put(agentEditDoneKey(session), data); err != nil {
 			return err
@@ -488,7 +506,7 @@ func (log *AgentEditLog) FinishAgentEdit(session AgentEditSession, keep int) err
 			}
 		}
 		log.markApart(agentEditPendingKey(session), false)
-		if err := trimAgentEditKeys(db, keep); err != nil {
+		if trimmed, err = trimAgentEditKeys(db, keep); err != nil {
 			return err
 		}
 		// Housekeeping: a failed tidy leaves the dead data for the next one,
@@ -658,8 +676,11 @@ func (log *AgentEditLog) LoadFinishedAgentEdit(id string) (AgentEditSession, boo
 }
 
 func (log *AgentEditLog) TrimAgentEdits(keep int) error {
+	var trimmed []string
+	defer func() { log.reportTrimmed(trimmed) }()
 	return log.withDB(func(db *nteedb.DB) error {
-		if err := trimAgentEditKeys(db, keep); err != nil {
+		var err error
+		if trimmed, err = trimAgentEditKeys(db, keep); err != nil {
 			return err
 		}
 		_, _ = tidyAgentEditDB(db)
@@ -712,21 +733,30 @@ func tidyAgentEditDB(db *nteedb.DB) (TidyResult, error) {
 	return result, nil
 }
 
-func trimAgentEditKeys(db *nteedb.DB, keep int) error {
+func trimAgentEditKeys(db *nteedb.DB, keep int) ([]string, error) {
 	keys, err := db.PrefixScan(agentEditDonePrefix)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	sort.Strings(keys)
+	var trimmed []string
 	for _, key := range keys[:max(0, len(keys)-ClampAgentEditKeep(keep))] {
 		if err := db.Delete(key); err != nil {
-			return err
+			return trimmed, err
 		}
 		if err := db.Delete(agentEditSummaryKey(key)); err != nil {
-			return err
+			return trimmed, err
 		}
+		trimmed = append(trimmed, agentEditSessionOfDoneKey(key))
 	}
-	return nil
+	return trimmed, nil
+}
+
+// agentEditSessionOfDoneKey is the session id a done key ends with, after
+// its colon-free time.
+func agentEditSessionOfDoneKey(doneKey string) string {
+	_, session, _ := strings.Cut(strings.TrimPrefix(doneKey, agentEditDonePrefix), ":")
+	return session
 }
 
 func reverseAgentEdits(sessions []AgentEditSession) {

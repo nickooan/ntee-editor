@@ -236,7 +236,7 @@ func TestInitializeListAndPing(t *testing.T) {
 			t.Fatalf("%s has no object schema", tool.Name)
 		}
 	}
-	if got := strings.Join(names, ","); got != "edit_replace,edit_write,read_file,edit_status,edit_discard,edit_end,edit_sandbox,edit_check,edit_wait,edit_report,show_code,walkthrough_step,walkthrough_end,walkthrough_wait,comment_reply" {
+	if got := strings.Join(names, ","); got != "edit_replace,edit_write,read_file,edit_delete,edit_status,edit_discard,edit_end,edit_sandbox,edit_check,edit_wait,edit_report,show_code,walkthrough_step,walkthrough_end,walkthrough_wait,comment_reply" {
 		t.Fatalf("tools = %s", got)
 	}
 

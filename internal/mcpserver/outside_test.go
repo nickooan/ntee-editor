@@ -1,0 +1,146 @@
+package mcpserver
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/nickooan/ntee-editor/internal/extmsg"
+	"github.com/nickooan/ntee-editor/internal/rexterm"
+)
+
+func TestOutsideEditTools(t *testing.T) {
+	t.Run("should list edit_delete when tools are listed", func(t *testing.T) {
+		h := newRexHarness(t, rexterm.Environment{}, func(string) string { return "ok" })
+		tools, instructions := listToolsAndInstructions(t, h)
+		found := false
+		for _, tool := range tools {
+			found = found || tool.Name == toolDelete
+		}
+		if !found || !strings.Contains(instructions, "Files outside the project") || !strings.Contains(instructions, "the user rejected") {
+			t.Fatalf("edit_delete and the outside rules are taught: found=%v", found)
+		}
+	})
+
+	t.Run("should send delete with the session when edit_delete is called", func(t *testing.T) {
+		h := newRexHarness(t, rexterm.Environment{}, func(string) string {
+			return "ok deleted /home/me/.claude/old.md (+0 −3) · " + extmsg.PhraseOutsideApplied + " at once, not staged — nothing to end or check for it"
+		})
+		result := h.call(10, toolDelete, map[string]any{"path": "/home/me/.claude/old.md"})
+		if result.IsError || !strings.Contains(result.Content[0].Text, extmsg.PhraseOutsideApplied) {
+			t.Fatalf("result = %+v", result)
+		}
+		message, err := extmsg.Parse(h.nextRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message.Command != extmsg.CommandDelete || message.Session == "" || message.Paths[0] != "/home/me/.claude/old.md" || message.Agent == "" {
+			t.Fatalf("the delete names its session, agent and file: %+v", message)
+		}
+	})
+
+	t.Run("should keep the session for later edits when an outside edit started it", func(t *testing.T) {
+		h := newRexHarness(t, rexterm.Environment{}, func(string) string { return "ok modified /x/a (+1 −1) · " + extmsg.PhraseOutsideApplied })
+		h.call(20, toolWrite, map[string]any{"path": "/x/a", "content": "a"})
+		first, _ := extmsg.Parse(h.nextRequest())
+		h.call(21, toolWrite, map[string]any{"path": "b.go", "content": "b"})
+		second, _ := extmsg.Parse(h.nextRequest())
+		if first.Session == "" || first.Session != second.Session {
+			t.Fatalf("outside and project edits share one session: %q %q", first.Session, second.Session)
+		}
+	})
+
+	t.Run("should tell the agent nothing needs ending when only outside files were edited", func(t *testing.T) {
+		h := newRexHarness(t, rexterm.Environment{}, func(request string) string {
+			if strings.HasPrefix(request, "end") {
+				message, _ := extmsg.Parse(request)
+				return "error no edit session " + message.Session + " — nothing was staged"
+			}
+			return "ok created /x/a (+1 −0) · " + extmsg.PhraseOutsideApplied
+		})
+		h.call(30, toolWrite, map[string]any{"path": "/x/a", "content": "a"})
+		h.nextRequest()
+		result := h.call(31, toolEnd, map[string]any{})
+		if result.IsError || !strings.Contains(result.Content[0].Text, "already written") {
+			t.Fatalf("result = %+v", result)
+		}
+	})
+}
+
+func TestRecallUser(t *testing.T) {
+	t.Run("should list recall_user only when running in Rex", func(t *testing.T) {
+		for _, inRex := range []bool{true, false} {
+			environment := rexterm.Environment{}
+			if inRex {
+				environment = agentRexEnvironment(nil)
+			}
+			h := newRexHarness(t, environment, func(string) string { return "ok" })
+			tools, instructions := listToolsAndInstructions(t, h)
+			listed := false
+			for _, tool := range tools {
+				listed = listed || tool.Name == toolRecallUser
+			}
+			if listed != inRex || strings.Contains(instructions, "recall_user") != inRex {
+				t.Fatalf("in Rex %v: listed %v", inRex, listed)
+			}
+		}
+	})
+
+	t.Run("should refuse recall_user as unknown when running outside Rex", func(t *testing.T) {
+		h := newRexHarness(t, rexterm.Environment{}, func(string) string { return "ok" })
+		h.request(5, "tools/call", map[string]any{"name": toolRecallUser, "arguments": map[string]any{}})
+		if response := h.await("5"); response.Error == nil {
+			t.Fatal("recall_user is not a tool outside Rex")
+		}
+	})
+
+	t.Run("should send recall with the rex agent when recall_user is called", func(t *testing.T) {
+		var calls [][]string
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(&calls, false)), func(string) string {
+			return "ok " + extmsg.PhraseRecallJumped + " to your Rex tab"
+		})
+		result := h.call(40, toolRecallUser, map[string]any{"reason": "I need the hook config you rejected"})
+		if result.IsError || !strings.Contains(result.Content[0].Text, extmsg.PhraseRecallJumped) {
+			t.Fatalf("result = %+v", result)
+		}
+		message, err := extmsg.Parse(h.nextRequest())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if message.Command != extmsg.CommandRecall || message.RexAgent == nil || message.RexAgent.Block != "block:agent" || message.LineNote != "I need the hook config you rejected" {
+			t.Fatalf("the recall carries the tab and reason: %+v", message)
+		}
+		if len(calls) != 0 {
+			t.Fatalf("the editor jumps, not this process: %#v", calls)
+		}
+	})
+
+	t.Run("should report the user stayed when the editor says so", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok " + extmsg.PhraseRecallStayed + " in the editor" })
+		if result := h.call(41, toolRecallUser, map[string]any{}); result.IsError || !strings.Contains(result.Content[0].Text, extmsg.PhraseRecallStayed) {
+			t.Fatalf("result = %+v", result)
+		}
+	})
+
+	t.Run("should focus the agent's own tab when no editor is open", func(t *testing.T) {
+		var calls [][]string
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(&calls, false)), func(string) string { return "ok" })
+		h.mu.Lock()
+		h.noEditor = true
+		h.mu.Unlock()
+		result := h.call(50, toolRecallUser, map[string]any{"reason": "back please"})
+		if result.IsError || !strings.Contains(result.Content[0].Text, "directly") {
+			t.Fatalf("result = %+v", result)
+		}
+		if len(calls) != 3 || calls[1][len(calls[1])-1] != "block:agent" {
+			t.Fatalf("the agent's own block is focused: %#v", calls)
+		}
+	})
+
+	t.Run("should fall back to its own jump when the editor refuses the recall", func(t *testing.T) {
+		var calls [][]string
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(&calls, false)), func(string) string { return "error the editor cannot reach your Rex tab" })
+		if result := h.call(51, toolRecallUser, map[string]any{}); result.IsError || len(calls) != 3 {
+			t.Fatalf("result = %+v calls=%d", result, len(calls))
+		}
+	})
+}

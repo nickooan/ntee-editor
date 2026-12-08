@@ -16,6 +16,12 @@ type OpenViewFile struct {
 	Binary bool
 }
 
+// LooksBinary is looksBinary for callers outside the jail, such as the agents'
+// edits to files outside the project.
+func LooksBinary(data []byte) bool {
+	return looksBinary(data)
+}
+
 // looksBinary reports whether data appears to be a binary (non-text) file. A NUL
 // byte in the leading window is the classic, cheap heuristic used by editors.
 func looksBinary(data []byte) bool {

@@ -194,6 +194,12 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			if m.mode == modeReview {
 				if mo.Button == tea.MouseLeft {
+					if m.outsideLogLinkHit(mo.X, mo.Y) {
+						return m.toggleOutsideLogPanel()
+					}
+					if m.outsideEdits.panel.open && m.threadsPanelWidth() > 0 && mo.X >= m.sidebarWidth()+m.mainPaneWidth() {
+						return m, nil
+					}
 					if next, cmd, handled := m.handleThreadsPanelClick(mo.X, mo.Y); handled {
 						return next, cmd
 					}
@@ -581,6 +587,8 @@ func (m Model) wheelScroll(dir int) Model {
 	case (m.mode == modeOpenAPI || m.mode == modeGraphQL) && m.openFile != nil:
 		m.preview.position = m.preview.position.moved(dir*wheelScrollLines, m.previewSpan())
 		return m.syncPreviewSel()
+	case m.mode == modeReview && m.outsideEdits.panel.open:
+		return m.scrollOutsideLogPanel(-dir * wheelScrollLines)
 	case m.mode == modeReview:
 		m = m.pauseAutoDrive()
 		m.review.position = m.review.position.moved(dir*wheelScrollLines, m.reviewSpan())

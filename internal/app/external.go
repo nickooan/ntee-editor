@@ -66,6 +66,9 @@ func (m Model) handleExternalMessage(msg externalMessageMsg) (tea.Model, tea.Cmd
 	if msg.record.Command == extmsg.CommandReply && !msg.replay {
 		return m.receiveCommentReply(msg)
 	}
+	if msg.record.Command == extmsg.CommandRecall {
+		return m.handleRecallMessage(msg)
+	}
 	if msg.sessionKind == extmsg.SessionEdit {
 		return m.handleAgentEditMessage(msg)
 	}

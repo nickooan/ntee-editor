@@ -58,6 +58,16 @@ func WithRexAgent(request string, agent *RexAgent) string {
 	return withFirstLineOption(request, RexAgentOption+EncodeRexAgent(*agent))
 }
 
+// RecallRequest asks the editor to bring the user back to the agent's Rex
+// tab, saying why in reason ("" for none).
+func RecallRequest(agent RexAgent, reason string) string {
+	request := CommandRecall + "\n"
+	if reason = strings.TrimSpace(reason); reason != "" {
+		request += LineNoteSeparator + "\n" + reason + "\n"
+	}
+	return WithRexAgent(request, &agent)
+}
+
 // WithBackToAgent adds BackToAgentOption to a reply request's first line.
 func WithBackToAgent(request string) string {
 	return withFirstLineOption(request, BackToAgentOption)

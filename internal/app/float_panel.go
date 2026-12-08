@@ -26,6 +26,9 @@ type floatPanelRow struct {
 	key, label string
 	segments   []floatPanelSegment
 	rule       bool
+	// link marks a clickable row (drawn with segments); floatPanelLinkRow
+	// finds it under a click.
+	link bool
 }
 
 // floatPanelSegment is a run of a styled row; its style sets its own
@@ -49,6 +52,7 @@ var (
 	floatPanelKeyStyle    lipgloss.Style
 	floatPanelLabelStyle  lipgloss.Style
 	floatPanelTextStyle   lipgloss.Style
+	floatPanelLinkStyle   lipgloss.Style
 )
 
 func rebuildFloatPanelStyles() {
@@ -57,6 +61,7 @@ func rebuildFloatPanelStyles() {
 	floatPanelKeyStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBgChrome)
 	floatPanelLabelStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
 	floatPanelTextStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+	floatPanelLinkStyle = lipgloss.NewStyle().Foreground(colAqua).Underline(true).Background(colBgChrome)
 }
 
 const (
@@ -157,6 +162,19 @@ func floatPanelPlacement(paneWidth, paneHeight, cursorRow, panelWidth, panelHeig
 		return floatPanelEdgeMargin, left, true
 	}
 	return paneHeight - panelHeight - floatPanelEdgeMargin, left, true
+}
+
+// floatPanelLinkRow is the link row a click at (paneRow, paneColumn) —
+// pane cells, as top and left are — lands on, else ok=false.
+func floatPanelLinkRow(panel floatPanel, top, left, paneRow, paneColumn int) (row floatPanelRow, ok bool) {
+	if paneColumn < left || paneColumn >= left+panel.width() {
+		return floatPanelRow{}, false
+	}
+	index := paneRow - top - 1 - floatPanelPaddingY
+	if index < 0 || index >= len(panel.rows) || !panel.rows[index].link {
+		return floatPanelRow{}, false
+	}
+	return panel.rows[index], true
 }
 
 // spliceFloatPanel draws the panel's rows over rows (a pane's rendered

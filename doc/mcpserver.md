@@ -10,7 +10,7 @@ Set it up once per agent, for example in Claude Code:
 claude mcp add ntee -- ntee --mcp
 ```
 
-The agent then sees `read_file`, `edit_replace`, `edit_write`, `edit_status`, `edit_discard`, `edit_end` and `edit_wait` (plus the sandbox, check and report tools), the show tools `show_code`, `walkthrough_step`, `walkthrough_end` and `walkthrough_wait`, and `comment_reply`, which answers a comment the user left in a review. `read_file` reads a file's latest content through the editor — edits staged by any agent and not yet on disk included — so a second agent working on the project sees the first one's staged changes, and its edits to those files build on them.
+The agent then sees `read_file`, `edit_replace`, `edit_write`, `edit_delete` (files outside the project only), `edit_status`, `edit_discard`, `edit_end` and `edit_wait` (plus the sandbox, check and report tools, and under Rex `recall_user`), the show tools `show_code`, `walkthrough_step`, `walkthrough_end` and `walkthrough_wait`, and `comment_reply`, which answers a comment the user left in a review. `read_file` reads a file's latest content through the editor — edits staged by any agent and not yet on disk included — so a second agent working on the project sees the first one's staged changes, and its edits to those files build on them.
 
 The agent's own Read, Edit and Write tools only see the disk. To keep Claude Code from using them on a file with staged edits, add the optional hook `ntee --hook` to the project's `.claude/settings.json`:
 
@@ -63,7 +63,15 @@ Every part of a reply the tools act on — the phrases `overReply` and the `edit
 
 - `rexAgent` / `jumpToEditorWhenAsked` — Rex tab jumping with no agent arguments: under Rex, `write`, `replace` and `edit_end` (and `show_code` / `walkthrough_step` in show_tools.go) carry `extmsg.WithRexAgent` with this process's inherited `REX_BLOCK`/`REX_SERVER`. Every tool result passes through `jumpToEditorWhenAsked`: when the editor's reply carries the focus-editor marker, it strips it, runs `RexEnv.Focus` on the editor's block, and says whether the jump worked (a failure, such as Rex.app's Remote Control being off, tells the agent to ask the user to switch).
 
-*Plus: `newEditTools`, `textResult`, `noEditorText`, `stillWaitingText`, `needsPath`, `knownTool`.*
+- **Files outside the project.** The tools send them like any file; the editor decides (see app's outside_edit_receiver.go). `edit_delete` sends `delete`. `edit_write`, `edit_replace` and `edit_delete` (`changesFiles`) carry the agent's Rex tab and wait up to `OutsideEditTimeout` (default `extmsg.OutsideEditTimeout`, 5 min 15 s), since an outside file may wait for the user's OK; this process cannot tell an outside path from a project one, and a project edit still answers at once — the long limit only matters for an editor that hangs mid-request. Such an edit starts or joins the automatic session like any other, so the actions are logged under the session the agent's project edits use too. An `edit_end` on a session that staged nothing (only outside files) answers that nothing needs ending instead of the editor's "no edit session" error.
+
+*Plus: `newEditTools`, `textResult`, `noEditorText`, `stillWaitingText`, `needsPath`, `changesFiles`, `knownTool` (it checks `toolDefinitionsFor`, so `recall_user` is known only under Rex).*
+
+### rex_tools.go
+
+Tools that exist only when this process runs in Rex (`rexToolDefinitions`, appended by `toolDefinitionsFor(true)`).
+
+- `recall_user` (`callRecallUser`) — brings the user from the editor back to the agent's tab, with an optional one-line `reason`. It sends `recall` (`extmsg.RecallRequest`) with this process's tab and waits up to `RecallTimeout`: the editor shows its jump-back countdown with the reason and answers once the user jumped or stayed (or that another prompt is open). With no editor, an editor that does not answer, or one that refuses (outside Rex, another Rex server), this process focuses its own tab directly (`focusOwnTab`, `RexEnv.Focus`). The instructions teach the agent to call it when it needs the user in its terminal — above all after the user rejected an outside edit the task cannot go on without — and then to explain there.
 
 ### show_tools.go
 
@@ -81,5 +89,7 @@ The show tools change nothing; they put code in front of the user. They take no 
 
 - `instructions` / `instructionsFor` — the teaching text sent at `initialize` (its last part, "User comments", teaches the comment flow above; when this process runs in Rex, `rexInstructions` says tab jumps are automatic and teaches `comment_reply`'s `back_to_agent` link): when to use the tools, the read → replace → end → wait flow (read with `read_file`, since Read, Grep and Glob see only the disk), the matching rules, and what each outcome asks of the agent. Its "Showing code" part teaches the show tools: `show_code` for one key place, a walkthrough for several (read first, plan the stops in reading order, one point per stop), and how to write a note for the small box beside the code — a few short, friendly lines, light markdown, no long paragraphs.
 - `toolDefinitions` / `toolDefinitionsFor` — `editToolDefinitions` then `showToolDefinitions` (no `session` property: the show tools have none), with their JSON schemas and hints (`readOnlyHint` for read_file, status and wait; `destructiveHint` for discard). When this process runs in Rex, `toolDefinitionsFor` clones `comment_reply`'s schema and adds its optional `back_to_agent`; no other tool takes a Rex argument.
+
+- The instructions' "Files outside the project" part teaches the outside flow: use the same tools (and `edit_delete`) for files outside the opened folder, they are written at once and logged, an asking setting makes the call wait, and after "the user rejected" never retry — go on without it, or stop and tell the user what was needed and why. Under Rex, `rexInstructions` also teaches `recall_user`.
 
 *Plus: `objectSchema`, which adds the optional `session` property to every edit tool (`read_file` has its own schema, with `offset` and `limit`).*

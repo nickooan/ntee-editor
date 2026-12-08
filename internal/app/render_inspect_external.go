@@ -20,7 +20,7 @@ func (m Model) renderInspectExternal(width, height int) string {
 		legend: []panelLegendEntry{
 			{"ntee --msg open <file>#L<n>", panelCommandStyle, "open a file at a line"},
 			{"ntee --msg review <files…>", panelCommandStyle, "review changed files (or pipe paths on stdin)"},
-			{"ext on|off · ext sessions ask|direct · ext limit <n>", panelCommandStyle, "the same switches from the @inspection > bar"},
+			{"ext on|off · ext files ask|allow · ext sessions ask|direct · ext limit <n>", panelCommandStyle, "the same switches from the @inspection > bar"},
 		},
 	}
 	if !picker.focused {
@@ -32,7 +32,7 @@ func (m Model) renderInspectExternal(width, height int) string {
 		socket = panelBadStyle.Render("● not listening") + panelDimStyle.Render("  "+m.external.socketProblem)
 	}
 
-	accept, sessionStart, limit := panelDimStyle.Render("loading…"), panelDimStyle.Render("loading…"), panelDimStyle.Render("loading…")
+	accept, outsideEdits, sessionStart, limit := panelDimStyle.Render("loading…"), panelDimStyle.Render("loading…"), panelDimStyle.Render("loading…"), panelDimStyle.Render("loading…")
 	if m.external.settingsLoaded {
 		accept = panelBadStyle.Render("off") + panelDimStyle.Render("  senders are told messages are disabled")
 		if m.external.settings.Enabled {
@@ -45,6 +45,10 @@ func (m Model) renderInspectExternal(width, height int) string {
 				global = "on"
 			}
 			accept = panelDimStyle.Render("disabled") + panelDimStyle.Render("  single-file mode — the global switch is "+global+" for folder windows")
+		}
+		outsideEdits = panelStrongStyle.Render("● ask first") + panelDimStyle.Render("  ○ allow — agents' edits to files outside this project wait for your OK, then are logged")
+		if m.external.settings.OutsideEditPolicy == store.OutsideEditPolicyAllow {
+			outsideEdits = panelDimStyle.Render("○ ask first  ") + panelStrongStyle.Render("● allow") + panelDimStyle.Render("  — agents' edits to files outside this project are written at once and logged")
 		}
 		sessionStart = panelStrongStyle.Render("● ask first") + panelDimStyle.Render("  ○ start directly — a review, tour or staged edits waits for your OK")
 		if m.external.settings.SessionAutoStart {
@@ -61,6 +65,7 @@ func (m Model) renderInspectExternal(width, height int) string {
 	rows := []panelRow{
 		{label: "socket", pieces: []string{socket}},
 		{label: "accept messages", pieces: []string{accept}},
+		{label: "ext file edits", pieces: []string{outsideEdits}},
 		{label: "agent sessions", pieces: []string{sessionStart}},
 		{label: "history limit", pieces: []string{limit}},
 		{label: "this project", pieces: []string{history}},

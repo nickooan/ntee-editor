@@ -648,7 +648,7 @@ func checkSessionCommand(command string, paths []string, session msgSession, bas
 		if len(paths) > 0 {
 			return fmt.Errorf("%s takes no paths: ntee --msg %s %s %s", command, session.flag(), session.id, command)
 		}
-	case extmsg.CommandWrite, extmsg.CommandReplace, extmsg.CommandShow, extmsg.CommandStatus, extmsg.CommandDiscard:
+	case extmsg.CommandWrite, extmsg.CommandReplace, extmsg.CommandDelete, extmsg.CommandShow, extmsg.CommandStatus, extmsg.CommandDiscard:
 		return fmt.Errorf("%s goes with an edit session: ntee --msg --msg-edit-session <id> %s …", command, command)
 	case extmsg.CommandRead, extmsg.CommandStaged:
 		if session.id != "" {

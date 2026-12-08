@@ -179,6 +179,10 @@ type Model struct {
 	agentEdits       agentEditsState
 	agentEditsPicker agentEditsPickerState
 
+	// Agents' edits to files outside the project (outside_edits.go): the
+	// asks waiting for the user, and the log the review's pane shows.
+	outsideEdits outsideEditsState
+
 	// Review mode (an external "review" request): read-only diffs of a file
 	// set that may span nested repos.
 	review reviewState
@@ -553,6 +557,7 @@ func New(cfg config.Config, db store.Backend, root, notice string, reg lsp.Regis
 		grep:             grepState{latestSearchGen: &atomic.Int64{}},
 		highlightResults: &highlightResultCache{},
 		opStore:          store.NewMemoryOpCommands(),
+		outsideEdits:     outsideEditsState{renderCache: newOutsideLogRenderCache()},
 		lastInputAt:      time.Now(),
 		termFocused:      true,
 	}
@@ -1068,6 +1073,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	changed = changed || hookChanged
 	cmd, hookChanged = withInspectConnectionsTick(&next, cmd)
 	changed = changed || hookChanged
+	cmd, hookChanged = withOutsideEditAsks(&next, cmd)
+	changed = changed || hookChanged
 	cmd, hookChanged = withRexJumpBack(&next, cmd)
 	changed = changed || hookChanged
 	if !changed {
@@ -1147,6 +1154,27 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.notice = "jumped to agent tab in Rex"
 		}
 		return m, nil
+
+	case rexFocusEditorResultMsg:
+		if msg.err != nil {
+			m.errText = "rex focus: " + msg.err.Error() + " — an agent's edit outside the project waits for you here"
+		}
+		return m, nil
+
+	case outsideEditAskMsg:
+		return m.handleOutsideEditAsk(msg), nil
+
+	case outsideAskExpiredMsg:
+		return m.handleOutsideAskExpired(msg), nil
+
+	case outsideActionLoggedMsg:
+		return m.handleOutsideActionLogged(msg), nil
+
+	case outsideLogLoadedMsg:
+		return m.handleOutsideLogLoaded(msg), nil
+
+	case agentEditOutsideActionsLoadedMsg:
+		return m.handleAgentEditOutsideActionsLoaded(msg), nil
 
 	case inspectMaintMsg:
 		// Landing after Esc is harmless: only cached fields and the transient

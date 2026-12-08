@@ -238,6 +238,7 @@ func TestExternalPanelTogglesAndLimits(t *testing.T) {
 		t.Fatal("Enter on accept turns messages on")
 	}
 
+	m = key(m, keyPress(tea.KeyDown)) // ext file edits
 	m = key(m, keyPress(tea.KeyDown)) // agent sessions
 	m = key(m, keyPress(tea.KeyDown))
 	m = key(m, keyPress(tea.KeyEnter)) // edit the limit

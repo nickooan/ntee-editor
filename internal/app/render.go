@@ -104,7 +104,10 @@ func (m Model) renderFramePieces() framePieces {
 	// lipgloss v2 semantics: a pane's width and height include its border.
 	// A review's comments pane sits on the right, like the tree on the left.
 	asideWidth, asideBody := m.threadsPanelWidth(), ""
-	if asideWidth > 0 {
+	switch {
+	case asideWidth > 0 && m.outsideEdits.panel.open:
+		asideBody = m.renderOutsideLogPanel(asideWidth-4, bodyHeight-2)
+	case asideWidth > 0:
 		asideBody = m.renderThreadsPanel(asideWidth-4, bodyHeight-2)
 	}
 	return framePieces{

@@ -26,7 +26,7 @@ func checkEditCommand(command string, paths []string, session msgSession, base s
 		return errors.New("--msg-base does not go with an edit session")
 	}
 	switch command {
-	case extmsg.CommandWrite, extmsg.CommandReplace, extmsg.CommandShow, extmsg.CommandRead, extmsg.CommandStaged:
+	case extmsg.CommandWrite, extmsg.CommandReplace, extmsg.CommandDelete, extmsg.CommandShow, extmsg.CommandRead, extmsg.CommandStaged:
 		if len(paths) != 1 {
 			return fmt.Errorf("%s needs exactly one file, got %d", command, len(paths))
 		}
@@ -47,7 +47,7 @@ func checkEditCommand(command string, paths []string, session msgSession, base s
 			return fmt.Errorf("%s takes no paths: ntee --msg %s %s %s", command, session.flag(), session.id, command)
 		}
 	default:
-		return errors.New("--msg-edit-session goes with write, replace, show, read, staged, status, discard, sandbox, check, report, end and wait")
+		return errors.New("--msg-edit-session goes with write, replace, delete, show, read, staged, status, discard, sandbox, check, report, end and wait")
 	}
 	return nil
 }
@@ -115,6 +115,8 @@ func sendEditCommand(command string, paths []string, session msgSession, options
 	}
 	timeout := editRequestTimeout
 	switch command {
+	case extmsg.CommandWrite, extmsg.CommandReplace, extmsg.CommandDelete:
+		timeout = extmsg.OutsideEditTimeout // a file outside the project may wait for the user's OK
 	case extmsg.CommandSandbox:
 		request, timeout = extmsg.SandboxRequest(session.id, mode, paths), editSandboxTimeout
 	case extmsg.CommandCheck:

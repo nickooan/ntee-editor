@@ -31,6 +31,7 @@ A file's base is read on its first edit, through the workspace jail (`filetree.R
 ### staging.go
 
 - `Write` — stages a file's whole new content. The edit's line stats (`LineChanges` against the previous staged content) go into the record and the agent's reply.
+- `ReplaceText` — the replace's matching rules (`replaceText`) on plain content, with the same typed errors, for edits that are never staged: files outside the project ([outsidefiles.md](outsidefiles.md)).
 - `Replace` — stages an exact-text replacement. The old text must match exactly once (`matchOffsets`, non-overlapping), or every match with `All`. With several matches and no `All`, a `HintLine` picks the match covering that line, else the nearest, the earlier on a tie (`pickMatch`); without one the agent is told how many matches there are and on which lines. The reply carries the changed lines in the new content.
 - `edit` — the shared edit path: snapshot, apply, save, publish, as described under Architecture.
 - `Content` — a file's staged content in the session, or its latest content (`Latest`) when the session has not staged it, with the session it came from. This is what `show` and `read` print, since the agent's own file reads see the disk.

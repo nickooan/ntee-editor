@@ -23,6 +23,76 @@ type agentEditDetailState struct {
 	loading bool
 	missing bool // trimmed from the log
 	err     error
+
+	// The session's edits to files outside the project, loaded with the
+	// page; outsideLogOpen shows them in full, scrolled outsideScroll rows
+	// back from the end.
+	outside        []store.OutsideAction
+	outsideLogOpen bool
+	outsideScroll  int
+}
+
+// agentEditOutsideActionsLoadedMsg lands a session's outside actions for
+// its details page.
+type agentEditOutsideActionsLoadedMsg struct {
+	session string
+	actions []store.OutsideAction
+	err     error
+}
+
+func (m Model) loadAgentEditOutsideActionsCmd(session string) tea.Cmd {
+	actions := m.outsideEdits.actions
+	if actions == nil {
+		return nil
+	}
+	return func() tea.Msg {
+		loaded, err := actions.LoadOutsideActionsForSession(session)
+		return agentEditOutsideActionsLoadedMsg{session: session, actions: loaded, err: err}
+	}
+}
+
+func (m Model) handleAgentEditOutsideActionsLoaded(msg agentEditOutsideActionsLoadedMsg) Model {
+	current := m.agentEditsPicker.detail
+	if current == nil || current.session != msg.session {
+		return m
+	}
+	if msg.err != nil {
+		m.errText = "ext file edits: " + msg.err.Error()
+		return m
+	}
+	detail := *current
+	detail.outside = msg.actions
+	m.agentEditsPicker.detail = &detail
+	return m
+}
+
+// handleAgentEditOutsideLogKey scrolls the page's full ext file edits log;
+// Esc or L goes back to the details.
+func (m Model) handleAgentEditOutsideLogKey(key string) (tea.Model, tea.Cmd) {
+	detail := *m.agentEditsPicker.detail
+	page := max(1, m.bodyHeight()/2)
+	switch key {
+	case "esc", "left":
+		detail.outsideLogOpen = false
+	case "up":
+		detail.outsideScroll++
+	case "down":
+		detail.outsideScroll = max(0, detail.outsideScroll-1)
+	case "pgup":
+		detail.outsideScroll += page
+	case "pgdown":
+		detail.outsideScroll = max(0, detail.outsideScroll-page)
+	case "home":
+		detail.outsideScroll = 1 << 30
+	case "end":
+		detail.outsideScroll = 0
+	default:
+		if m.isOutsideLogKey(key) {
+			detail.outsideLogOpen = false
+		}
+	}
+	m.agentEditsPicker.detail = &detail
+	return m, nil
 }
 
 // agentEditDetailLoadedMsg lands a finished session's whole record.
@@ -92,10 +162,12 @@ func (detail agentEditDetailState) withDetailRecord(record store.AgentEditSessio
 func (m Model) openAgentEditDetail(record store.AgentEditSession, pending bool) (Model, tea.Cmd) {
 	detail := agentEditDetailState{session: record.Session, pending: pending}.withDetailRecord(record, pending)
 	m.agentEditsPicker.detail = &detail
+	loadOutside := m.loadAgentEditOutsideActionsCmd(record.Session)
 	if pending {
-		return m, nil
+		return m, loadOutside
 	}
-	return m.loadAgentEditDetail()
+	m, loadRecord := m.loadAgentEditDetail()
+	return m, tea.Batch(loadRecord, loadOutside)
 }
 
 func (m Model) closeAgentEditDetail() Model {
@@ -173,6 +245,15 @@ func (m Model) syncAgentEditDetailWithFinished() (Model, tea.Cmd) {
 // a · x · f · r.
 func (m Model) handleAgentEditDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 	detail := m.agentEditsPicker.detail
+	if detail.outsideLogOpen {
+		return m.handleAgentEditOutsideLogKey(msg.String())
+	}
+	if m.isOutsideLogKey(msg.String()) && len(detail.outside) > 0 {
+		opened := *detail
+		opened.outsideLogOpen, opened.outsideScroll = true, 0
+		m.agentEditsPicker.detail = &opened
+		return m, nil
+	}
 	switch msg.String() {
 	case "esc", "left":
 		return m.closeAgentEditDetail(), nil

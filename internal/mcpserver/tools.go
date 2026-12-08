@@ -41,6 +41,7 @@ const (
 	toolSandbox = "edit_sandbox"
 	toolCheck   = "edit_check"
 	toolReport  = "edit_report"
+	toolDelete  = "edit_delete"
 )
 
 type toolArguments struct {
@@ -66,6 +67,7 @@ type toolArguments struct {
 	Comment        string   `json:"comment"`
 	Text           string   `json:"text"`
 	BackToAgent    bool     `json:"back_to_agent"`
+	Reason         string   `json:"reason"`
 }
 
 type textContent struct {
@@ -158,7 +160,7 @@ func (tools *editTools) sessionFor(name, explicit string) (string, error) {
 	if explicit != "" {
 		// An edit naming another agent's session joins it: later calls
 		// without a session go there too.
-		if (name == toolReplace || name == toolWrite) && tools.current == "" {
+		if changesFiles(name) && tools.current == "" {
 			tools.current = explicit
 		}
 		return explicit, nil
@@ -181,7 +183,7 @@ func (tools *editTools) sessionFor(name, explicit string) (string, error) {
 			return tools.current, nil
 		}
 		return "", fmt.Errorf("no edit session to %s — call %s first, or pass session", map[string]string{toolWait: "wait on", toolReport: "report on"}[name], toolEnd)
-	case toolReplace, toolWrite:
+	case toolReplace, toolWrite, toolDelete:
 		switch {
 		case tools.current != "":
 		case tools.lastEnded != "" && !tools.lastOver:
@@ -286,9 +288,12 @@ func (tools *editTools) call(ctx context.Context, name string, raw json.RawMessa
 		}
 	}
 	var result toolResult
-	if isShowTool(name) {
+	switch {
+	case name == toolRecallUser:
+		return tools.callRecallUser(ctx, arguments)
+	case isShowTool(name):
 		result = tools.callShow(ctx, name, arguments)
-	} else {
+	default:
 		result = tools.callEditor(ctx, name, arguments)
 	}
 	if result.IsError && (needsPath(name) || showNeedsPath(name)) && !filepath.IsAbs(arguments.Path) && strings.Contains(result.Content[0].Text, "no such file") {
@@ -358,11 +363,16 @@ func (tools *editTools) callEditor(ctx context.Context, name string, arguments t
 		if name == toolReplace || name == toolWrite {
 			request = extmsg.WithExpect(request, tools.versionOf(absolutePath))
 		}
-		if name == toolReplace || name == toolWrite || name == toolEnd {
+		if changesFiles(name) || name == toolEnd {
 			request = extmsg.WithRexAgent(request, tools.rexAgent())
 		}
-		if name == toolEnd {
+		switch {
+		case name == toolEnd:
 			timeout = tools.config.EndTimeout
+		case changesFiles(name):
+			// A file outside the project may wait for the user's OK; a
+			// project file is staged and answered at once all the same.
+			timeout = tools.config.OutsideEditTimeout
 		}
 	}
 
@@ -381,6 +391,9 @@ func (tools *editTools) callEditor(ctx context.Context, name string, arguments t
 	}
 	if name == toolEnd || name == toolDiscard {
 		tools.sessionClosed(name, session)
+	}
+	if name == toolEnd && extmsg.IsErrorReply(line) && strings.Contains(line, "no edit session "+session) {
+		return textResult("nothing staged in edit session "+session+" — any edits outside the project were already written when you made them; nothing to end", false)
 	}
 	if version := extmsg.VersionIn(line); version != "" && absolutePath != "" && (name == toolRead || name == toolReplace || name == toolWrite) {
 		tools.saw(absolutePath, version)
@@ -453,6 +466,8 @@ func commandFor(name string, arguments toolArguments) (command, payload string, 
 			return "", "", fmt.Errorf("%s needs content: the whole new file", name)
 		}
 		return extmsg.CommandWrite, *arguments.Content, nil
+	case toolDelete:
+		return extmsg.CommandDelete, "", nil
 	case toolRead:
 		if arguments.Offset < 0 || arguments.Limit < 0 {
 			return "", "", fmt.Errorf("offset and limit start at 1")
@@ -492,7 +507,13 @@ func commandFor(name string, arguments toolArguments) (command, payload string, 
 }
 
 func needsPath(name string) bool {
-	return name == toolReplace || name == toolWrite || name == toolRead
+	return name == toolReplace || name == toolWrite || name == toolRead || name == toolDelete
+}
+
+// changesFiles reports the tools that change a file: staged in the project,
+// or written at once outside it.
+func changesFiles(name string) bool {
+	return name == toolReplace || name == toolWrite || name == toolDelete
 }
 
 func takesWorkingDir(name string) bool {
@@ -521,8 +542,8 @@ func (tools *editTools) jumpToEditorWhenAsked(ctx context.Context, text string) 
 	return stripped + "\njumped the user to the editor's Rex tab"
 }
 
-func knownTool(name string) bool {
-	for _, definition := range toolDefinitions {
+func knownTool(name string, rexEnabled bool) bool {
+	for _, definition := range toolDefinitionsFor(rexEnabled) {
 		if definition.Name == name {
 			return true
 		}

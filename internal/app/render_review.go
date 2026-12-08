@@ -5,6 +5,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -258,11 +259,47 @@ func (m Model) reviewFloatPanel() (floatPanel, bool) {
 	}
 	rows := m.autoDriveRows()
 	if !decides {
-		return floatPanel{title: " review session " + m.review.session + " ", titleStyle: floatPanelTitleStyle, rows: rows, minimumWidth: m.autoDriveWidth()}, true
+		panel = floatPanel{title: " review session " + m.review.session + " ", titleStyle: floatPanelTitleStyle, rows: rows, minimumWidth: m.autoDriveWidth()}
+	} else {
+		panel.rows = append(append(rows, floatPanelRow{rule: true}), panel.rows...)
+		panel.minimumWidth = m.autoDriveWidth()
 	}
-	panel.rows = append(append(rows, floatPanelRow{rule: true}), panel.rows...)
-	panel.minimumWidth = m.autoDriveWidth()
+	if link, ok := m.outsideLogLinkRow(); ok {
+		panel.rows = append(slices.Clip(panel.rows), floatPanelRow{rule: true}, link)
+	}
 	return panel, true
+}
+
+// outsideLogLinkRow is the panel's last row while agents edited files
+// outside the project: a link that opens (or closes) their log.
+func (m Model) outsideLogLinkRow() (floatPanelRow, bool) {
+	count := m.outsideLogCount()
+	if count == 0 {
+		return floatPanelRow{}, false
+	}
+	arrow := "↧"
+	if m.outsideEdits.panel.open {
+		arrow = "↥"
+	}
+	return floatPanelRow{link: true, segments: []floatPanelSegment{
+		{arrow + " ext file edits · " + strconv.Itoa(count), floatPanelLinkStyle},
+		{"  " + outsideLogKey, floatPanelKeyStyle},
+	}}, true
+}
+
+// outsideLogLinkHit reports a click at terminal cell (x, y) on the floating
+// panel's ext file edits link.
+func (m Model) outsideLogLinkHit(x, y int) bool {
+	file, ok := m.selectedReviewFile()
+	if !ok {
+		return false
+	}
+	panel, top, left, shown := m.reviewPanelPlacement(file, m.mainPaneWidth()-4, m.reviewRowsHeight())
+	if !shown {
+		return false
+	}
+	_, onLink := floatPanelLinkRow(panel, top, left, y-2-1, x-(m.sidebarWidth()+2))
+	return onLink
 }
 
 // reviewPanelPlacement is where the floating panel sits over the main
@@ -466,6 +503,8 @@ func (m Model) renderReviewStatus() string {
 	case m.review.threadsPanel.open:
 		// The pane takes the keys and names them itself.
 		commentHint = "comments pane: Esc closes · "
+	case m.outsideEdits.panel.open:
+		commentHint = "ext file edits pane: PgUp/PgDn scroll · Esc closes · "
 	case m.reviewTakesComments() && m.review.textSelection.active && m.review.textSelection.lineWise:
 		commentHint = "Enter comment · Shift+↑/↓ extend · Esc clear · "
 	case m.reviewTakesComments() && m.review.textSelection.active:

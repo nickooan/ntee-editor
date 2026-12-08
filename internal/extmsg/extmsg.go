@@ -52,6 +52,11 @@ const (
 	CommandSandbox = "sandbox" // a scratch copy of the session's repos with its staged files in place, to build and test
 	CommandCheck   = "check"   // an agent's report on its finalising session: pass, fail or skip, with a note
 	CommandReport  = "report"  // an agent's report on a finished session's git follow-up: done, blocked or declined
+	CommandDelete  = "delete"  // delete a file outside the project: written at once, never staged
+
+	// CommandRecall asks the editor to bring the user back to the agent's
+	// Rex tab, with the agent's reason as the note.
+	CommandRecall = "recall"
 
 	// Reads through the editor, for any agent; an edit session is optional.
 	CommandRead   = "read"   // a file's latest content: staged by some session, else the disk
@@ -236,8 +241,8 @@ func Parse(text string) (Message, error) {
 	if !commandSeen {
 		return Message{}, errors.New("empty message — the first line must be a command (open, review)")
 	}
-	if message.Agent != "" && (message.SessionKind != SessionEdit || !slices.Contains([]string{CommandWrite, CommandReplace, CommandEnd, CommandStatus, CommandCheck, CommandReply}, message.Command)) {
-		return Message{}, errors.New(AgentOption + " goes with an edit session's write, replace, end, status, check or reply")
+	if message.Agent != "" && (message.SessionKind != SessionEdit || !slices.Contains([]string{CommandWrite, CommandReplace, CommandDelete, CommandEnd, CommandStatus, CommandCheck, CommandReply}, message.Command)) {
+		return Message{}, errors.New(AgentOption + " goes with an edit session's write, replace, delete, end, status, check or reply")
 	}
 	if message.Expect != "" && (message.SessionKind != SessionEdit || message.Command != CommandWrite && message.Command != CommandReplace) {
 		return Message{}, errors.New(ExpectOption + " goes with an edit session's write or replace")
@@ -245,8 +250,8 @@ func Parse(text string) (Message, error) {
 	if message.WaitBudget > 0 && message.Command != CommandWait {
 		return Message{}, errors.New(WaitOption + " goes with wait only")
 	}
-	if message.RexAgent != nil && !slices.Contains([]string{CommandWrite, CommandReplace, CommandOpen, CommandReview, CommandEnd}, message.Command) {
-		return Message{}, errors.New(RexAgentOption + " goes with write, replace, open, review or end only")
+	if message.RexAgent != nil && !slices.Contains([]string{CommandWrite, CommandReplace, CommandDelete, CommandOpen, CommandReview, CommandEnd, CommandRecall}, message.Command) {
+		return Message{}, errors.New(RexAgentOption + " goes with write, replace, delete, open, review, end or recall only")
 	}
 	if message.BackToAgent && message.Command != CommandReply {
 		return Message{}, errors.New(BackToAgentOption + " goes with reply only")
@@ -381,6 +386,27 @@ func Parse(text string) (Message, error) {
 		case len(message.LineNote) > MaxCommentReplyBytes:
 			return Message{}, fmt.Errorf("answer is too long (max %d KiB) — keep it to a few short lines, and point the user to your terminal for more", MaxCommentReplyBytes>>10)
 		}
+	case CommandDelete:
+		if err := checkEditSessionCommand(message, noteSeen); err != nil {
+			return Message{}, err
+		}
+		if message.HasPayload {
+			return Message{}, errors.New("delete takes no content")
+		}
+		if len(message.Paths) != 1 {
+			return Message{}, fmt.Errorf("delete needs exactly one path, got %d", len(message.Paths))
+		}
+	case CommandRecall:
+		switch {
+		case message.RexAgent == nil:
+			return Message{}, errors.New("recall needs " + RexAgentOption + " — the agent's Rex tab to bring the user back to")
+		case message.SessionKind != SessionNone:
+			return Message{}, errors.New("recall takes no session option")
+		case len(message.Args) > 0 || len(message.Paths) > 0:
+			return Message{}, errors.New("recall takes no arguments or paths — give the reason after a " + LineNoteSeparator + " line")
+		case len(message.LineNote) > MaxCommentReplyBytes:
+			return Message{}, fmt.Errorf("reason is too long (max %d KiB) — keep it to one short line", MaxCommentReplyBytes>>10)
+		}
 	case CommandStatus, CommandDiscard:
 		if err := checkEditSessionCommand(message, noteSeen); err != nil {
 			return Message{}, err
@@ -389,7 +415,7 @@ func Parse(text string) (Message, error) {
 			return Message{}, errors.New(message.Command + " takes only the session option")
 		}
 	default:
-		return Message{}, fmt.Errorf("unknown command %q — use open, review, read, staged, reply, end or wait (an edit session also takes write, replace, show, status, discard, sandbox, check and report)", message.Command)
+		return Message{}, fmt.Errorf("unknown command %q — use open, review, read, staged, reply, recall, end or wait (an edit session also takes write, replace, delete, show, status, discard, sandbox, check and report)", message.Command)
 	}
 	return message, nil
 }

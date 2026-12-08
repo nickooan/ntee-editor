@@ -36,9 +36,10 @@ const paneChatRows = 4
 // otherwise, so both open it.
 func isThreadsPanelKey(key string) bool { return key == "ctrl+h" || key == "backspace" }
 
-// threadsPanelWidth is the right pane's width, 0 while it is closed.
+// threadsPanelWidth is the right pane's width — the comments pane's, or
+// the ext file edits pane's in its place — 0 while both are closed.
 func (m Model) threadsPanelWidth() int {
-	if m.mode != modeReview || !m.review.threadsPanel.open {
+	if m.mode != modeReview || !m.review.threadsPanel.open && !m.outsideEdits.panel.open {
 		return 0
 	}
 	return input.Clamp(m.width/3, 28, 56)
@@ -53,6 +54,7 @@ func (m Model) mainPaneWidth() int {
 // openThreadsPanel opens the comments pane on the thread of the active
 // note, else the first one.
 func (m Model) openThreadsPanel() Model {
+	m.outsideEdits.panel.open = false
 	panel := reviewThreadsPanel{open: true}
 	if file, ok := m.selectedReviewFile(); ok {
 		if note, ok := file.activeReviewNote(); ok && note.thread != "" {
@@ -130,6 +132,7 @@ func (m Model) openThreadConversation(id string) Model {
 		m = m.keepPaneDraft()
 	}
 	index := max(0, slices.IndexFunc(reviewThreadsOf(m), func(thread store.ReviewThread) bool { return thread.ID == id }))
+	m.outsideEdits.panel.open = false
 	m.review.threadsPanel = reviewThreadsPanel{open: true, index: index}
 	return m.openPaneChat(id)
 }

@@ -99,6 +99,7 @@ func TestExternalPanelTogglesSessionAutoStart(t *testing.T) {
 		t.Fatalf("the panel shows the row, asking by default:\n%s", plain)
 	}
 	m = key(m, keyPress(tea.KeyRight))
+	m = key(m, keyPress(tea.KeyDown)) // ext file edits
 	m = key(m, keyPress(tea.KeyDown))
 	next, cmd = m.Update(keyPress(tea.KeyEnter))
 	m = settleAgentEdits(next.(Model), cmd)

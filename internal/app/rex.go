@@ -91,6 +91,10 @@ type rexJumpBack struct {
 	target      rexterm.Location
 	secondsLeft int
 	generation  int
+	// reason and reply belong to an agent's recall: why it asks the user
+	// back, and its waiting sender, told whether the user jumped or stayed.
+	reason string
+	reply  chan<- string
 }
 
 // WithRex configures Rex terminal integration for the editor model. When
@@ -206,10 +210,37 @@ func (m Model) startJumpBackCountdown(target rexterm.Location) (Model, tea.Cmd) 
 		m.notice = "not jumping back to the agent's Rex tab — another prompt is open"
 		return m, nil
 	}
+	return m.openJumpBackCountdown(rexJumpBack{target: target})
+}
+
+func (m Model) openJumpBackCountdown(countdown rexJumpBack) (Model, tea.Cmd) {
 	m.rexJumpGeneration++
-	m.rexJumpBack = &rexJumpBack{target: target, secondsLeft: rexJumpBackCountdownStart, generation: m.rexJumpGeneration}
-	m.choice = jumpBackToAgentChoice(rexJumpBackCountdownStart)
+	countdown.secondsLeft, countdown.generation = rexJumpBackCountdownStart, m.rexJumpGeneration
+	m.rexJumpBack = &countdown
+	m.choice = jumpBackToAgentChoice(countdown.secondsLeft, countdown.reason)
 	return m, m.jumpBackCountdownTick(m.rexJumpGeneration)
+}
+
+// handleRecallMessage is an agent asking the user back to its Rex tab: the
+// jump-back countdown opens with the agent's reason, and the agent hears
+// whether the user jumped or stayed. A user busy with another prompt is told
+// instead of being pulled away.
+func (m Model) handleRecallMessage(msg externalMessageMsg) (Model, tea.Cmd) {
+	target, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexAgent)
+	if !ok {
+		sendExternalReply(msg.reply, extmsg.ErrorReply("the editor cannot reach your Rex tab — it runs outside Rex or on another Rex server"))
+		return m, nil
+	}
+	reason := msg.record.LineNote
+	if m.choice.open() || m.quitConfirm.open() {
+		m.notice = "the agent asks you back to its Rex tab"
+		if reason != "" {
+			m.notice += ": " + reason
+		}
+		sendExternalReply(msg.reply, extmsg.PhraseRecallBusy+" — another prompt is open; the user was told you asked them back")
+		return m, nil
+	}
+	return m.openJumpBackCountdown(rexJumpBack{target: target, reason: reason, reply: msg.reply})
 }
 
 func (m Model) jumpBackCountdownTick(generation int) tea.Cmd {
@@ -218,13 +249,16 @@ func (m Model) jumpBackCountdownTick(generation int) tea.Cmd {
 	})
 }
 
-func jumpBackToAgentChoice(secondsLeft int) choiceOverlay {
+func jumpBackToAgentChoice(secondsLeft int, reason string) choiceOverlay {
+	var body []overlayLine
+	if reason != "" {
+		body = append(body, overlayLine{text: "the agent: " + reason, style: overlayLineStrong})
+	}
+	body = append(body, overlayLine{text: "enter jumps now · esc stays in the editor", style: overlayLineDim})
 	return choiceOverlay{
-		kind:  choiceJumpBackToAgent,
-		title: "Jumping back to the agent's Rex tab in " + strconv.Itoa(secondsLeft) + "…",
-		body: []overlayLine{
-			{text: "enter jumps now · esc stays in the editor", style: overlayLineDim},
-		},
+		kind:    choiceJumpBackToAgent,
+		title:   "Jumping back to the agent's Rex tab in " + strconv.Itoa(secondsLeft) + "…",
+		body:    body,
 		choices: []string{"Jump now", "Stay"},
 	}
 }
@@ -243,7 +277,7 @@ func (m Model) handleJumpBackCountdown(msg rexJumpCountdownMsg) (Model, tea.Cmd)
 	next.secondsLeft--
 	m.rexJumpBack = &next
 	selected := m.choice.selected
-	m.choice = jumpBackToAgentChoice(next.secondsLeft)
+	m.choice = jumpBackToAgentChoice(next.secondsLeft, next.reason)
 	m.choice.selected = selected
 	return m, m.jumpBackCountdownTick(next.generation)
 }
@@ -261,7 +295,21 @@ func (m Model) finishJumpBack(jump bool) (Model, tea.Cmd) {
 	}
 	if !jump {
 		m.notice = "stayed in the editor"
+		sendRecallReply(countdown.reply, extmsg.PhraseRecallStayed+" in the editor — carry on in your terminal and tell them there what you need")
 		return m, nil
 	}
+	sendRecallReply(countdown.reply, extmsg.PhraseRecallJumped+" to your Rex tab")
 	return m, m.jumpToRexTargetCmd(countdown.target)
+}
+
+// sendRecallReply answers a recall's sender without blocking: one that
+// already gave up has nobody reading.
+func sendRecallReply(reply chan<- string, outcome string) {
+	if reply == nil {
+		return
+	}
+	select {
+	case reply <- outcome:
+	default:
+	}
 }

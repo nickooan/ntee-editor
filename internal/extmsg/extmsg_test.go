@@ -31,7 +31,8 @@ func TestParse(t *testing.T) {
 		{text: "review\n", wantErr: "at least one path"},
 		{text: "review --exec=x\na\n", wantErr: "unknown option"},
 		{text: "review a b\nx\n", wantErr: "at most one argument"},
-		{text: "delete\na\n", wantErr: "unknown command"},
+		{text: "remove\na\n", wantErr: "unknown command"},
+		{text: "delete\na\n", wantErr: "delete needs --edit-session="},
 	}
 	for _, c := range cases {
 		got, err := Parse(c.text)

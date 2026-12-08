@@ -934,6 +934,7 @@ func (m Model) exitReview() Model {
 	m = m.keepPaneDraft()
 	m.mode = m.review.previousMode
 	m.review = reviewState{gen: m.review.gen}
+	m.outsideEdits.panel.open = false
 	return m
 }
 

@@ -75,19 +75,18 @@ func TestTheLiveReviewOpensOnlyForAFreeUserWhoReviewsFirst(t *testing.T) {
 func TestTheLiveReviewUnlocksWhereTheUserIsOnceAgentsFinish(t *testing.T) {
 	m, _, receiver, _, _ := agentEditsModel(t, store.AgentEditPolicyReview)
 	m = stageLive(t, m, receiver, "write --edit-session=e1\nmain.go\n---\nreplaced\n", true, store.AgentEditPolicyReview)
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, agentRobotHead) || strings.Contains(plain, "agents working") || !strings.Contains(plain, "editing · unnamed") || !strings.Contains(plain, "a x unlock when done") {
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, "[•]") || strings.Contains(plain, "agents working") || !strings.Contains(plain, "editing · unnamed") || !strings.Contains(plain, "a x unlock when done") {
 		t.Fatalf("the floating panel says the agent works:\n%s", plain)
 	}
-	if panel, ok := m.reviewFloatPanel(); !ok || len(panel.rows) < 3 || !strings.Contains(panel.rows[0].segments[0].text, agentRobotHead) ||
-		!strings.Contains(panel.rows[2].segments[0].text, "AUTO-DRIVE") {
-		t.Fatalf("the walking robot takes the panel's top two rows, above the auto-drive switch: %+v", panel.rows)
+	if panel, ok := m.reviewFloatPanel(); !ok || !strings.Contains(ansi.Strip(panel.render()[0]), "[•]") || !strings.Contains(panel.rows[0].segments[0].text, "AUTO-DRIVE") {
+		t.Fatalf("the robot swims in the panel's top border, the auto-drive switch right under it: %q", ansi.Strip(panel.render()[0]))
 	}
 	m, reply := endLive(t, m, receiver)
 	if !strings.Contains(gotReply(t, reply), "the user is reviewing") {
 		t.Fatal("the agent hears the user reviews")
 	}
-	if panel, _ := m.reviewFloatPanel(); len(panel.rows) > 0 && panel.rows[0].segments != nil && strings.Contains(panel.rows[0].segments[0].text, agentRobotHead) {
-		t.Fatal("the robot leaves the panel once the agents ended")
+	if panel, _ := m.reviewFloatPanel(); strings.Contains(ansi.Strip(panel.render()[0]), "[•]") {
+		t.Fatal("the swimmer leaves the border once the agents ended")
 	}
 	if m.choice.open() || m.mode != modeReview || m.review.agentEdits != "e1" || m.agentEditReviewLocked() {
 		t.Fatalf("no prompt: the review stays and unlocks: choice=%v mode=%v locked=%v", m.choice.open(), m.mode, m.agentEditReviewLocked())

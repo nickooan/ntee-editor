@@ -20,6 +20,10 @@ type floatPanel struct {
 	// minimumWidth keeps the box from resizing when its rows change between
 	// states (0 = fit the rows).
 	minimumWidth int
+	// topTrack, when set, draws the top border after the title instead of
+	// plain line: given the cells left, it returns exactly that many, styled
+	// (the swimming robot).
+	topTrack func(length int) string
 }
 
 type floatPanelRow struct {
@@ -109,8 +113,12 @@ func (panel floatPanel) render() []string {
 	horizontal := width - 2
 	title := renderStyledRun(panel.titleStyle, panel.title)
 	lines := make([]string, 0, panel.height())
-	lines = append(lines, renderStyledRun(floatPanelBorderStyle, "╭─")+title+
-		renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", max(0, horizontal-1-ansiStringWidth(panel.title)))+"╮"))
+	rest := max(0, horizontal-1-ansiStringWidth(panel.title))
+	topRest := renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", rest)+"╮")
+	if panel.topTrack != nil {
+		topRest = panel.topTrack(rest) + renderStyledRun(floatPanelBorderStyle, "╮")
+	}
+	lines = append(lines, renderStyledRun(floatPanelBorderStyle, "╭─")+title+topRest)
 	side := renderStyledRun(floatPanelBorderStyle, "│")
 	padding := renderStyledRun(floatPanelLabelStyle, strings.Repeat(" ", floatPanelPaddingX))
 	blank := side + renderStyledRun(floatPanelLabelStyle, strings.Repeat(" ", horizontal)) + side

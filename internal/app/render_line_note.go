@@ -49,29 +49,48 @@ var (
 	agentRobotPaneStyle   lipgloss.Style
 )
 
-const (
-	// agentRobotHead is the walking robot's head, its legs stepping under it
-	// (agentRobotFeet).
-	agentRobotHead = "[•]"
-	// agentRobotTrackWidth is the cells the robot walks across.
-	agentRobotTrackWidth = 10
+// The swimming robot swims along the floating panel's top border while
+// agents edit a session: its arms stroke in turn, a ripple trails behind
+// it, and it turns at each end. All its shapes take agentSwimmerWidth cells.
+var (
+	agentSwimmerRight = [2]string{"∼∼╲[•]_", "∼∼_[•]╱"}
+	agentSwimmerLeft  = [2]string{"_[•]╱∼∼", "╲[•]_∼∼"}
+	agentSwimmerWidth = ansi.StringWidth(agentSwimmerRight[0])
 )
 
-var agentRobotFeet = [2]string{"╯ ╰", "╰ ╯"}
+// agentSwimmerStill floats at the left while the agents are quiet.
+const agentSwimmerStill = "──╲[•]╱"
 
-// agentRobotStep is where the walking robot stands at a frame — left to
-// right, then back, a cell a frame — and which leg is forward. A still
-// robot (not working) stands at the track's left.
-func agentRobotStep(frame int, walking bool) (position, leg int) {
-	span := agentRobotTrackWidth - ansi.StringWidth(agentRobotHead)
-	if !walking || span <= 0 {
-		return 0, 0
+// agentSwimmer is where the swimmer is on a border of length cells at a
+// frame — left to right, then back, a cell a frame — and its shape;
+// position -1 when the border is too short for it.
+func agentSwimmer(frame int, swimming bool, length int) (position int, shape string) {
+	span := length - agentSwimmerWidth
+	switch {
+	case span < 0:
+		return -1, ""
+	case !swimming || span == 0:
+		return 0, agentSwimmerStill
 	}
-	position = frame % (2 * span)
-	if position > span {
-		position = 2*span - position
+	cycle := frame % (2 * span)
+	stroke := frame % 2
+	if cycle < span {
+		return cycle, agentSwimmerRight[stroke]
 	}
-	return position, frame % 2
+	return 2*span - cycle, agentSwimmerLeft[stroke]
+}
+
+// agentSwimTrack is the border after the panel's title with the swimmer in
+// it: exactly length cells, the line in the border's color and the swimmer
+// in the theme's text color.
+func agentSwimTrack(frame int, swimming bool, length int) string {
+	position, shape := agentSwimmer(frame, swimming, length)
+	if position < 0 {
+		return renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", max(0, length)))
+	}
+	return renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", position)) +
+		agentRobotChromeStyle.Render(shape) +
+		renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", length-position-agentSwimmerWidth))
 }
 
 // The thinking robot stands still and blinks while the agent works on a
@@ -88,14 +107,6 @@ func agentThinkingRobot(frame int) string {
 		return agentRobotBlinking
 	}
 	return agentRobotAwake
-}
-
-// agentRobotRows is the walking robot, head on top and its legs stepping
-// under it: the floating panel's, while agents edit a session.
-func agentRobotRows(frame int, walking bool) (head, feet string) {
-	position, leg := agentRobotStep(frame, walking)
-	left, right := strings.Repeat(" ", position), strings.Repeat(" ", agentRobotTrackWidth-ansi.StringWidth(agentRobotHead)-position)
-	return left + agentRobotHead + right, left + agentRobotFeet[leg] + right
 }
 
 // noteBoxLabels are what a note box says on its borders: the title (in

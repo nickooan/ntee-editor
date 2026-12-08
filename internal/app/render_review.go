@@ -254,17 +254,16 @@ func (m Model) reviewLeaveTarget() string {
 func (m Model) reviewFloatPanel() (floatPanel, bool) {
 	panel, decides := m.agentEditDecisionPanel()
 	if !m.reviewIsLive() {
-		if decides {
-			panel.rows = append(m.agentEditRobotRows(), panel.rows...)
-		}
+		panel.topTrack = m.agentEditSwimTrack()
 		return panel, decides
 	}
-	rows := append(m.agentEditRobotRows(), m.autoDriveRows()...)
+	rows := m.autoDriveRows()
 	if !decides {
 		panel = floatPanel{title: " review session " + m.review.session + " ", titleStyle: floatPanelTitleStyle, rows: rows, minimumWidth: m.autoDriveWidth()}
 	} else {
 		panel.rows = append(append(rows, floatPanelRow{rule: true}), panel.rows...)
 		panel.minimumWidth = m.autoDriveWidth()
+		panel.topTrack = m.agentEditSwimTrack()
 	}
 	if link, ok := m.outsideLogLinkRow(); ok {
 		panel.rows = append(slices.Clip(panel.rows), floatPanelRow{rule: true}, link)
@@ -272,19 +271,16 @@ func (m Model) reviewFloatPanel() (floatPanel, bool) {
 	return panel, true
 }
 
-// agentEditRobotRows are the panel's top two rows while the staged
-// session's agents edit or check it: the walking robot, above the
-// auto-drive switch. None otherwise.
-func (m Model) agentEditRobotRows() []floatPanelRow {
+// agentEditSwimTrack is the panel's top border while the staged session's
+// agents edit or check it: the robot swimming along it (still once they
+// went quiet). nil — a plain border — otherwise.
+func (m Model) agentEditSwimTrack() func(length int) string {
 	id := m.review.agentEdits
 	if id == "" || m.review.agentEditsTrace || !m.agentEdits.stillEditing[id] && !m.agentEdits.checking[id] {
 		return nil
 	}
-	head, feet := agentRobotRows(m.agentEdits.frame, m.agentsWorkingRecently())
-	return []floatPanelRow{
-		{segments: []floatPanelSegment{{head, agentRobotChromeStyle}}},
-		{segments: []floatPanelSegment{{feet, agentRobotChromeStyle}}},
-	}
+	frame, swimming := m.agentEdits.frame, m.agentsWorkingRecently()
+	return func(length int) string { return agentSwimTrack(frame, swimming, length) }
 }
 
 // outsideLogLinkRow is the panel's last row while agents edited files

@@ -7,55 +7,57 @@ import (
 	"github.com/charmbracelet/x/ansi"
 )
 
-func TestAgentRobot(t *testing.T) {
-	position := func(frame int, walking bool) int {
-		head, _ := agentRobotRows(frame, walking)
-		return strings.Index(head, agentRobotHead)
-	}
-	span := agentRobotTrackWidth - ansi.StringWidth(agentRobotHead)
+func TestAgentSwimmer(t *testing.T) {
+	const length = 20
+	span := length - agentSwimmerWidth
 
-	t.Run("should walk right a cell a frame when it starts", func(t *testing.T) {
-		for frame := 0; frame <= span; frame++ {
-			if got := position(frame, true); got != frame {
-				t.Fatalf("frame %d: at %d", frame, got)
+	t.Run("should swim right a cell a frame, stroking with alternate arms, when it starts", func(t *testing.T) {
+		for frame := 0; frame < span; frame++ {
+			position, shape := agentSwimmer(frame, true, length)
+			if position != frame || shape != agentSwimmerRight[frame%2] {
+				t.Fatalf("frame %d: at %d as %q", frame, position, shape)
 			}
 		}
 	})
 
-	t.Run("should walk back left when it reaches the right end", func(t *testing.T) {
-		if got := position(span+1, true); got != span-1 {
-			t.Fatalf("one frame past the end: at %d, want %d", got, span-1)
+	t.Run("should turn and swim back left when it reaches the right end", func(t *testing.T) {
+		position, shape := agentSwimmer(span, true, length)
+		if position != span || shape != agentSwimmerLeft[span%2] {
+			t.Fatalf("at the end: at %d as %q", position, shape)
 		}
-		if got := position(2*span, true); got != 0 {
-			t.Fatalf("a whole round trip ends home: at %d", got)
+		if position, _ := agentSwimmer(2*span, true, length); position != 0 {
+			t.Fatalf("a whole round trip ends home: at %d", position)
 		}
 	})
 
-	t.Run("should keep the track's width when it is drawn at any frame", func(t *testing.T) {
+	t.Run("should take the same cells in every shape so the border never shifts", func(t *testing.T) {
+		for _, shape := range append(append(agentSwimmerRight[:], agentSwimmerLeft[:]...), agentSwimmerStill) {
+			if width := ansi.StringWidth(shape); width != agentSwimmerWidth {
+				t.Fatalf("%q is %d wide", shape, width)
+			}
+		}
+	})
+
+	t.Run("should fill exactly the border's length when the track is drawn", func(t *testing.T) {
 		for frame := range 3 * span {
-			head, feet := agentRobotRows(frame, true)
-			for _, row := range []string{head, feet} {
-				if width := ansi.StringWidth(row); width != agentRobotTrackWidth {
-					t.Fatalf("frame %d: %q is %d wide", frame, row, width)
-				}
+			track := ansi.Strip(agentSwimTrack(frame, true, length))
+			if ansi.StringWidth(track) != length || !strings.Contains(track, "[•]") {
+				t.Fatalf("frame %d: %q", frame, track)
 			}
 		}
 	})
 
-	t.Run("should step its feet under its head when it walks", func(t *testing.T) {
-		for frame := range 2 * span {
-			head, feet := agentRobotRows(frame, true)
-			if at := strings.Index(head, agentRobotHead); strings.Index(feet, agentRobotFeet[frame%2]) != at {
-				t.Fatalf("frame %d: head at %d, feet %q", frame, at, feet)
-			}
-		}
-	})
-
-	t.Run("should stand still at the left when the agent is not working", func(t *testing.T) {
+	t.Run("should float still at the left when the agents are quiet", func(t *testing.T) {
 		for _, frame := range []int{0, 3, 7} {
-			if got := position(frame, false); got != 0 {
-				t.Fatalf("frame %d: at %d", frame, got)
+			if position, shape := agentSwimmer(frame, false, length); position != 0 || shape != agentSwimmerStill {
+				t.Fatalf("frame %d: at %d as %q", frame, position, shape)
 			}
+		}
+	})
+
+	t.Run("should leave a plain border when it is too short for the swimmer", func(t *testing.T) {
+		if track := ansi.Strip(agentSwimTrack(0, true, agentSwimmerWidth-1)); track != strings.Repeat("─", agentSwimmerWidth-1) {
+			t.Fatalf("got %q", track)
 		}
 	})
 }

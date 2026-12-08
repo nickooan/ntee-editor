@@ -100,7 +100,10 @@ type editTools struct {
 	// lastOver: the session that ended last is the user's now (or over), so
 	// the next edit starts a new session rather than reopening it.
 	lastOver bool
-	count    int
+	// lastSettled: a wait heard how the session that ended last finished
+	// (applied, discarded, closed), so focus_editor no longer returns to it.
+	lastSettled bool
+	count       int
 	// versions is each file's version as this agent last saw it (read_file
 	// or an edit's reply), sent with its next edit so a change made under
 	// it by another agent is caught.
@@ -217,7 +220,16 @@ func (tools *editTools) sessionClosed(name, session string) {
 		tools.versions = map[string]string{}
 	}
 	if name == toolEnd {
-		tools.lastEnded, tools.lastOver = session, false
+		tools.lastEnded, tools.lastOver, tools.lastSettled = session, false, false
+	}
+}
+
+// sessionSettled notes that a wait heard how the session finished.
+func (tools *editTools) sessionSettled(session string) {
+	tools.mu.Lock()
+	defer tools.mu.Unlock()
+	if session == tools.lastEnded {
+		tools.lastSettled = true
 	}
 }
 
@@ -245,7 +257,7 @@ func (tools *editTools) sessionReopened(session string) {
 	defer tools.mu.Unlock()
 	tools.versions = map[string]string{} // read again before editing
 	if tools.current == "" {
-		tools.lastEnded, tools.lastOver = session, false
+		tools.lastEnded, tools.lastOver, tools.lastSettled = session, false, false
 	}
 }
 
@@ -412,6 +424,9 @@ func (tools *editTools) callEditor(ctx context.Context, name string, arguments t
 	}
 	if name == toolWait && extmsg.IsCommentsReply(line) {
 		return textResult(commentsText(line, toolWait)+"\nedit session: "+session, false)
+	}
+	if name == toolWait && (strings.HasPrefix(line, "ok finished") || extmsg.IsEndedReply(line)) {
+		tools.sessionSettled(session)
 	}
 	if name == toolWait && strings.Contains(line, extmsg.PhraseUserBack) {
 		return textResult(userBackText("edit session "+session, toolWait)+"\nedit session: "+session, false)

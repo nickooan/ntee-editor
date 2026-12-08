@@ -168,7 +168,7 @@ func TestRexRecall(t *testing.T) {
 
 	t.Run("should answer focus with the editor's tab when both run in Rex", func(t *testing.T) {
 		_, _, receiver, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
-		reply := receiver.Handle(extmsg.FocusEditorRequest(*testRexAgent()))
+		reply := receiver.Handle(extmsg.FocusEditorRequest(*testRexAgent(), extmsg.SessionNone, ""))
 		if block, _, found := extmsg.RexFocusEditorIn(reply); !found || block != "block:editor" || !strings.HasPrefix(reply, "ok ") {
 			t.Fatalf("the reply asks ntee --mcp to jump to the editor: %q", reply)
 		}
@@ -176,8 +176,48 @@ func TestRexRecall(t *testing.T) {
 
 	t.Run("should refuse focus when the editor runs outside Rex", func(t *testing.T) {
 		_, _, receiver, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, rexterm.Environment{})
-		if reply := receiver.Handle(extmsg.FocusEditorRequest(*testRexAgent())); !extmsg.IsErrorReply(reply) {
+		if reply := receiver.Handle(extmsg.FocusEditorRequest(*testRexAgent(), extmsg.SessionNone, "")); !extmsg.IsErrorReply(reply) {
 			t.Fatalf("reply = %q", reply)
+		}
+	})
+
+	focusMessage := func(kind extmsg.SessionKind, session string, reply chan string) externalMessageMsg {
+		return externalMessageMsg{record: store.ExternalRecord{Command: extmsg.CommandFocus, Session: session}, sessionKind: kind, reply: reply, rexAgent: testRexAgent()}
+	}
+
+	t.Run("should send the user back when the focused edit session is still open", func(t *testing.T) {
+		m, root, receiver, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		stageRexEdit(t, receiver, root, "e1", testRexAgent())
+		reply := make(chan string, 1)
+		deliver(m, focusMessage(extmsg.SessionEdit, "e1", reply))
+		if block, _, found := extmsg.RexFocusEditorIn(<-reply); !found || block != "block:editor" {
+			t.Fatal("an open session takes the user back")
+		}
+	})
+
+	t.Run("should answer ended without the jump when the focused edit session was discarded", func(t *testing.T) {
+		m, root, receiver, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		stageRexEdit(t, receiver, root, "e1", testRexAgent())
+		if _, err := receiver.agentEdits.Discard("e1", "the user", 20); err != nil {
+			t.Fatal(err)
+		}
+		reply := make(chan string, 1)
+		deliver(m, focusMessage(extmsg.SessionEdit, "e1", reply))
+		outcome := <-reply
+		if !extmsg.IsEndedReply(outcome) || !strings.Contains(outcome, "already ended") {
+			t.Fatalf("the agent hears the session ended: %q", outcome)
+		}
+		if _, _, jump := extmsg.RexFocusEditorIn(outcome); jump {
+			t.Fatal("the user is not sent to a session that is gone")
+		}
+	})
+
+	t.Run("should answer ended when the focused review session is not running", func(t *testing.T) {
+		m, _, _, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		reply := make(chan string, 1)
+		deliver(m, focusMessage(extmsg.SessionReview, "walk-9", reply))
+		if outcome := <-reply; !extmsg.IsEndedReply(outcome) {
+			t.Fatalf("reply = %q", outcome)
 		}
 	})
 

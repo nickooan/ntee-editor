@@ -361,6 +361,50 @@ func userBackReply(source threadSource) string {
 		" — it stays open: talk with them in your terminal, then wait again; run: ntee --msg " + source.kind.MsgFlag() + " " + source.session + " wait"
 }
 
+// handleFocusMessage is an agent taking the user back to the editor for a
+// session: only while that session is still open here. One the user already
+// applied, discarded or closed answers "ended …" without the focus marker,
+// so ntee --mcp keeps the user where they are.
+func (m Model) handleFocusMessage(msg externalMessageMsg) Model {
+	if _, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexAgent); !ok {
+		sendExternalReply(msg.reply, extmsg.ErrorReply("the editor cannot take the user to its Rex tab — it runs outside Rex or on another Rex server"))
+		return m
+	}
+	session := msg.record.Session
+	if ended, over := m.focusSessionEnded(msg.sessionKind, session); over {
+		sendExternalReply(msg.reply, ended)
+		return m
+	}
+	block := m.rexEnv.Location.Block
+	sendExternalReply(msg.reply, extmsg.WithRexFocusEditor("the editor's Rex tab is "+block+" · session "+session+" is still open", block))
+	return m
+}
+
+// focusSessionEnded is the "ended …" reply for a session the user is no
+// longer in, else over=false.
+func (m Model) focusSessionEnded(kind extmsg.SessionKind, session string) (reply string, over bool) {
+	if kind == extmsg.SessionEdit {
+		registry := m.agentEdits.registry
+		if registry == nil {
+			return extmsg.EndedReply("edit session " + session + " is not in this editor"), true
+		}
+		if _, pending := registry.Snapshot(session); pending {
+			return "", false
+		}
+		if record, finished := registry.Finished(session); finished {
+			return extmsg.EndedReply("edit session " + session + " already ended in the editor: " + record.Outcome), true
+		}
+		return extmsg.EndedReply("edit session " + session + " is not open in the editor"), true
+	}
+	if m.session.id == session {
+		return "", false
+	}
+	if ended, ok := m.endedSessionFor(session); ok {
+		return extmsg.EndedReply("session " + session + " already ended in the editor: " + ended.reason), true
+	}
+	return extmsg.EndedReply("session " + session + " is not open in the editor"), true
+}
+
 // handleFocusEditor answers an agent asking for the editor's Rex tab, on the
 // socket goroutine: the reply's focus-editor marker makes ntee --mcp take
 // the user there.

@@ -414,8 +414,10 @@ func Parse(text string) (Message, error) {
 		switch {
 		case message.RexAgent == nil:
 			return Message{}, errors.New("focus needs " + RexAgentOption + " — the agent's Rex tab, to check it shares the editor's Rex server")
-		case message.SessionKind != SessionNone || len(message.Args) > 0 || len(message.Paths) > 0 || noteSeen:
-			return Message{}, errors.New("focus takes only " + RexAgentOption)
+		case message.SessionKind != SessionNone && message.SessionKind != SessionEdit && message.SessionKind != SessionReview:
+			return Message{}, errors.New("focus takes only an optional " + EditSessionOption + "<id> or " + ReviewSessionOption + "<id> — the session the user goes back to")
+		case len(message.Args) > 0 || len(message.Paths) > 0 || noteSeen:
+			return Message{}, errors.New("focus takes only " + RexAgentOption + " and an optional session")
 		}
 	case CommandStatus, CommandDiscard:
 		if err := checkEditSessionCommand(message, noteSeen); err != nil {

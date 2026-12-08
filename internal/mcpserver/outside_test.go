@@ -148,6 +148,50 @@ func TestFocusEditor(t *testing.T) {
 		}
 	})
 
+	t.Run("should name the open session and say to wait again when it sends the user back", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(new([][]string), false)), func(request string) string {
+			if strings.HasPrefix(request, "focus") {
+				return extmsg.WithRexFocusEditor("ok the editor's Rex tab is block:editor", "block:editor")
+			}
+			return "ok staged a.go"
+		})
+		h.call(74, toolWrite, map[string]any{"path": "a.go", "content": "a"})
+		staged, _ := extmsg.Parse(h.nextRequest())
+		result := h.call(75, toolFocusEditor, map[string]any{})
+		focus, _ := extmsg.Parse(h.nextRequest())
+		if focus.SessionKind != extmsg.SessionEdit || focus.Session != staged.Session {
+			t.Fatalf("focus names the session: %+v", focus)
+		}
+		if !strings.Contains(result.Content[0].Text, "call "+toolWait+" now") {
+			t.Fatalf("result = %+v", result)
+		}
+	})
+
+	t.Run("should keep the user here and say the session ended when the editor says so", func(t *testing.T) {
+		var calls [][]string
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(&calls, false)), func(request string) string {
+			switch {
+			case strings.HasPrefix(request, "focus --edit-session="):
+				return "ended edit session s1 already ended in the editor: discarded by the user"
+			case strings.HasPrefix(request, "focus"):
+				return extmsg.WithRexFocusEditor("ok the editor's Rex tab is block:editor", "block:editor")
+			}
+			return "ok staged a.go"
+		})
+		h.call(76, toolWrite, map[string]any{"path": "a.go", "content": "a"})
+		h.nextRequest()
+		result := h.call(77, toolFocusEditor, map[string]any{})
+		h.nextRequest()
+		if text := result.Content[0].Text; result.IsError || !strings.Contains(text, "already ended") || !strings.Contains(text, "NOT sent") || len(calls) != 0 {
+			t.Fatalf("no jump to an ended session: %+v calls=%d", result, len(calls))
+		}
+		again := h.call(78, toolFocusEditor, map[string]any{})
+		plain, _ := extmsg.Parse(h.nextRequest())
+		if plain.Session != "" || again.IsError || len(calls) != 3 {
+			t.Fatalf("asked again, it jumps plainly: %+v %+v calls=%d", plain, again, len(calls))
+		}
+	})
+
 	t.Run("should say so when the editor's tab is unknown and no editor answers", func(t *testing.T) {
 		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok" })
 		h.mu.Lock()
@@ -245,7 +289,7 @@ func TestRecallUser(t *testing.T) {
 		ended, _ := extmsg.Parse(h.nextRequest())
 		result := h.call(62, toolRecallUser, map[string]any{"reason": "longer answer"})
 		text := result.Content[0].Text
-		for _, want := range []string{"editor tab: block:editor", toolFocusEditor, "edit session " + ended.Session + " stays open", toolWait + " again", "Do not end, discard or stop waiting"} {
+		for _, want := range []string{"editor tab: block:editor", toolFocusEditor, "edit session " + ended.Session + " stays open", toolWait + " again", "do not wait", "end your turn"} {
 			if !strings.Contains(text, want) {
 				t.Fatalf("the reply says %q:\n%s", want, text)
 			}

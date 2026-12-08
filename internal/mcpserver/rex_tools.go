@@ -24,7 +24,7 @@ var rexToolDefinitions = []toolDefinition{
 		Title: "Bring the user back to your tab",
 		Description: "Bring the user from the editor back to your Rex tab, saying why in one short line. The editor counts down a few seconds and the user may choose to stay; the reply says which. " +
 			"Call it when you need the user in your terminal — above all after they rejected an edit to a file outside the project that your task cannot go on without; then explain in your terminal. " +
-			"It ends nothing: an edit session or walkthrough stays open, so call edit_wait or walkthrough_wait again once you have explained.",
+			"It ends nothing: the session or walkthrough stays open. Do not wait while the user is in your terminal; wait again after focus_editor sends them back.",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -37,7 +37,7 @@ var rexToolDefinitions = []toolDefinition{
 		Name:  toolFocusEditor,
 		Title: "Take the user to the editor's tab",
 		Description: "Jump the user from your Rex tab to the ntee editor's tab at once — when they ask to go back to the editor, or after you explained something in your terminal and they should carry on reviewing there. " +
-			"Then wait as before (edit_wait or walkthrough_wait).",
+			"The editor first checks your session is still open: if the user already applied, discarded or closed it, they are not sent and the reply says so — tell them it ended. Otherwise wait again (edit_wait or walkthrough_wait).",
 		InputSchema: map[string]any{"type": "object", "properties": map[string]any{}, "additionalProperties": false},
 	},
 }
@@ -89,11 +89,17 @@ func (tools *editTools) callFocusEditor(ctx context.Context) toolResult {
 	if !tools.config.RexEnv.Detected {
 		return textResult(toolFocusEditor+" works only in a Rex tab — tell the user to switch to the editor", true)
 	}
+	kind, session := tools.focusSession()
 	socketPath, err := tools.config.FindSocket(nil)
 	if err == nil {
-		line, _, _, sendErr := extmsg.SendEdit(ctx, socketPath, extmsg.CommandFocus, extmsg.FocusEditorRequest(*tools.rexAgent()), tools.config.RequestTimeout)
+		line, _, _, sendErr := extmsg.SendEdit(ctx, socketPath, extmsg.CommandFocus, extmsg.FocusEditorRequest(*tools.rexAgent(), kind, session), tools.config.RequestTimeout)
+		if sendErr == nil && extmsg.IsEndedReply(line) {
+			tools.focusSessionEnded(kind, session)
+			return textResult(strings.TrimPrefix(line, "ended ")+" — the user was NOT sent to the editor and stays in your terminal. "+
+				"Tell them it ended. Do not start a new session or call "+toolFocusEditor+" again unless they ask.", false)
+		}
 		if sendErr == nil && !extmsg.IsErrorReply(line) {
-			return textResult(tools.jumpToEditorWhenAsked(ctx, strings.TrimPrefix(line, "ok ")), false)
+			return textResult(tools.jumpToEditorWhenAsked(ctx, strings.TrimPrefix(line, "ok "))+waitAgainText(kind, session), false)
 		}
 		if sendErr == nil {
 			err = errors.New(strings.TrimPrefix(line, "error "))
@@ -109,7 +115,49 @@ func (tools *editTools) callFocusEditor(ctx context.Context) toolResult {
 	if focusErr := tools.config.RexEnv.Focus(ctx, editor); focusErr != nil {
 		return textResult("could not jump the user to the editor's Rex tab ("+block+"): "+focusErr.Error()+" — tell the user to switch to it", true)
 	}
-	return textResult("jumped the user to the editor's Rex tab ("+block+", as the editor last named it)", false)
+	return textResult("jumped the user to the editor's Rex tab ("+block+", as the editor last named it)"+waitAgainText(kind, session), false)
+}
+
+// focusSession is the session focus_editor sends the user back to: the
+// walkthrough under way, else the edit session being edited, else the one
+// ended last while its outcome is unknown; none when nothing is open.
+func (tools *editTools) focusSession() (extmsg.SessionKind, string) {
+	tools.mu.Lock()
+	defer tools.mu.Unlock()
+	switch {
+	case tools.walkthrough != "":
+		return extmsg.SessionReview, tools.walkthrough
+	case tools.current != "":
+		return extmsg.SessionEdit, tools.current
+	case tools.lastEnded != "" && !tools.lastSettled:
+		return extmsg.SessionEdit, tools.lastEnded
+	}
+	return extmsg.SessionNone, ""
+}
+
+// focusSessionEnded lets go of a session the editor says is over, so a
+// later focus_editor the user asks for jumps plainly.
+func (tools *editTools) focusSessionEnded(kind extmsg.SessionKind, session string) {
+	if kind == extmsg.SessionReview {
+		tools.walkthroughOver(session)
+		return
+	}
+	tools.sessionOver(session)
+	tools.mu.Lock()
+	if session == tools.lastEnded {
+		tools.lastSettled = true
+	}
+	tools.mu.Unlock()
+}
+
+func waitAgainText(kind extmsg.SessionKind, session string) string {
+	switch kind {
+	case extmsg.SessionReview:
+		return "\nThe user is in the editor again: call " + toolWalkthroughWait + " now (walkthrough " + session + ")."
+	case extmsg.SessionEdit:
+		return "\nThe user is in the editor again: call " + toolWait + " now (edit session " + session + ") to hear their comments and decision."
+	}
+	return ""
 }
 
 func (tools *editTools) focusOwnTab(ctx context.Context, why string) toolResult {
@@ -124,8 +172,15 @@ func (tools *editTools) focusOwnTab(ctx context.Context, why string) toolResult 
 // left stays open.
 func userBackText(what, waitTool string) string {
 	return extmsg.PhraseUserBack + ": the user clicked Back to agent in the editor's review and is in your terminal now. " +
-		what + " stays open — do not end, discard or stop waiting because of it. Greet them and talk here (answer what they ask, or say what you need), " +
-		"then call " + waitTool + " again; call " + toolFocusEditor + " when they should go back to the editor."
+		what + " stays open — do not end or discard it. " + inTerminalRule(waitTool)
+}
+
+// inTerminalRule is how an agent treats a session while the user is in its
+// terminal: no wait holding the turn, nothing lost meanwhile.
+func inTerminalRule(waitTool string) string {
+	return "While the user is in your terminal, do not wait: greet them, talk, and end your turn so they can type freely. " +
+		"Nothing is lost meanwhile — new comments and their decision wait in the editor for your next " + waitTool + ". " +
+		"When they should go back to the editor, call " + toolFocusEditor + " (only on their ask, or when your answer is done), then call " + waitTool + " again."
 }
 
 func (tools *editTools) editorTabText() string {
@@ -141,17 +196,19 @@ func (tools *editTools) stillOpenText() string {
 	tools.mu.Lock()
 	defer tools.mu.Unlock()
 	var open []string
+	waitTool := toolWait
 	switch {
 	case tools.current != "":
 		open = append(open, "edit session "+tools.current+" is still yours to edit — stage more, then "+toolEnd)
-	case tools.lastEnded != "":
-		open = append(open, "edit session "+tools.lastEnded+" stays open in the editor — call "+toolWait+" again once you have explained here")
+	case tools.lastEnded != "" && !tools.lastSettled:
+		open = append(open, "edit session "+tools.lastEnded+" stays open in the editor")
 	}
 	if tools.walkthrough != "" {
-		open = append(open, "walkthrough "+tools.walkthrough+" stays open — call "+toolWalkthroughWait+" again once you have explained here")
+		open = append(open, "walkthrough "+tools.walkthrough+" stays open")
+		waitTool = toolWalkthroughWait
 	}
 	if len(open) == 0 {
 		return ""
 	}
-	return "\nThe recall ends nothing: " + strings.Join(open, "; ") + ". Do not end, discard or stop waiting because of it."
+	return "\nThe recall ends nothing: " + strings.Join(open, "; ") + ". Do not end or discard it. " + inTerminalRule(waitTool)
 }

@@ -69,6 +69,9 @@ func (m Model) handleExternalMessage(msg externalMessageMsg) (tea.Model, tea.Cmd
 	if msg.record.Command == extmsg.CommandRecall {
 		return m.handleRecallMessage(msg)
 	}
+	if msg.record.Command == extmsg.CommandFocus {
+		return m.handleFocusMessage(msg), nil
+	}
 	if msg.sessionKind == extmsg.SessionEdit {
 		return m.handleAgentEditMessage(msg)
 	}

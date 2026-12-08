@@ -84,14 +84,23 @@ func TestOutsideEditCommands(t *testing.T) {
 	})
 
 	t.Run("should parse focus with the agent's tab when it is built", func(t *testing.T) {
-		message, err := Parse(FocusEditorRequest(agent))
-		if err != nil || message.Command != CommandFocus || message.RexAgent == nil || message.RexAgent.Block != agent.Block {
+		message, err := Parse(FocusEditorRequest(agent, SessionNone, ""))
+		if err != nil || message.Command != CommandFocus || message.RexAgent == nil || message.RexAgent.Block != agent.Block || message.Session != "" {
 			t.Fatalf("focus carries the agent's tab: %+v %v", message, err)
 		}
 	})
 
-	t.Run("should refuse focus when it has no agent tab or names a path", func(t *testing.T) {
-		for _, text := range []string{"focus\n", WithRexAgent("focus\n/tmp/a\n", &agent), WithRexAgent("focus --edit-session=e1\n", &agent)} {
+	t.Run("should carry the session the user goes back to when focus names one", func(t *testing.T) {
+		for _, kind := range []SessionKind{SessionEdit, SessionReview} {
+			message, err := Parse(FocusEditorRequest(agent, kind, "s1"))
+			if err != nil || message.SessionKind != kind || message.Session != "s1" {
+				t.Fatalf("kind %v: %+v %v", kind, message, err)
+			}
+		}
+	})
+
+	t.Run("should refuse focus when it has no agent tab, names a path or a note session", func(t *testing.T) {
+		for _, text := range []string{"focus\n", WithRexAgent("focus\n/tmp/a\n", &agent), WithRexAgent("focus --session=t1\n", &agent)} {
 			if _, err := Parse(text); err == nil {
 				t.Fatalf("%q is refused", text)
 			}

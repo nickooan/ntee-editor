@@ -141,6 +141,9 @@ func (r *ExternalReceiver) Handle(text string) string {
 	if err != nil {
 		return extmsg.ErrorReply(err.Error())
 	}
+	if message.Command == extmsg.CommandFocus && message.Session == "" {
+		return r.handleFocusEditor(message)
+	}
 	// The request that makes an edit session the user's — the last check,
 	// or an older session's last end — goes on to the UI.
 	isEditEnd := message.SessionKind == extmsg.SessionEdit && (message.Command == extmsg.CommandEnd || message.Command == extmsg.CommandCheck)
@@ -188,14 +191,12 @@ func (r *ExternalReceiver) Handle(text string) string {
 			}
 		case extmsg.CommandReport:
 			return r.handleGitReport(message)
-		case extmsg.CommandWait, extmsg.CommandReply:
-			// The UI holds the session's comment threads and waiters.
+		case extmsg.CommandWait, extmsg.CommandReply, extmsg.CommandFocus:
+			// The UI holds the session's comment threads and waiters, and
+			// knows whether its review is still open.
 		default:
 			return r.handleAgentEdit(message, settings)
 		}
-	}
-	if message.Command == extmsg.CommandFocus {
-		return r.handleFocusEditor(message)
 	}
 	paths := make([]string, len(message.Paths))
 	for i, raw := range message.Paths {
@@ -234,7 +235,7 @@ func (r *ExternalReceiver) Handle(text string) string {
 	historyWarning := ""
 	// A session's end/wait is no request to replay, and a review session is
 	// saved whole by the editor once it is over.
-	control := message.Command == extmsg.CommandEnd || message.Command == extmsg.CommandWait || message.Command == extmsg.CommandReply || message.Command == extmsg.CommandRecall
+	control := message.Command == extmsg.CommandEnd || message.Command == extmsg.CommandWait || message.Command == extmsg.CommandReply || message.Command == extmsg.CommandRecall || message.Command == extmsg.CommandFocus
 	recorded := false
 	if !control && message.SessionKind != extmsg.SessionReview {
 		if err := r.history.AppendExternal(record, settings.HistoryLimit); err != nil {

@@ -73,9 +73,15 @@ func RecallRequest(agent RexAgent, reason string) string {
 
 // FocusEditorRequest asks the editor for its Rex tab, so the agent's
 // ntee --mcp can take the user there; the reply carries the focus-editor
-// marker.
-func FocusEditorRequest(agent RexAgent) string {
-	return WithRexAgent(CommandFocus+"\n", &agent)
+// marker. With a session (kind SessionEdit or SessionReview), the editor
+// first checks it is still open, and answers "ended …" without the marker
+// when it is not, so the user is not sent to a review that is gone.
+func FocusEditorRequest(agent RexAgent, kind SessionKind, session string) string {
+	request := CommandFocus
+	if session != "" && kind.Option() != "" {
+		request += " " + kind.Option() + session
+	}
+	return WithRexAgent(request+"\n", &agent)
 }
 
 // WithRexEditorTab appends the editor's Rex tab to a reply without asking

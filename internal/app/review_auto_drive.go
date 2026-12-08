@@ -138,9 +138,6 @@ func (m Model) autoDriveRows() []floatPanelRow {
 	onHint, offHint := m.autoDriveHints()
 	if m.review.follow {
 		mark := "◉"
-		if m.review.agentEdits != "" && m.agentsWorkingRecently() {
-			mark = m.agentEditsSpinner(true)
-		}
 		chip := autoDriveChipOnStyle.Background(lipgloss.Color(blendHex(hexAutoDriveOnFlash, hexAutoDriveOn, flash)))
 		return []floatPanelRow{
 			{segments: []floatPanelSegment{{mark + " AUTO-DRIVE ", autoDriveOnLabelStyle}, {" ON ● ", chip}}},

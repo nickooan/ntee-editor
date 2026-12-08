@@ -292,7 +292,7 @@ func (m Model) threadConversationFooter(thread store.ReviewThread, width int) []
 func (m Model) renderThreadConversation(thread store.ReviewThread, width, height int) string {
 	header := []string{
 		panelStrongStyle.Render(truncateRunes(thread.ID+" · "+shortPath(thread.Rel)+" "+threadLinesLabel(thread), width)),
-		panelDimStyle.Render(truncateRunes(m.threadStatusText(thread), width)),
+		m.threadStatusLine(thread, width),
 	}
 	footer := m.threadConversationFooter(thread, width)
 	_, canJump := m.activeReviewRexTarget()
@@ -498,15 +498,25 @@ func (m Model) agentWaitingOn(source threadSource) bool {
 func (m Model) threadStatusText(thread store.ReviewThread) string {
 	switch {
 	case m.threadThinking(thread):
-		return m.threadsSpinner() + " agent thinking…"
+		return m.threadsRobot()
 	case thread.State == store.ThreadDelivered && !thread.Outdated:
 		return "agent read it"
 	}
 	return threadStateLabel(thread)
 }
 
-func (m Model) threadsSpinner() string {
-	return splashSpinner[m.review.threadsFrame%len(splashSpinner)]
+// threadStatusLine is the conversation's status under its title: the
+// walking robot in the text color while the agent works, else dimmed text.
+func (m Model) threadStatusLine(thread store.ReviewThread, width int) string {
+	if m.threadThinking(thread) {
+		return agentRobotPaneStyle.Render(truncateRunes(m.threadsRobot(), width))
+	}
+	return panelDimStyle.Render(truncateRunes(m.threadStatusText(thread), width))
+}
+
+// threadsRobot is the robot walking while the agent works on a comment.
+func (m Model) threadsRobot() string {
+	return agentRobot(m.review.threadsFrame, true)
 }
 
 // thinkingThread is the first thread the agent is working on; false for

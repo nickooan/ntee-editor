@@ -221,11 +221,10 @@ func (m Model) agentEditDecisionPanel() (floatPanel, bool) {
 		return panel, true
 	}
 	working := func(activity string, agents []string) floatPanel {
-		spinner := m.agentEditsSpinner(m.agentsWorkingRecently())
 		who := ansi.Truncate(activity+" · "+staging.AgentNames(agents)+m.agentsIdleText(), 30, "…")
 		return floatPanel{
-			title:      " " + spinner + " agents working ",
-			titleStyle: lineNoteSessionTitleStyle,
+			title:      " " + agentRobot(m.agentEdits.frame, m.agentsWorkingRecently()) + " ",
+			titleStyle: agentRobotChromeStyle,
 			rows:       []floatPanelRow{{label: who}, {label: "a x unlock when done"}, {key: "Esc", label: "back to " + strings.TrimPrefix(m.reviewLeaveTarget(), "the ")}},
 		}
 	}
@@ -341,6 +340,9 @@ func (m Model) withReviewPanel(file reviewFile, body string, width, height int) 
 
 // threadBoxTitle is a comment thread's box title with its state.
 func threadBoxTitle(note reviewNote, state string) string {
+	if state == "" {
+		return " comment " + note.threadTitle + " · "
+	}
 	return " comment " + note.threadTitle + " · " + state + " "
 }
 
@@ -357,6 +359,10 @@ func (m Model) reviewNoteLabels(file reviewFile, note reviewNote) noteBoxLabels 
 		for _, thread := range reviewThreadsOf(m) {
 			if thread.ID == note.thread {
 				state = m.threadStatusText(thread)
+				if m.threadThinking(thread) {
+					// The robot walks in the state's place while the agent works.
+					state, labels.robot = "", m.threadsRobot()
+				}
 			}
 		}
 		labels.title = threadBoxTitle(note, state)
@@ -450,7 +456,7 @@ func (m Model) renderReviewStatus() string {
 	// is long, and its end is what a narrow window cuts.
 	line := withNotice(m, promptStyle.Render("@review"))
 	if thread, thinking := m.thinkingThread(); thinking {
-		line += statusTextStyle.Render("  ") + agentEditDecisionStyle.Render(" "+m.threadsSpinner()+" agent thinking on "+thread.ID+" ")
+		line += statusTextStyle.Render("  ") + agentRobotChromeStyle.Render(m.threadsRobot()) + statusTextStyle.Render(" "+thread.ID)
 	}
 	// The session itself is named in the header (headerSessionBadge). A
 	// staged review's decision leads here: it is what the user is here for,

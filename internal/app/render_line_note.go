@@ -38,13 +38,44 @@ func rebuildLineNoteStyles() {
 	lineNoteMarkerStyle = lipgloss.NewStyle().Foreground(colOrange).Background(colBgChrome)
 	lineNoteQuoteStyle = lipgloss.NewStyle().Foreground(colComment).Italic(true).Background(colBgChrome)
 	lineNoteLinkStyle = lipgloss.NewStyle().Foreground(colAqua).Underline(true).Background(colBgChrome)
+	agentRobotChromeStyle = lipgloss.NewStyle().Foreground(colFg).Bold(true).Background(colBgChrome)
+	agentRobotPaneStyle = lipgloss.NewStyle().Foreground(colFg).Bold(true).Background(colBg)
+}
+
+// The agent robot walks while an agent works: in the theme's text color, on
+// the chrome (panel titles, box borders, status line) or the pane.
+var (
+	agentRobotChromeStyle lipgloss.Style
+	agentRobotPaneStyle   lipgloss.Style
+)
+
+const (
+	agentRobotGlyph = "[•_•]"
+	// agentRobotTrackWidth is the cells the robot walks across.
+	agentRobotTrackWidth = 10
+)
+
+// agentRobot is the robot at a frame of its walk: left to right, then back,
+// a cell a frame. A still robot (not working) stands at the track's left.
+func agentRobot(frame int, walking bool) string {
+	span := agentRobotTrackWidth - ansi.StringWidth(agentRobotGlyph)
+	position := 0
+	if walking && span > 0 {
+		position = frame % (2 * span)
+		if position > span {
+			position = 2*span - position
+		}
+	}
+	return strings.Repeat(" ", position) + agentRobotGlyph + strings.Repeat(" ", span-position)
 }
 
 // noteBoxLabels are what a note box says on its borders: the title (in
 // orange when highlighted, a session step), and the keys that close and
-// scroll it, each long and short ("" = none).
+// scroll it, each long and short ("" = none). robot, when set, walks right
+// after the title, in the theme's text color.
 type noteBoxLabels struct {
 	title       string
+	robot       string
 	highlighted bool
 	dimmed      bool // an earlier note, written against older content
 	closeHints  [2]string
@@ -93,6 +124,10 @@ func spliceNoteBox(rows []string, box lineNoteBox, boxRows []string) []string {
 func renderLineNoteBox(box lineNoteBox, labels noteBoxLabels) []string {
 	horizontal := box.width - 2
 	title := ansi.Truncate(labels.title, max(0, horizontal-1), "")
+	robot := ""
+	if labels.robot != "" {
+		robot = ansi.Truncate(labels.robot+" ", max(0, horizontal-1-ansi.StringWidth(title)), "")
+	}
 	titleStyle := lineNoteTitleStyle
 	switch {
 	case labels.highlighted:
@@ -100,8 +135,8 @@ func renderLineNoteBox(box lineNoteBox, labels noteBoxLabels) []string {
 	case labels.dimmed:
 		titleStyle = lineNoteDimTitleStyle
 	}
-	top := lineNoteBorderStyle.Render("╭─") + titleStyle.Render(title) +
-		lineNoteBorderStyle.Render(strings.Repeat("─", max(0, horizontal-1-ansi.StringWidth(title)))+"╮")
+	top := lineNoteBorderStyle.Render("╭─") + titleStyle.Render(title) + agentRobotChromeStyle.Render(robot) +
+		lineNoteBorderStyle.Render(strings.Repeat("─", max(0, horizontal-1-ansi.StringWidth(title)-ansi.StringWidth(robot)))+"╮")
 
 	// The longest hint that fits the border wins.
 	hint := ""

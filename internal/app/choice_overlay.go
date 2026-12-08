@@ -27,6 +27,7 @@ const (
 	choiceForceEndAgentEdits                     // stop waiting for a session's agents still editing — same payload
 	choiceAgentEditsUnsaved                      // before applying: replace or skip files with unsaved work — same payload
 	choiceQuitEditor                             // Ctrl+C / Ctrl+Q: quit or cancel — in quitConfirm, above every other overlay
+	choiceJumpBackToAgent                        // a session ended under Rex — counting down to the agent's tab; payload in rexJumpBack
 )
 
 // overlayLineStyle is how one body line of a choice overlay is drawn.
@@ -213,6 +214,8 @@ func (m Model) handleChoiceKey(key string) (tea.Model, tea.Cmd) {
 		}
 	case choiceAgentEditsReady, choiceApplyAgentEdits, choiceDiscardAgentEdits, choiceLeaveAgentEditReview, choiceForceEndAgentEdits, choiceAgentEditsUnsaved:
 		return m.resolveAgentEditsChoice(kind, chosen, choiceCount)
+	case choiceJumpBackToAgent:
+		return m.finishJumpBack(chosen == 0)
 	}
 	return m, nil
 }

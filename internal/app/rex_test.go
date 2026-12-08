@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
@@ -32,6 +33,7 @@ func rexAgentEditsSetup(t *testing.T, policy string, rexEnv rexterm.Environment)
 	targets := NewRexSessionTargets()
 	receiver.WithRex(rexEnv, targets)
 	m = m.WithRex(rexEnv, targets)
+	m.rexJumpTickInterval = time.Millisecond
 	var jumped []rexterm.Location
 	if rexEnv.Detected {
 		m.focusRex = func(target rexterm.Location) error {
@@ -89,7 +91,7 @@ func TestRexEditSession(t *testing.T) {
 			t.Fatalf("ready reply missing focus-editor marker: %q", ready)
 		}
 		m, discard := m.startAgentEditDiscard("s1")
-		settleAgentEdits(m, discard)
+		m = countDownJumpBack(t, settleAgentEdits(m, discard))
 		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
 			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
 		}
@@ -101,7 +103,7 @@ func TestRexEditSession(t *testing.T) {
 		m, _ = endRexEdit(t, m, receiver, settings, "s1")
 		m.choice = choiceOverlay{}
 		m, apply := m.startAgentEditApply("s1", store.AgentEditPolicyReview, false, store.GitFollowUpNone, 10, nil)
-		m = settleAgentEdits(m, apply)
+		m = countDownJumpBack(t, settleAgentEdits(m, apply))
 		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
 			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
 		}
@@ -115,7 +117,7 @@ func TestRexEditSession(t *testing.T) {
 		stageRexEdit(t, receiver, root, "s1", testRexAgent())
 		m, _ = endRexEdit(t, m, receiver, settings, "s1")
 		m, discard := m.startAgentEditDiscard("s1")
-		settleAgentEdits(m, discard)
+		m = countDownJumpBack(t, settleAgentEdits(m, discard))
 		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
 			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
 		}
@@ -170,6 +172,7 @@ func rexSessionModel(t *testing.T) (Model, *[]rexterm.Location) {
 		t.Fatal(err)
 	}
 	m = m.WithRex(testRexEnv(), NewRexSessionTargets())
+	m.rexJumpTickInterval = time.Millisecond
 	var jumped []rexterm.Location
 	m.focusRex = func(target rexterm.Location) error {
 		jumped = append(jumped, target)
@@ -189,8 +192,28 @@ func sendRexSessionStep(t *testing.T, m Model, kind extmsg.SessionKind, command 
 	return settleComments(next.(Model), cmd), <-reply
 }
 
-func runQueuedJump(m Model) Model {
-	cmd, _ := withRexJumpBack(&m, nil)
+func runQueuedJump(t *testing.T, m Model) Model {
+	t.Helper()
+	withRexJumpBack(&m, nil)
+	if m.rexJumpBack == nil {
+		return m
+	}
+	return countDownJumpBack(t, m)
+}
+
+func deliverJumpBackTick(m Model) (Model, tea.Cmd) {
+	return deliver(m, rexJumpCountdownMsg{generation: m.rexJumpBack.generation})
+}
+
+func countDownJumpBack(t *testing.T, m Model) Model {
+	t.Helper()
+	if m.choice.kind != choiceJumpBackToAgent || m.rexJumpBack == nil {
+		t.Fatalf("expected the jump-back countdown box, got %v", m.choice.kind)
+	}
+	var cmd tea.Cmd
+	for m.rexJumpBack != nil {
+		m, cmd = deliverJumpBackTick(m)
+	}
 	for _, msg := range execCmds(cmd) {
 		m, _ = deliver(m, msg)
 	}
@@ -221,7 +244,7 @@ func TestRexWalkthroughAndTour(t *testing.T) {
 		if m.choice.open() {
 			t.Fatalf("no prompt expected, got %v", m.choice.kind)
 		}
-		m = runQueuedJump(m)
+		m = runQueuedJump(t, m)
 		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
 			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
 		}
@@ -234,7 +257,7 @@ func TestRexWalkthroughAndTour(t *testing.T) {
 		if !handled {
 			t.Fatalf("esc was not handled by the tour")
 		}
-		m = runQueuedJump(m)
+		m = runQueuedJump(t, m)
 		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
 			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
 		}
@@ -245,7 +268,7 @@ func TestRexWalkthroughAndTour(t *testing.T) {
 		m, _ = sendRexSessionStep(t, m, extmsg.SessionNote, extmsg.CommandOpen, testRexAgent())
 		m, _ = sendRexSessionStep(t, m, extmsg.SessionNote, extmsg.CommandEnd, nil)
 		m = m.finishSession()
-		m = runQueuedJump(m)
+		m = runQueuedJump(t, m)
 		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" {
 			t.Fatalf("expected a jump to block:agent, got %+v", *jumped)
 		}
@@ -258,9 +281,134 @@ func TestRexWalkthroughAndTour(t *testing.T) {
 			t.Fatalf("unexpected focus-editor marker: %q", first)
 		}
 		m, _ = m.quitReviewSession()
-		runQueuedJump(m)
+		runQueuedJump(t, m)
 		if len(*jumped) != 0 {
 			t.Fatalf("unexpected jumps %+v", *jumped)
+		}
+	})
+}
+
+func jumpBackCountdownModel(t *testing.T) (Model, *[]rexterm.Location) {
+	t.Helper()
+	m, jumped := rexSessionModel(t)
+	m = m.queueJumpBackToAgent(rexterm.Location{Server: "unix:///tmp/rex/server.sock", Block: "block:agent"})
+	cmd, _ := withRexJumpBack(&m, nil)
+	if cmd == nil {
+		t.Fatalf("expected the countdown tick")
+	}
+	return m, jumped
+}
+
+func TestRexJumpBackCountdown(t *testing.T) {
+	t.Run("should count down from 3 in the title and jump when it reaches zero", func(t *testing.T) {
+		m, jumped := jumpBackCountdownModel(t)
+		var titles []string
+		var cmd tea.Cmd
+		for m.rexJumpBack != nil {
+			titles = append(titles, m.choice.title)
+			if len(*jumped) != 0 {
+				t.Fatalf("jumped before the countdown ended")
+			}
+			m, cmd = deliverJumpBackTick(m)
+		}
+		for _, msg := range execCmds(cmd) {
+			m, _ = deliver(m, msg)
+		}
+		want := []string{"Jumping back to the agent's Rex tab in 3…", "Jumping back to the agent's Rex tab in 2…", "Jumping back to the agent's Rex tab in 1…"}
+		if strings.Join(titles, "|") != strings.Join(want, "|") {
+			t.Fatalf("titles = %q, want %q", titles, want)
+		}
+		if len(*jumped) != 1 || (*jumped)[0].Block != "block:agent" || m.choice.open() {
+			t.Fatalf("expected one jump and a closed box, got %+v open=%v", *jumped, m.choice.open())
+		}
+	})
+
+	t.Run("should tell the user that enter jumps now and esc stays when the box opens", func(t *testing.T) {
+		m, _ := jumpBackCountdownModel(t)
+		rendered := ansi.Strip(m.choice.render(80, 20))
+		if !strings.Contains(rendered, "enter jumps now · esc stays in the editor") || !strings.Contains(rendered, "Jump now") || !strings.Contains(rendered, "Stay") {
+			t.Fatalf("box is missing its hint or buttons:\n%s", rendered)
+		}
+	})
+
+	t.Run("should jump at once when the user presses enter", func(t *testing.T) {
+		m, jumped := jumpBackCountdownModel(t)
+		next, cmd := m.handleChoiceKey("enter")
+		m = next.(Model)
+		for _, msg := range execCmds(cmd) {
+			m, _ = deliver(m, msg)
+		}
+		if len(*jumped) != 1 || m.choice.open() || m.rexJumpBack != nil {
+			t.Fatalf("expected an immediate jump, got %+v open=%v", *jumped, m.choice.open())
+		}
+	})
+
+	t.Run("should stay in the editor and ignore later ticks when the user presses esc", func(t *testing.T) {
+		m, jumped := jumpBackCountdownModel(t)
+		generation := m.rexJumpBack.generation
+		next, cmd := m.handleChoiceKey("esc")
+		m = next.(Model)
+		if cmd != nil || m.choice.open() || m.notice != "stayed in the editor" {
+			t.Fatalf("esc must close the box without jumping: cmd=%v open=%v notice=%q", cmd != nil, m.choice.open(), m.notice)
+		}
+		m, cmd = deliver(m, rexJumpCountdownMsg{generation: generation})
+		if cmd != nil || len(*jumped) != 0 {
+			t.Fatalf("a tick after esc must do nothing, jumped %+v", *jumped)
+		}
+	})
+
+	t.Run("should stay in the editor when esc is pressed as a real key", func(t *testing.T) {
+		m, jumped := jumpBackCountdownModel(t)
+		m, cmd := deliver(m, tea.KeyPressMsg{Code: tea.KeyEscape})
+		for _, msg := range execCmds(cmd) {
+			m, _ = deliver(m, msg)
+		}
+		if m.choice.open() || m.rexJumpBack != nil || len(*jumped) != 0 {
+			t.Fatalf("esc key must cancel the jump: open=%v jumped=%+v", m.choice.open(), *jumped)
+		}
+	})
+
+	t.Run("should ignore a tick from an older countdown", func(t *testing.T) {
+		m, jumped := jumpBackCountdownModel(t)
+		m, cmd := deliver(m, rexJumpCountdownMsg{generation: m.rexJumpBack.generation - 1})
+		if cmd != nil || m.rexJumpBack.secondsLeft != rexJumpBackCountdownStart || len(*jumped) != 0 {
+			t.Fatalf("a stale tick changed the countdown: %+v", m.rexJumpBack)
+		}
+	})
+
+	t.Run("should ignore a tick from a cancelled countdown when a new one starts", func(t *testing.T) {
+		m, jumped := jumpBackCountdownModel(t)
+		cancelledGeneration := m.rexJumpBack.generation
+		next, _ := m.handleChoiceKey("esc")
+		m = next.(Model)
+		m = m.queueJumpBackToAgent(rexterm.Location{Server: "unix:///tmp/rex/server.sock", Block: "block:agent"})
+		withRexJumpBack(&m, nil)
+		m, cmd := deliver(m, rexJumpCountdownMsg{generation: cancelledGeneration})
+		if cmd != nil || m.rexJumpBack.secondsLeft != rexJumpBackCountdownStart || len(*jumped) != 0 {
+			t.Fatalf("the cancelled countdown's tick moved the new one: %+v", m.rexJumpBack)
+		}
+	})
+
+	t.Run("should keep the highlighted button when the countdown ticks", func(t *testing.T) {
+		m, _ := jumpBackCountdownModel(t)
+		next, _ := m.handleChoiceKey("right")
+		m = next.(Model)
+		m, _ = deliverJumpBackTick(m)
+		if m.choice.selected != 1 {
+			t.Fatalf("selected = %d, want 1", m.choice.selected)
+		}
+	})
+
+	t.Run("should not open the countdown when another box is already open", func(t *testing.T) {
+		m, jumped := rexSessionModel(t)
+		m.choice = choiceOverlay{kind: choiceClearTabs, title: "Close other tabs?", choices: []string{"Close", "Cancel"}}
+		m = m.queueJumpBackToAgent(rexterm.Location{Block: "block:agent"})
+		cmd, _ := withRexJumpBack(&m, nil)
+		if cmd != nil || m.choice.kind != choiceClearTabs || m.rexJumpBack != nil || len(*jumped) != 0 {
+			t.Fatalf("the open box must stay and no countdown start")
+		}
+		if !strings.Contains(m.notice, "another prompt is open") {
+			t.Fatalf("notice = %q", m.notice)
 		}
 	})
 }

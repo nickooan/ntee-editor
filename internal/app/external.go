@@ -87,8 +87,8 @@ func (m Model) handleExternalMessage(msg externalMessageMsg) (tea.Model, tea.Cmd
 	}
 
 	rexSuffix := ""
-	if target, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexTarget); ok {
-		rexSuffix = m.rexReplySuffix(&target, true, true)
+	if target, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexAgent); ok {
+		rexSuffix = m.rexFocusEditorSuffix(&target)
 	}
 	m, cmds := m.supersedePendingExternal()
 	if m.mode == modeQuery && !m.overlayOpen() {

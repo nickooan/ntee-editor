@@ -8,166 +8,92 @@ import (
 	"github.com/nickooan/ntee-editor/internal/rexterm"
 )
 
-// RexTarget is the agent's Rex terminal identity carried on a session-starting
-// request when terminal tab jumping is enabled.
-type RexTarget struct {
-	Block   string
-	Session string
-	Server  string
+// RexAgent is the agent's Rex terminal tab, carried by RexAgentOption so the
+// editor can jump the user back to it.
+type RexAgent struct {
+	Block  string
+	Server string
 }
 
-const (
-	rexEditorMarker = " · rex editor: "
-	rexJumpMarker   = " · rex jump to editor: "
-)
+const rexFocusEditorMarker = " · rex focus editor="
 
-// EncodeRexTarget encodes target as a single whitespace-free URL query value
-// suitable for RexTargetOption.
-func EncodeRexTarget(target RexTarget) string {
+// EncodeRexAgent encodes agent as a single whitespace-free URL query value
+// suitable for RexAgentOption.
+func EncodeRexAgent(agent RexAgent) string {
 	values := url.Values{}
-	if target.Block != "" {
-		values.Set("block", target.Block)
+	if agent.Block != "" {
+		values.Set("block", agent.Block)
 	}
-	if target.Session != "" {
-		values.Set("session", target.Session)
-	}
-	if target.Server != "" {
-		values.Set("server", target.Server)
+	if agent.Server != "" {
+		values.Set("server", agent.Server)
 	}
 	return values.Encode()
 }
 
-// DecodeRexTarget parses and validates a RexTargetOption value.
-func DecodeRexTarget(raw string) (RexTarget, error) {
+// DecodeRexAgent parses and validates a RexAgentOption value.
+func DecodeRexAgent(raw string) (RexAgent, error) {
 	values, err := url.ParseQuery(raw)
 	if err != nil {
-		return RexTarget{}, errors.New("malformed rex target")
+		return RexAgent{}, errors.New("malformed rex agent")
 	}
-	target := RexTarget{
-		Block:   strings.TrimSpace(values.Get("block")),
-		Session: strings.TrimSpace(values.Get("session")),
-		Server:  strings.TrimSpace(values.Get("server")),
+	agent := RexAgent{
+		Block:  strings.TrimSpace(values.Get("block")),
+		Server: strings.TrimSpace(values.Get("server")),
 	}
-	if !rexterm.ValidateID(target.Block) {
-		return RexTarget{}, errors.New("rex target needs a valid block id")
+	if !rexterm.ValidateID(agent.Block) {
+		return RexAgent{}, errors.New("rex agent needs a valid block id")
 	}
-	if target.Session != "" && !rexterm.ValidateID(target.Session) {
-		return RexTarget{}, errors.New("rex target has an invalid session id")
+	if agent.Server != "" && !rexterm.ValidateServer(agent.Server) {
+		return RexAgent{}, errors.New("rex agent has an invalid server")
 	}
-	if target.Server != "" && !rexterm.ValidateServer(target.Server) {
-		return RexTarget{}, errors.New("rex target has an invalid server")
-	}
-	return target, nil
+	return agent, nil
 }
 
-// WithRexTarget adds RexTargetOption to a request's first line. A nil target
-// or empty block leaves the request unchanged.
-func WithRexTarget(request string, target *RexTarget) string {
-	if target == nil || target.Block == "" {
+// WithRexAgent adds RexAgentOption to a request's first line. A nil agent or
+// empty block leaves the request unchanged.
+func WithRexAgent(request string, agent *RexAgent) string {
+	if agent == nil || agent.Block == "" {
 		return request
 	}
-	first, rest, hasNewline := strings.Cut(request, "\n")
-	updated := first + " " + RexTargetOption + EncodeRexTarget(*target)
-	if hasNewline {
-		return updated + "\n" + rest
-	}
-	return updated
+	return withFirstLineOption(request, RexAgentOption+EncodeRexAgent(*agent))
 }
 
 // WithBackToAgent adds BackToAgentOption to a reply request's first line.
 func WithBackToAgent(request string) string {
+	return withFirstLineOption(request, BackToAgentOption)
+}
+
+func withFirstLineOption(request, option string) string {
 	first, rest, hasNewline := strings.Cut(request, "\n")
-	updated := first + " " + BackToAgentOption
+	updated := first + " " + option
 	if hasNewline {
 		return updated + "\n" + rest
 	}
 	return updated
 }
 
-// InfoRequest is the lightweight capability probe sent by ntee --mcp.
-func InfoRequest() string {
-	return CommandInfo + "\n"
-}
-
-// InfoReply formats the editor's answer to an info probe. When includeIDs is
-// false (for example, external messages disabled), only the terminal type is
-// reported.
-func InfoReply(rexDetected, includeIDs bool, location rexterm.Location) string {
-	if !rexDetected {
-		return OkReply("terminal=other")
-	}
-	detail := "terminal=rex"
-	if includeIDs && location.Block != "" {
-		detail += " block=" + location.Block
-		if location.Session != "" {
-			detail += " session=" + location.Session
-		}
-		if location.Server != "" {
-			detail += " server=" + url.QueryEscape(location.Server)
-		}
-	}
-	return OkReply(detail)
-}
-
-// ParseInfoReply reads an editor's info reply and reports whether the editor
-// is running under Rex terminal.
-func ParseInfoReply(line string) (rexDetected bool, ok bool) {
-	rest, isOK := strings.CutPrefix(strings.TrimSpace(line), "ok ")
-	if !isOK {
-		return false, false
-	}
-	for _, field := range strings.Fields(rest) {
-		if value, found := strings.CutPrefix(field, "terminal="); found {
-			return value == "rex", true
-		}
-	}
-	return false, false
-}
-
-// WithRexEditorIdentity appends the editor's own Rex block and session IDs to
-// a session-creation reply.
-func WithRexEditorIdentity(text, session, block string) string {
-	if block == "" || session == "" {
+// WithRexFocusEditor appends the marker asking ntee --mcp to jump the user to
+// the editor's Rex tab now. An empty editorBlock leaves text unchanged.
+func WithRexFocusEditor(text, editorBlock string) string {
+	if editorBlock == "" {
 		return text
 	}
-	return text + rexEditorMarker + "block=" + block + " session=" + session
+	return text + rexFocusEditorMarker + editorBlock
 }
 
-// RexEditorIn extracts the editor's Rex session and block IDs added by
-// WithRexEditorIdentity.
-func RexEditorIn(line string) (session, block string, found bool) {
-	_, rest, has := strings.Cut(line, rexEditorMarker)
+// RexFocusEditorIn finds the marker added by WithRexFocusEditor and returns
+// the editor's block and the line without the marker.
+func RexFocusEditorIn(line string) (editorBlock, stripped string, found bool) {
+	before, rest, has := strings.Cut(line, rexFocusEditorMarker)
 	if !has {
-		return "", "", false
+		return "", line, false
 	}
-	segment, _, _ := strings.Cut(rest, " · ")
-	for _, field := range strings.Fields(segment) {
-		switch {
-		case strings.HasPrefix(field, "block="):
-			block = strings.TrimPrefix(field, "block=")
-		case strings.HasPrefix(field, "session="):
-			session = strings.TrimPrefix(field, "session=")
-		}
+	block, after := rest, ""
+	if end := strings.IndexAny(rest, " \n"); end >= 0 {
+		block, after = rest[:end], rest[end:]
 	}
-	return session, block, block != "" && session != ""
-}
-
-// WithRexJumpToEditor appends the exact Rex CLI focus command the agent should
-// run to jump the user to the editor's tab.
-func WithRexJumpToEditor(text, focusCommand string) string {
-	if focusCommand == "" {
-		return text
+	if !rexterm.ValidateID(block) {
+		return "", line, false
 	}
-	return text + rexJumpMarker + focusCommand
-}
-
-// RexJumpIn extracts the Rex CLI jump command added by WithRexJumpToEditor.
-func RexJumpIn(line string) (command string, found bool) {
-	_, rest, has := strings.Cut(line, rexJumpMarker)
-	if !has {
-		return "", false
-	}
-	segment, _, _ := strings.Cut(rest, " · ")
-	segment = strings.TrimSpace(segment)
-	return segment, segment != ""
+	return block, before + after, true
 }

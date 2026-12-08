@@ -233,7 +233,7 @@ func (m Model) handleAgentEditsFinished(msg agentEditsFinishedMsg) (tea.Model, t
 	if hasRexTarget && msg.reply == nil {
 		// Offer jump-back only for user-initiated finishes, after waiters heard
 		// the outcome.
-		m = m.askJumpBackToAgent(rexTarget, outcome)
+		m = m.queueJumpBackToAgent(rexTarget)
 	}
 	var gitCmd tea.Cmd
 	if msg.record.Status != store.AgentEditDiscarded {

@@ -241,6 +241,13 @@ func runEditor(absRoot, startFile string, startLine int) int {
 	forwarder, forwarding := &signalForwarder{}, make(chan struct{})
 	go forwarder.run(signals, program, forwarding)
 	_, err := program.Run()
+	if server != nil {
+		// The UI loop is gone, so no request on the socket can be answered:
+		// stop taking them before the slower shutdown (language servers,
+		// stores) instead of leaving senders hanging, or the file behind if
+		// the process is killed meanwhile.
+		server.Close()
+	}
 	// Taken until the terminal is restored, so a signal then can't kill the
 	// process with the terminal still in raw mode; the deferred cleanup
 	// after it is interruptible again.

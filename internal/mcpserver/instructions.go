@@ -46,13 +46,8 @@ User comments: in a walkthrough's review or an edit session's review, the user c
 
 const rexInstructions = `
 
-Rex terminal tab jump (Superlogical Rex): the running ntee editor is inside Rex terminal.
-- Double-check that you are also running in the SAME Rex terminal ($TERM_PROGRAM=rex, $REX_BLOCK, $REX_SESSION, $REX_SERVER). If you are not in Rex or are connected to a different Rex server, do NOT pass enable_terminal_tab_jump.
-- When starting an edit session (edit_replace or edit_write), a walkthrough (walkthrough_step), or show_code, you may pass enable_terminal_tab_jump: true and terminal_tab_id: "$REX_BLOCK" (plus optional rex_session: "$REX_SESSION" and rex_server: "$REX_SERVER"; if omitted, ntee --mcp falls back to its inherited REX_* environment variables).
-- On session creation, the editor returns its own Rex block and session ID (rex editor: block=… session=…).
-- When the session is ready for the user to review, the editor's reply includes a jump command (rex jump to editor: rex block focus …) — run that command to switch the user to the editor tab, then call edit_wait or walkthrough_wait.
-- After the user applies, commits, opens a PR, discards, or finishes a walkthrough/tour, the editor asks the user whether to jump back to your Rex tab.
-- In review comments (comment_reply), if your reply needs too much detail for the small box beside the code, write a short pointer and pass back_to_agent: true so the editor appends a clickable "↗ Back to agent" link that jumps the user straight to your Rex tab.`
+Rex terminal (Superlogical Rex): you run in a Rex tab, and tab jumps are automatic — ntee --mcp tells the editor your tab, jumps the user to the editor's tab when something is ready for them, and the editor jumps them back to your tab when they finish. Pass no Rex ids.
+- comment_reply: when an answer needs more than the small box, write a short pointer, pass back_to_agent: true (the editor adds a clickable "↗ Back to agent" link that jumps the user to your tab), and continue in your terminal.`
 
 func instructionsFor(rexEnabled bool) string {
 	if !rexEnabled {
@@ -62,30 +57,14 @@ func instructionsFor(rexEnabled bool) string {
 }
 
 var (
-	enableTerminalTabJumpProperty = map[string]any{
-		"type":        "boolean",
-		"description": "Enable Rex terminal tab jumping between your agent tab and the ntee editor tab. Set true only after confirming you are in the same Rex terminal.",
-	}
-	terminalTabIDProperty = map[string]any{
-		"type":        "string",
-		"description": "Your Rex block/pane ID ($REX_BLOCK) so the editor can jump back to your tab. Optional when ntee --mcp inherited REX_BLOCK.",
-	}
-	rexSessionProperty = map[string]any{
-		"type":        "string",
-		"description": "Your Rex session ID ($REX_SESSION). Optional when ntee --mcp inherited REX_SESSION or when sharing the editor's session.",
-	}
-	rexServerProperty = map[string]any{
-		"type":        "string",
-		"description": "Your Rex server endpoint ($REX_SERVER), checked by the editor to ensure both tabs share the same Rex server. Optional when ntee --mcp inherited REX_SERVER.",
-	}
 	backToAgentProperty = map[string]any{
 		"type":        "boolean",
 		"description": "Append a clickable '↗ Back to agent' link at the end of this reply when the full explanation belongs in your Rex terminal tab.",
 	}
 )
 
-// toolDefinitionsFor returns the MCP tool definitions for tools/list; Rex
-// optional arguments are included only when Rex integration is active.
+// toolDefinitionsFor returns the MCP tool definitions for tools/list; the
+// back_to_agent argument is included only when ntee --mcp runs in Rex.
 func toolDefinitionsFor(rexEnabled bool) []toolDefinition {
 	if !rexEnabled {
 		return toolDefinitions
@@ -95,13 +74,6 @@ func toolDefinitionsFor(rexEnabled bool) []toolDefinition {
 		out[index] = definition
 		var extra map[string]any
 		switch definition.Name {
-		case toolReplace, toolWrite, toolShow, toolWalkthrough:
-			extra = map[string]any{
-				"enable_terminal_tab_jump": enableTerminalTabJumpProperty,
-				"terminal_tab_id":          terminalTabIDProperty,
-				"rex_session":              rexSessionProperty,
-				"rex_server":               rexServerProperty,
-			}
 		case toolCommentReply:
 			extra = map[string]any{
 				"back_to_agent": backToAgentProperty,

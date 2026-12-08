@@ -107,10 +107,13 @@ type Model struct {
 	openBrowser func(string) error
 	// Rex terminal integration (rex.go): active only when rexEnv.Detected is
 	// true. focusRex is injectable for tests like copyClipboard/openBrowser.
-	rexEnv         rexterm.Environment
-	rexTargets     *RexSessionTargets
-	rexJumpPending *rexterm.Location
-	focusRex       func(rexterm.Location) error
+	rexEnv              rexterm.Environment
+	rexTargets          *RexSessionTargets
+	rexJumpPending      *rexterm.Location
+	rexJumpBack         *rexJumpBack
+	rexJumpGeneration   int
+	rexJumpTickInterval time.Duration
+	focusRex            func(rexterm.Location) error
 
 	// gitignore matches the project's .gitignore; matched sidebar entries render
 	// gray. nil when the project has no .gitignore.
@@ -1065,6 +1068,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	changed = changed || hookChanged
 	cmd, hookChanged = withInspectConnectionsTick(&next, cmd)
 	changed = changed || hookChanged
+	cmd, hookChanged = withRexJumpBack(&next, cmd)
+	changed = changed || hookChanged
 	if !changed {
 		return rawModel, cmd
 	}
@@ -1131,6 +1136,9 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.errText = "open link: " + msg.err.Error()
 		}
 		return m, nil
+
+	case rexJumpCountdownMsg:
+		return m.handleJumpBackCountdown(msg)
 
 	case rexJumpResultMsg:
 		if msg.err != nil {

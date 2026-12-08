@@ -37,9 +37,8 @@ type Config struct {
 	// SandboxTimeout bounds a sandbox, which may copy whole repos; zero
 	// means 60s.
 	SandboxTimeout time.Duration
-	// RexEnv is the Rex terminal environment inherited by the MCP process,
-	// used as a fallback when no editor is open yet or when explicit Rex IDs
-	// are omitted on a tab-jump request.
+	// RexEnv is the Rex terminal environment inherited by the MCP process: the
+	// agent's tab sent to the editor, and what jumps the user to the editor.
 	RexEnv rexterm.Environment
 }
 
@@ -47,8 +46,7 @@ const (
 	defaultProtocolVersion = "2025-06-18"
 	// maxLineBytes caps one JSON-RPC message: a 1 MiB payload escaped as
 	// JSON stays well under it.
-	maxLineBytes     = 16 << 20
-	infoProbeTimeout = 500 * time.Millisecond
+	maxLineBytes = 16 << 20
 
 	codeParseError     = -32700
 	codeInvalidRequest = -32600
@@ -175,11 +173,11 @@ func (s *server) dispatch(ctx context.Context, data []byte) {
 	}
 	switch request.Method {
 	case "initialize":
-		s.reply(request.ID, s.initializeResult(ctx, request.Params), nil)
+		s.reply(request.ID, s.initializeResult(request.Params), nil)
 	case "ping":
 		s.reply(request.ID, map[string]any{}, nil)
 	case "tools/list":
-		s.reply(request.ID, map[string]any{"tools": toolDefinitionsFor(s.rexEnabled(ctx))}, nil)
+		s.reply(request.ID, map[string]any{"tools": toolDefinitionsFor(s.config.RexEnv.Detected)}, nil)
 	case "tools/call":
 		s.startCall(ctx, request)
 	default:
@@ -187,23 +185,7 @@ func (s *server) dispatch(ctx context.Context, data []byte) {
 	}
 }
 
-// rexEnabled probes the running editor's socket to check whether the editor is
-// running inside Rex terminal. When no editor is open yet, it falls back to
-// this MCP process's own Rex detection.
-func (s *server) rexEnabled(ctx context.Context) bool {
-	if s.config.FindSocket != nil {
-		if socketPath, err := s.config.FindSocket(nil); err == nil {
-			if line, _, _, err := extmsg.SendEdit(ctx, socketPath, extmsg.CommandInfo, extmsg.InfoRequest(), infoProbeTimeout); err == nil {
-				if detected, ok := extmsg.ParseInfoReply(line); ok {
-					return detected
-				}
-			}
-		}
-	}
-	return s.config.RexEnv.Detected
-}
-
-func (s *server) initializeResult(ctx context.Context, params json.RawMessage) map[string]any {
+func (s *server) initializeResult(params json.RawMessage) map[string]any {
 	var asked struct {
 		ProtocolVersion string `json:"protocolVersion"`
 	}
@@ -218,7 +200,7 @@ func (s *server) initializeResult(ctx context.Context, params json.RawMessage) m
 		"protocolVersion": version,
 		"capabilities":    map[string]any{"tools": map[string]any{}},
 		"serverInfo":      map[string]any{"name": "ntee", "version": s.config.Version},
-		"instructions":    instructionsFor(s.rexEnabled(ctx)),
+		"instructions":    instructionsFor(s.config.RexEnv.Detected),
 	}
 }
 

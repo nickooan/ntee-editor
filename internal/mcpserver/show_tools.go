@@ -111,10 +111,6 @@ func (tools *editTools) callShow(ctx context.Context, name string, arguments too
 	if err := checkShowArguments(name, arguments); err != nil {
 		return textResult(err.Error()+" — nothing was sent", true)
 	}
-	rexTarget, err := tools.resolveRexTarget(arguments)
-	if err != nil {
-		return textResult(err.Error()+" — nothing was sent", true)
-	}
 	var paths []string
 	if showNeedsPath(name) {
 		target := tools.resolve(arguments.Path)
@@ -128,7 +124,7 @@ func (tools *editTools) callShow(ctx context.Context, name string, arguments too
 		return textResult(noShowEditorText(err), true)
 	}
 	if name == toolShow {
-		request := extmsg.WithRexTarget(extmsg.BuildRequest(extmsg.CommandOpen, "", "", paths, arguments.Note), rexTarget)
+		request := extmsg.WithRexAgent(extmsg.BuildRequest(extmsg.CommandOpen, "", "", paths, arguments.Note), tools.rexAgent())
 		line, _, _, err := extmsg.SendEdit(ctx, socketPath, extmsg.CommandOpen, request, tools.config.RequestTimeout)
 		if err != nil {
 			return textResult("cannot reach the editor: "+err.Error(), true)
@@ -145,7 +141,7 @@ func (tools *editTools) callShow(ctx context.Context, name string, arguments too
 	switch name {
 	case toolWalkthrough:
 		command = extmsg.CommandReview
-		request = extmsg.WithRexTarget(extmsg.BuildRequest(extmsg.CommandReview, arguments.Base, option, paths, arguments.Note), rexTarget)
+		request = extmsg.WithRexAgent(extmsg.BuildRequest(extmsg.CommandReview, arguments.Base, option, paths, arguments.Note), tools.rexAgent())
 	case toolWalkthroughEnd:
 		command, request = extmsg.CommandEnd, extmsg.BuildRequest(extmsg.CommandEnd, "", option, nil, "")
 	case toolWalkthroughWait:

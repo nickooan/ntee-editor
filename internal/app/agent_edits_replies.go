@@ -11,7 +11,6 @@ import (
 	tea "charm.land/bubbletea/v2"
 
 	"github.com/nickooan/ntee-editor/internal/extmsg"
-	"github.com/nickooan/ntee-editor/internal/rexterm"
 	"github.com/nickooan/ntee-editor/internal/staging"
 	"github.com/nickooan/ntee-editor/internal/store"
 )
@@ -73,7 +72,7 @@ func (m Model) handleAgentEditMessage(msg externalMessageMsg) (tea.Model, tea.Cm
 	}
 	reply := reviewing + "; to hear the outcome run: ntee --msg --msg-edit-session " + id + " wait"
 	if target, ok := m.rexTargetForSession(extmsg.SessionEdit, id); ok {
-		reply = extmsg.WithRexJumpToEditor(reply, rexterm.FocusCommand(m.editorRexLocation(), target.Session))
+		reply += m.rexFocusEditorSuffix(&target)
 	}
 	sendExternalReply(msg.reply, reply)
 	switch {

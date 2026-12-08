@@ -222,15 +222,10 @@ func (m Model) agentEditDecisionPanel() (floatPanel, bool) {
 	}
 	working := func(activity string, agents []string) floatPanel {
 		who := ansi.Truncate(activity+" · "+staging.AgentNames(agents)+m.agentsIdleText(), 30, "…")
-		head, feet := agentRobotRows(m.agentEdits.frame, m.agentsWorkingRecently())
 		return floatPanel{
 			title:      " " + activity + " ",
 			titleStyle: lineNoteSessionTitleStyle,
-			rows: []floatPanelRow{
-				{segments: []floatPanelSegment{{head, agentRobotChromeStyle}}},
-				{segments: []floatPanelSegment{{feet, agentRobotChromeStyle}}},
-				{label: who}, {label: "a x unlock when done"}, {key: "Esc", label: "back to " + strings.TrimPrefix(m.reviewLeaveTarget(), "the ")},
-			},
+			rows:       []floatPanelRow{{label: who}, {label: "a x unlock when done"}, {key: "Esc", label: "back to " + strings.TrimPrefix(m.reviewLeaveTarget(), "the ")}},
 		}
 	}
 	switch {
@@ -259,9 +254,12 @@ func (m Model) reviewLeaveTarget() string {
 func (m Model) reviewFloatPanel() (floatPanel, bool) {
 	panel, decides := m.agentEditDecisionPanel()
 	if !m.reviewIsLive() {
+		if decides {
+			panel.rows = append(m.agentEditRobotRows(), panel.rows...)
+		}
 		return panel, decides
 	}
-	rows := m.autoDriveRows()
+	rows := append(m.agentEditRobotRows(), m.autoDriveRows()...)
 	if !decides {
 		panel = floatPanel{title: " review session " + m.review.session + " ", titleStyle: floatPanelTitleStyle, rows: rows, minimumWidth: m.autoDriveWidth()}
 	} else {
@@ -272,6 +270,21 @@ func (m Model) reviewFloatPanel() (floatPanel, bool) {
 		panel.rows = append(slices.Clip(panel.rows), floatPanelRow{rule: true}, link)
 	}
 	return panel, true
+}
+
+// agentEditRobotRows are the panel's top two rows while the staged
+// session's agents edit or check it: the walking robot, above the
+// auto-drive switch. None otherwise.
+func (m Model) agentEditRobotRows() []floatPanelRow {
+	id := m.review.agentEdits
+	if id == "" || m.review.agentEditsTrace || !m.agentEdits.stillEditing[id] && !m.agentEdits.checking[id] {
+		return nil
+	}
+	head, feet := agentRobotRows(m.agentEdits.frame, m.agentsWorkingRecently())
+	return []floatPanelRow{
+		{segments: []floatPanelSegment{{head, agentRobotChromeStyle}}},
+		{segments: []floatPanelSegment{{feet, agentRobotChromeStyle}}},
+	}
 }
 
 // outsideLogLinkRow is the panel's last row while agents edited files

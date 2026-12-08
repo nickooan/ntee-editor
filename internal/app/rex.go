@@ -237,7 +237,7 @@ func (m Model) handleRecallMessage(msg externalMessageMsg) (Model, tea.Cmd) {
 		if reason != "" {
 			m.notice += ": " + reason
 		}
-		sendExternalReply(msg.reply, extmsg.PhraseRecallBusy+" — another prompt is open; the user was told you asked them back")
+		sendExternalReply(msg.reply, extmsg.WithRexEditorTab(extmsg.PhraseRecallBusy+" — another prompt is open; the user was told you asked them back", m.rexEnv.Location.Block))
 		return m, nil
 	}
 	return m.openJumpBackCountdown(rexJumpBack{target: target, reason: reason, reply: msg.reply})
@@ -295,11 +295,25 @@ func (m Model) finishJumpBack(jump bool) (Model, tea.Cmd) {
 	}
 	if !jump {
 		m.notice = "stayed in the editor"
-		sendRecallReply(countdown.reply, extmsg.PhraseRecallStayed+" in the editor — carry on in your terminal and tell them there what you need")
+		sendRecallReply(countdown.reply, extmsg.WithRexEditorTab(extmsg.PhraseRecallStayed+" in the editor — carry on in your terminal and tell them there what you need", m.rexEnv.Location.Block))
 		return m, nil
 	}
-	sendRecallReply(countdown.reply, extmsg.PhraseRecallJumped+" to your Rex tab")
+	sendRecallReply(countdown.reply, extmsg.WithRexEditorTab(extmsg.PhraseRecallJumped+" to your Rex tab", m.rexEnv.Location.Block))
 	return m, m.jumpToRexTargetCmd(countdown.target)
+}
+
+// handleFocusEditor answers an agent asking for the editor's Rex tab, on the
+// socket goroutine: the reply's focus-editor marker makes ntee --mcp take
+// the user there.
+func (r *ExternalReceiver) handleFocusEditor(message extmsg.Message) string {
+	if !r.rexEnv.Detected {
+		return extmsg.ErrorReply("the editor runs outside Rex — tell the user to switch to it")
+	}
+	if _, ok := resolveRexTargetFromWire(r.rexEnv, message.RexAgent); !ok {
+		return extmsg.ErrorReply("your Rex tab is on another Rex server than the editor's — tell the user to switch to it")
+	}
+	block := r.rexEnv.Location.Block
+	return extmsg.OkReply(extmsg.WithRexFocusEditor("the editor's Rex tab is "+block, block))
 }
 
 // sendRecallReply answers a recall's sender without blocking: one that

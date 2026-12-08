@@ -66,6 +66,69 @@ func TestOutsideEditTools(t *testing.T) {
 	})
 }
 
+func TestFocusEditor(t *testing.T) {
+	t.Run("should list focus_editor only when running in Rex", func(t *testing.T) {
+		for _, inRex := range []bool{true, false} {
+			environment := rexterm.Environment{}
+			if inRex {
+				environment = agentRexEnvironment(nil)
+			}
+			tools, _ := listToolsAndInstructions(t, newRexHarness(t, environment, func(string) string { return "ok" }))
+			listed := false
+			for _, tool := range tools {
+				listed = listed || tool.Name == toolFocusEditor
+			}
+			if listed != inRex {
+				t.Fatalf("in Rex %v: listed %v", inRex, listed)
+			}
+		}
+	})
+
+	t.Run("should jump to the tab the editor names when focus_editor is called", func(t *testing.T) {
+		var calls [][]string
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(&calls, false)), func(string) string {
+			return extmsg.WithRexFocusEditor("ok the editor's Rex tab is block:editor", "block:editor")
+		})
+		result := h.call(70, toolFocusEditor, map[string]any{})
+		if result.IsError || !strings.Contains(result.Content[0].Text, "jumped the user to the editor's Rex tab (block:editor)") {
+			t.Fatalf("result = %+v", result)
+		}
+		message, err := extmsg.Parse(h.nextRequest())
+		if err != nil || message.Command != extmsg.CommandFocus || message.RexAgent == nil {
+			t.Fatalf("focus carries the agent's tab: %+v %v", message, err)
+		}
+		if len(calls) != 3 || calls[1][len(calls[1])-1] != "block:editor" {
+			t.Fatalf("the editor's block is focused: %#v", calls)
+		}
+	})
+
+	t.Run("should jump to the tab the editor last named when no editor answers", func(t *testing.T) {
+		var calls [][]string
+		h := newRexHarness(t, agentRexEnvironment(recordingRexRunner(&calls, false)), func(string) string {
+			return extmsg.WithRexEditorTab("ok "+extmsg.PhraseRecallStayed+" in the editor", "block:editor")
+		})
+		h.call(71, toolRecallUser, map[string]any{})
+		h.nextRequest()
+		h.mu.Lock()
+		h.noEditor = true
+		h.mu.Unlock()
+		result := h.call(72, toolFocusEditor, map[string]any{})
+		if result.IsError || !strings.Contains(result.Content[0].Text, "as the editor last named it") || len(calls) != 3 {
+			t.Fatalf("result = %+v calls=%d", result, len(calls))
+		}
+	})
+
+	t.Run("should say so when the editor's tab is unknown and no editor answers", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok" })
+		h.mu.Lock()
+		h.noEditor = true
+		h.mu.Unlock()
+		if result := h.call(73, toolFocusEditor, map[string]any{}); !result.IsError || !strings.Contains(result.Content[0].Text, "tell the user to switch") {
+			t.Fatalf("result = %+v", result)
+		}
+	})
+}
+
 func TestRecallUser(t *testing.T) {
 	t.Run("should list recall_user only when running in Rex", func(t *testing.T) {
 		for _, inRex := range []bool{true, false} {
@@ -133,6 +196,32 @@ func TestRecallUser(t *testing.T) {
 		}
 		if len(calls) != 3 || calls[1][len(calls[1])-1] != "block:agent" {
 			t.Fatalf("the agent's own block is focused: %#v", calls)
+		}
+	})
+
+	t.Run("should name the editor's tab and the session still open when the user comes back", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(request string) string {
+			if strings.HasPrefix(request, "recall") {
+				return extmsg.WithRexEditorTab("ok "+extmsg.PhraseRecallJumped+" to your Rex tab", "block:editor")
+			}
+			if strings.HasPrefix(request, "end") {
+				return "ok edit session s1 ended — " + extmsg.PhraseUserReviewing + " 1 staged file"
+			}
+			return "ok staged a.go"
+		})
+		h.call(60, toolWrite, map[string]any{"path": "a.go", "content": "a"})
+		h.nextRequest()
+		h.call(61, toolEnd, map[string]any{})
+		ended, _ := extmsg.Parse(h.nextRequest())
+		result := h.call(62, toolRecallUser, map[string]any{"reason": "longer answer"})
+		text := result.Content[0].Text
+		for _, want := range []string{"editor tab: block:editor", toolFocusEditor, "edit session " + ended.Session + " stays open", toolWait + " again", "Do not end, discard or stop waiting"} {
+			if !strings.Contains(text, want) {
+				t.Fatalf("the reply says %q:\n%s", want, text)
+			}
+		}
+		if strings.Contains(text, "rex editor tab=") {
+			t.Fatalf("the wire marker is stripped:\n%s", text)
 		}
 	})
 

@@ -57,6 +57,9 @@ const (
 	// CommandRecall asks the editor to bring the user back to the agent's
 	// Rex tab, with the agent's reason as the note.
 	CommandRecall = "recall"
+	// CommandFocus asks for the editor's Rex tab, so the agent can take the
+	// user there.
+	CommandFocus = "focus"
 
 	// Reads through the editor, for any agent; an edit session is optional.
 	CommandRead   = "read"   // a file's latest content: staged by some session, else the disk
@@ -250,8 +253,8 @@ func Parse(text string) (Message, error) {
 	if message.WaitBudget > 0 && message.Command != CommandWait {
 		return Message{}, errors.New(WaitOption + " goes with wait only")
 	}
-	if message.RexAgent != nil && !slices.Contains([]string{CommandWrite, CommandReplace, CommandDelete, CommandOpen, CommandReview, CommandEnd, CommandRecall}, message.Command) {
-		return Message{}, errors.New(RexAgentOption + " goes with write, replace, delete, open, review, end or recall only")
+	if message.RexAgent != nil && !slices.Contains([]string{CommandWrite, CommandReplace, CommandDelete, CommandOpen, CommandReview, CommandEnd, CommandRecall, CommandFocus}, message.Command) {
+		return Message{}, errors.New(RexAgentOption + " goes with write, replace, delete, open, review, end, recall or focus only")
 	}
 	if message.BackToAgent && message.Command != CommandReply {
 		return Message{}, errors.New(BackToAgentOption + " goes with reply only")
@@ -407,6 +410,13 @@ func Parse(text string) (Message, error) {
 		case len(message.LineNote) > MaxCommentReplyBytes:
 			return Message{}, fmt.Errorf("reason is too long (max %d KiB) — keep it to one short line", MaxCommentReplyBytes>>10)
 		}
+	case CommandFocus:
+		switch {
+		case message.RexAgent == nil:
+			return Message{}, errors.New("focus needs " + RexAgentOption + " — the agent's Rex tab, to check it shares the editor's Rex server")
+		case message.SessionKind != SessionNone || len(message.Args) > 0 || len(message.Paths) > 0 || noteSeen:
+			return Message{}, errors.New("focus takes only " + RexAgentOption)
+		}
 	case CommandStatus, CommandDiscard:
 		if err := checkEditSessionCommand(message, noteSeen); err != nil {
 			return Message{}, err
@@ -415,7 +425,7 @@ func Parse(text string) (Message, error) {
 			return Message{}, errors.New(message.Command + " takes only the session option")
 		}
 	default:
-		return Message{}, fmt.Errorf("unknown command %q — use open, review, read, staged, reply, recall, end or wait (an edit session also takes write, replace, delete, show, status, discard, sandbox, check and report)", message.Command)
+		return Message{}, fmt.Errorf("unknown command %q — use open, review, read, staged, reply, recall, focus, end or wait (an edit session also takes write, replace, delete, show, status, discard, sandbox, check and report)", message.Command)
 	}
 	return message, nil
 }

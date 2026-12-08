@@ -83,6 +83,35 @@ func TestOutsideEditCommands(t *testing.T) {
 		}
 	})
 
+	t.Run("should parse focus with the agent's tab when it is built", func(t *testing.T) {
+		message, err := Parse(FocusEditorRequest(agent))
+		if err != nil || message.Command != CommandFocus || message.RexAgent == nil || message.RexAgent.Block != agent.Block {
+			t.Fatalf("focus carries the agent's tab: %+v %v", message, err)
+		}
+	})
+
+	t.Run("should refuse focus when it has no agent tab or names a path", func(t *testing.T) {
+		for _, text := range []string{"focus\n", WithRexAgent("focus\n/tmp/a\n", &agent), WithRexAgent("focus --edit-session=e1\n", &agent)} {
+			if _, err := Parse(text); err == nil {
+				t.Fatalf("%q is refused", text)
+			}
+		}
+	})
+
+	t.Run("should round-trip the editor tab without asking for a jump when it is added to a reply", func(t *testing.T) {
+		line := WithRexEditorTab("ok the user chose to stay", "block:editor")
+		block, stripped, found := RexEditorTabIn(line)
+		if !found || block != "block:editor" || stripped != "ok the user chose to stay" {
+			t.Fatalf("got %q %q %v", block, stripped, found)
+		}
+		if _, _, jump := RexFocusEditorIn(line); jump {
+			t.Fatal("the editor tab is no request to jump")
+		}
+		if got := WithRexEditorTab("ok", ""); got != "ok" {
+			t.Fatalf("an empty block leaves the reply as it is: %q", got)
+		}
+	})
+
 	t.Run("should keep the editor's outside confirm wait under the sender's timeout when both are set", func(t *testing.T) {
 		if OutsideConfirmWait >= OutsideEditTimeout {
 			t.Fatalf("the editor holds an outside edit %v, the sender waits %v", OutsideConfirmWait, OutsideEditTimeout)

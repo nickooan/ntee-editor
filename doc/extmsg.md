@@ -113,6 +113,8 @@ Wire helpers for optional Superlogical Rex terminal tab jumping (see [rexterm.md
 |---|---|---|
 | agent → editor, first-line option | `--rex-agent=block=<id>&server=<escaped>` | the agent's Rex tab; `ntee --mcp` adds it on its own to `write`, `replace`, `delete`, `end`, `open` and `review` when it runs in Rex; `recall` requires it |
 | agent → editor, command | `recall` + `--rex-agent=…`, reason after `---` | bring the user back to the agent's tab (`RecallRequest`); answered once the user jumped or stayed |
+| agent → editor, command | `focus` + `--rex-agent=…` | the editor's tab (`FocusEditorRequest`); answered with the focus-editor marker, so `ntee --mcp` jumps there |
+| editor → agent, reply suffix | ` · rex editor tab=<editor block>` | the editor's tab, with no jump asked (a recall's answer), so the agent can take the user back later (`WithRexEditorTab` / `RexEditorTabIn`) |
 | editor → agent, reply suffix | ` · rex focus editor=<editor block>` | the user should look at the editor now; `ntee --mcp` strips it and runs the jump |
 | agent → editor, first-line option | `--back-to-agent` | on `reply` only: add a clickable `↗ Back to agent` link to the answer |
 

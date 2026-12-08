@@ -15,7 +15,10 @@ type RexAgent struct {
 	Server string
 }
 
-const rexFocusEditorMarker = " · rex focus editor="
+const (
+	rexFocusEditorMarker = " · rex focus editor="
+	rexEditorTabMarker   = " · rex editor tab="
+)
 
 // EncodeRexAgent encodes agent as a single whitespace-free URL query value
 // suitable for RexAgentOption.
@@ -68,6 +71,29 @@ func RecallRequest(agent RexAgent, reason string) string {
 	return WithRexAgent(request, &agent)
 }
 
+// FocusEditorRequest asks the editor for its Rex tab, so the agent's
+// ntee --mcp can take the user there; the reply carries the focus-editor
+// marker.
+func FocusEditorRequest(agent RexAgent) string {
+	return WithRexAgent(CommandFocus+"\n", &agent)
+}
+
+// WithRexEditorTab appends the editor's Rex tab to a reply without asking
+// for a jump, so the agent can take the user back to the editor later. An
+// empty editorBlock leaves text unchanged.
+func WithRexEditorTab(text, editorBlock string) string {
+	if editorBlock == "" {
+		return text
+	}
+	return text + rexEditorTabMarker + editorBlock
+}
+
+// RexEditorTabIn finds the marker added by WithRexEditorTab and returns the
+// editor's block and the line without the marker.
+func RexEditorTabIn(line string) (editorBlock, stripped string, found bool) {
+	return cutBlockMarker(line, rexEditorTabMarker)
+}
+
 // WithBackToAgent adds BackToAgentOption to a reply request's first line.
 func WithBackToAgent(request string) string {
 	return withFirstLineOption(request, BackToAgentOption)
@@ -94,7 +120,14 @@ func WithRexFocusEditor(text, editorBlock string) string {
 // RexFocusEditorIn finds the marker added by WithRexFocusEditor and returns
 // the editor's block and the line without the marker.
 func RexFocusEditorIn(line string) (editorBlock, stripped string, found bool) {
-	before, rest, has := strings.Cut(line, rexFocusEditorMarker)
+	return cutBlockMarker(line, rexFocusEditorMarker)
+}
+
+// cutBlockMarker finds marker followed by a Rex block id (up to a space or
+// newline) and returns the block and the line without them; an invalid
+// block is no marker.
+func cutBlockMarker(line, marker string) (block, stripped string, found bool) {
+	before, rest, has := strings.Cut(line, marker)
 	if !has {
 		return "", line, false
 	}

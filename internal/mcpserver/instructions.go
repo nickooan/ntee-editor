@@ -55,7 +55,9 @@ const rexInstructions = `
 
 Rex terminal (Superlogical Rex): you run in a Rex tab, and tab jumps are automatic — ntee --mcp tells the editor your tab, jumps the user to the editor's tab when something is ready for them, and the editor jumps them back to your tab when they finish. Pass no Rex ids.
 - comment_reply: when an answer needs more than the small box, write a short pointer, pass back_to_agent: true (the editor adds a clickable "↗ Back to agent" link that jumps the user to your tab), and continue in your terminal.
-- recall_user: brings the user from the editor back to your tab, with a one-line reason they see first (the editor counts down, and they may choose to stay). Call it when you need the user in your terminal and they are in the editor — above all after they rejected a file outside the project that your task cannot go on without: call recall_user, then explain in your terminal what was rejected and why you need it. Do not call it for routine progress.`
+- recall_user: brings the user from the editor back to your tab, with a one-line reason they see first (the editor counts down, and they may choose to stay). Call it when you need the user in your terminal and they are in the editor — above all after they rejected a file outside the project that your task cannot go on without, or a comment needs a longer answer: call recall_user, then explain in your terminal. Do not call it for routine progress.
+- A recall is a detour, not an end: it closes no edit session, review or walkthrough. Do not end, discard or stop waiting because of it. Its reply names what is still open; once you have explained, call edit_wait or walkthrough_wait again, so you hear the user's next comment or decision.
+- focus_editor: takes the user straight to the editor's tab — when they ask to go back to the editor, or after your explanation when they should carry on reviewing there; then wait again. Replies that jump name the editor's tab.`
 
 func instructionsFor(rexEnabled bool) string {
 	if !rexEnabled {

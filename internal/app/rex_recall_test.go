@@ -77,6 +77,32 @@ func TestRexRecall(t *testing.T) {
 		}
 	})
 
+	t.Run("should name the editor's tab when it answers a recall", func(t *testing.T) {
+		m, _, _, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		reply := make(chan string, 1)
+		m, _ = deliver(m, recallMessage("", reply))
+		runes(m, "n")
+		block, _, found := extmsg.RexEditorTabIn(<-reply)
+		if !found || block != "block:editor" {
+			t.Fatalf("the reply names the editor's tab: %q %v", block, found)
+		}
+	})
+
+	t.Run("should answer focus with the editor's tab when both run in Rex", func(t *testing.T) {
+		_, _, receiver, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, testRexEnv())
+		reply := receiver.Handle(extmsg.FocusEditorRequest(*testRexAgent()))
+		if block, _, found := extmsg.RexFocusEditorIn(reply); !found || block != "block:editor" || !strings.HasPrefix(reply, "ok ") {
+			t.Fatalf("the reply asks ntee --mcp to jump to the editor: %q", reply)
+		}
+	})
+
+	t.Run("should refuse focus when the editor runs outside Rex", func(t *testing.T) {
+		_, _, receiver, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, rexterm.Environment{})
+		if reply := receiver.Handle(extmsg.FocusEditorRequest(*testRexAgent())); !extmsg.IsErrorReply(reply) {
+			t.Fatalf("reply = %q", reply)
+		}
+	})
+
 	t.Run("should refuse the recall when the editor runs outside Rex", func(t *testing.T) {
 		m, _, _, _, _ := rexAgentEditsSetup(t, store.AgentEditPolicyReview, rexterm.Environment{})
 		reply := make(chan string, 1)

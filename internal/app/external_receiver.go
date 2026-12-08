@@ -194,6 +194,9 @@ func (r *ExternalReceiver) Handle(text string) string {
 			return r.handleAgentEdit(message, settings)
 		}
 	}
+	if message.Command == extmsg.CommandFocus {
+		return r.handleFocusEditor(message)
+	}
 	paths := make([]string, len(message.Paths))
 	for i, raw := range message.Paths {
 		rel, err := r.resolvePath(raw, message.Command == extmsg.CommandOpen)

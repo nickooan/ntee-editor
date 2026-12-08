@@ -114,6 +114,10 @@ type editTools struct {
 	walkthrough      string
 	walkthroughCount int
 	lastWalkthrough  string
+	// editorBlock is the editor's Rex tab as its last reply named it (a jump
+	// to it, or a recall's answer): focus_editor's way back when the editor
+	// cannot be asked.
+	editorBlock string
 }
 
 func newEditTools(config Config) *editTools {
@@ -291,6 +295,8 @@ func (tools *editTools) call(ctx context.Context, name string, raw json.RawMessa
 	switch {
 	case name == toolRecallUser:
 		return tools.callRecallUser(ctx, arguments)
+	case name == toolFocusEditor:
+		return tools.callFocusEditor(ctx)
 	case isShowTool(name):
 		result = tools.callShow(ctx, name, arguments)
 	default:
@@ -535,11 +541,24 @@ func (tools *editTools) jumpToEditorWhenAsked(ctx context.Context, text string) 
 	if !tools.config.RexEnv.Detected {
 		return stripped
 	}
+	tools.rememberEditorBlock(editorBlock)
 	editor := rexterm.Location{Server: tools.config.RexEnv.Location.Server, Block: editorBlock}
 	if err := tools.config.RexEnv.Focus(ctx, editor); err != nil {
-		return stripped + "\ncould not jump the user to the editor's Rex tab: " + err.Error() + " — tell the user to switch to it"
+		return stripped + "\ncould not jump the user to the editor's Rex tab (" + editorBlock + "): " + err.Error() + " — tell the user to switch to it"
 	}
-	return stripped + "\njumped the user to the editor's Rex tab"
+	return stripped + "\njumped the user to the editor's Rex tab (" + editorBlock + ")"
+}
+
+func (tools *editTools) rememberEditorBlock(block string) {
+	tools.mu.Lock()
+	tools.editorBlock = block
+	tools.mu.Unlock()
+}
+
+func (tools *editTools) rememberedEditorBlock() string {
+	tools.mu.Lock()
+	defer tools.mu.Unlock()
+	return tools.editorBlock
 }
 
 func knownTool(name string, rexEnabled bool) bool {

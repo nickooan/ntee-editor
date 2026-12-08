@@ -167,6 +167,12 @@ func (tools *editTools) focusOwnTab(ctx context.Context, why string) toolResult 
 	return textResult(why+"; "+extmsg.PhraseRecallJumped+" to your Rex tab directly — explain in your terminal what you need"+tools.editorTabText()+tools.stillOpenText(), false)
 }
 
+// watchInEditorHint follows the edit that starts a new session under Rex:
+// an agent working without asking (auto mode) takes the user to the editor
+// to watch the live review, instead of leaving them watching its terminal.
+const watchInEditorHint = "A new edit session started. If you work without asking the user before each step (auto mode, or edits accepted automatically), call " +
+	toolFocusEditor + " now so they watch your edits live in the editor's review; carry on editing. If the user approves your steps here, leave them in your terminal."
+
 // userBackText is a wait answered because the user clicked the review's
 // Back-to-agent link: they are in this agent's terminal now, and what they
 // left stays open.

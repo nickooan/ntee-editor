@@ -66,6 +66,38 @@ func TestOutsideEditTools(t *testing.T) {
 	})
 }
 
+func TestWatchInEditorHint(t *testing.T) {
+	startedReply := func(string) string {
+		return "ok staged a.go (+1 −0) · edit 1 · 1 file staged · edit session s1 " + extmsg.PhraseSessionStarted + "; send end when every edit is staged"
+	}
+
+	t.Run("should tell an auto-mode agent to take the user to the editor when an edit starts a session in Rex", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), startedReply)
+		result := h.call(90, toolWrite, map[string]any{"path": "a.go", "content": "a"})
+		if text := result.Content[0].Text; result.IsError || !strings.Contains(text, "auto mode") || !strings.Contains(text, "call "+toolFocusEditor+" now") {
+			t.Fatalf("result = %+v", result)
+		}
+		_, instructions := listToolsAndInstructions(t, h)
+		if !strings.Contains(instructions, "Starting a new edit session in auto mode") {
+			t.Fatal("the instructions teach it too")
+		}
+	})
+
+	t.Run("should not mention focus_editor when the agent runs outside Rex", func(t *testing.T) {
+		h := newRexHarness(t, rexterm.Environment{}, startedReply)
+		if text := h.call(91, toolWrite, map[string]any{"path": "a.go", "content": "a"}).Content[0].Text; strings.Contains(text, toolFocusEditor) {
+			t.Fatalf("no Rex hint outside Rex: %s", text)
+		}
+	})
+
+	t.Run("should not repeat the hint when a later edit adds to the session", func(t *testing.T) {
+		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string { return "ok replaced a.go L1 · edit 2 · 1 file staged" })
+		if text := h.call(92, toolReplace, map[string]any{"path": "a.go", "old_text": "a", "new_text": "b"}).Content[0].Text; strings.Contains(text, "auto mode") {
+			t.Fatalf("only the session's first edit carries it: %s", text)
+		}
+	})
+}
+
 func TestUserBackFromEditor(t *testing.T) {
 	t.Run("should tell the agent the user is back and the session stays open when edit_wait hears it", func(t *testing.T) {
 		h := newRexHarness(t, agentRexEnvironment(nil), func(string) string {

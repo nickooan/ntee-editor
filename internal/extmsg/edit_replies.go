@@ -62,6 +62,8 @@ const (
 	// the agent's first edit for them sends it back to editing.
 	PhraseStillUsers = "is still the user's to decide"
 	PhraseSetAside   = "aside for later"
+	// PhraseSessionStarted: this edit started a new edit session.
+	PhraseSessionStarted = "started — the files stay untouched until it is applied"
 )
 
 const (

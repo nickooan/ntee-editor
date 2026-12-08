@@ -364,7 +364,7 @@ func agentEditReplyText(command string, result staging.EditResult, session strin
 		text += " — the user reviews it once every agent in it sends end"
 	}
 	if result.SessionStart {
-		text += " · edit session " + session + " started — the files stay untouched until it is applied; send end when every edit is staged"
+		text += " · edit session " + session + " " + extmsg.PhraseSessionStarted + "; send end when every edit is staged"
 	}
 	return text
 }

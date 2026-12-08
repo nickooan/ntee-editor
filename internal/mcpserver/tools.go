@@ -452,6 +452,8 @@ func (tools *editTools) callEditor(ctx context.Context, name string, arguments t
 		return textResult("the user set edit session "+session+" aside for later — still staged, nothing written; carry on with other work, and call "+toolWait+" when you need their decision", false)
 	case name == toolWait && (strings.HasPrefix(line, "ok waiting") || strings.HasPrefix(line, "waiting")):
 		return textResult(stillWaitingText(session), false)
+	case changesFiles(name) && tools.config.RexEnv.Detected && strings.Contains(line, extmsg.PhraseSessionStarted):
+		return textResult(forTools(line)+"\n"+watchInEditorHint+"\nedit session: "+session, false)
 	}
 	return textResult(forTools(line)+"\nedit session: "+session, extmsg.IsErrorReply(line))
 }

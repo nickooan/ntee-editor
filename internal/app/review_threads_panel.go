@@ -290,10 +290,9 @@ func (m Model) threadConversationFooter(thread store.ReviewThread, width int) []
 // message under its author and time — scrolled from its end, over the chat
 // input the user keeps talking in.
 func (m Model) renderThreadConversation(thread store.ReviewThread, width, height int) string {
-	header := []string{
+	header := append([]string{
 		panelStrongStyle.Render(truncateRunes(thread.ID+" · "+shortPath(thread.Rel)+" "+threadLinesLabel(thread), width)),
-		m.threadStatusLine(thread, width),
-	}
+	}, m.threadStatusLines(thread, width)...)
 	footer := m.threadConversationFooter(thread, width)
 	_, canJump := m.activeReviewRexTarget()
 	body, _ := m.cachedConversationLines(thread, width, canJump)
@@ -338,7 +337,7 @@ func (m Model) handleThreadsPanelClick(x, y int) (Model, tea.Cmd, bool) {
 	}
 	thread := threads[input.Clamp(panel.index, 0, len(threads)-1)]
 	width := asideWidth - 4
-	const headerRows = 2
+	headerRows := 1 + len(m.threadStatusLines(thread, width))
 	footer := m.threadConversationFooter(thread, width)
 	body, linkRows := m.cachedConversationLines(thread, width, true)
 	visible := max(1, innerHeight-headerRows-len(footer))
@@ -505,18 +504,20 @@ func (m Model) threadStatusText(thread store.ReviewThread) string {
 	return threadStateLabel(thread)
 }
 
-// threadStatusLine is the conversation's status under its title: the
-// walking robot in the text color while the agent works, else dimmed text.
-func (m Model) threadStatusLine(thread store.ReviewThread, width int) string {
+// threadStatusLines are the conversation's status under its title: the
+// blinking robot in the text color while the agent works on the comment,
+// else dimmed text.
+func (m Model) threadStatusLines(thread store.ReviewThread, width int) []string {
 	if m.threadThinking(thread) {
-		return agentRobotPaneStyle.Render(truncateRunes(m.threadsRobot(), width))
+		return []string{agentRobotPaneStyle.Render(truncateRunes(m.threadsRobot(), width))}
 	}
-	return panelDimStyle.Render(truncateRunes(m.threadStatusText(thread), width))
+	return []string{panelDimStyle.Render(truncateRunes(m.threadStatusText(thread), width))}
 }
 
-// threadsRobot is the robot walking while the agent works on a comment.
+// threadsRobot is the robot blinking, still, while the agent works on a
+// comment — unlike the walking one of agents editing a session.
 func (m Model) threadsRobot() string {
-	return agentRobot(m.review.threadsFrame, true)
+	return agentThinkingRobot(m.review.threadsFrame)
 }
 
 // thinkingThread is the first thread the agent is working on; false for

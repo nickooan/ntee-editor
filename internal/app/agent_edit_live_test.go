@@ -75,7 +75,7 @@ func TestTheLiveReviewOpensOnlyForAFreeUserWhoReviewsFirst(t *testing.T) {
 func TestTheLiveReviewUnlocksWhereTheUserIsOnceAgentsFinish(t *testing.T) {
 	m, _, receiver, _, _ := agentEditsModel(t, store.AgentEditPolicyReview)
 	m = stageLive(t, m, receiver, "write --edit-session=e1\nmain.go\n---\nreplaced\n", true, store.AgentEditPolicyReview)
-	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, agentRobotGlyph) || strings.Contains(plain, "agents working") || !strings.Contains(plain, "editing · unnamed") || !strings.Contains(plain, "a x unlock when done") {
+	if plain := ansi.Strip(m.View().Content); !strings.Contains(plain, agentRobotHead) || strings.Contains(plain, "agents working") || !strings.Contains(plain, "editing · unnamed") || !strings.Contains(plain, "a x unlock when done") {
 		t.Fatalf("the floating panel says the agent works:\n%s", plain)
 	}
 	m, reply := endLive(t, m, receiver)

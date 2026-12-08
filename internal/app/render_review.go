@@ -222,10 +222,15 @@ func (m Model) agentEditDecisionPanel() (floatPanel, bool) {
 	}
 	working := func(activity string, agents []string) floatPanel {
 		who := ansi.Truncate(activity+" · "+staging.AgentNames(agents)+m.agentsIdleText(), 30, "…")
+		head, feet := agentRobotRows(m.agentEdits.frame, m.agentsWorkingRecently())
 		return floatPanel{
-			title:      " " + agentRobot(m.agentEdits.frame, m.agentsWorkingRecently()) + " ",
-			titleStyle: agentRobotChromeStyle,
-			rows:       []floatPanelRow{{label: who}, {label: "a x unlock when done"}, {key: "Esc", label: "back to " + strings.TrimPrefix(m.reviewLeaveTarget(), "the ")}},
+			title:      " " + activity + " ",
+			titleStyle: lineNoteSessionTitleStyle,
+			rows: []floatPanelRow{
+				{segments: []floatPanelSegment{{head, agentRobotChromeStyle}}},
+				{segments: []floatPanelSegment{{feet, agentRobotChromeStyle}}},
+				{label: who}, {label: "a x unlock when done"}, {key: "Esc", label: "back to " + strings.TrimPrefix(m.reviewLeaveTarget(), "the ")},
+			},
 		}
 	}
 	switch {
@@ -339,6 +344,16 @@ func (m Model) withReviewPanel(file reviewFile, body string, width, height int) 
 }
 
 // threadBoxTitle is a comment thread's box title with its state.
+// threadBoxTitleWidth is the widest title the thread's box can show: any
+// state's, or the blinking robot's while the agent works.
+func threadBoxTitleWidth(note reviewNote) int {
+	width := ansi.StringWidth(threadBoxTitle(note, "")) + ansi.StringWidth(agentRobotAwake) + 1
+	for _, state := range []string{"waiting for agent", "agent read it", "replied", "outdated", note.threadState} {
+		width = max(width, ansi.StringWidth(threadBoxTitle(note, state)))
+	}
+	return width
+}
+
 func threadBoxTitle(note reviewNote, state string) string {
 	if state == "" {
 		return " comment " + note.threadTitle + " · "

@@ -50,23 +50,52 @@ var (
 )
 
 const (
-	agentRobotGlyph = "[•_•]"
+	// agentRobotHead is the walking robot's head, its legs stepping under it
+	// (agentRobotFeet).
+	agentRobotHead = "[•]"
 	// agentRobotTrackWidth is the cells the robot walks across.
 	agentRobotTrackWidth = 10
 )
 
-// agentRobot is the robot at a frame of its walk: left to right, then back,
-// a cell a frame. A still robot (not working) stands at the track's left.
-func agentRobot(frame int, walking bool) string {
-	span := agentRobotTrackWidth - ansi.StringWidth(agentRobotGlyph)
-	position := 0
-	if walking && span > 0 {
-		position = frame % (2 * span)
-		if position > span {
-			position = 2*span - position
-		}
+var agentRobotFeet = [2]string{"╯ ╰", "╰ ╯"}
+
+// agentRobotStep is where the walking robot stands at a frame — left to
+// right, then back, a cell a frame — and which leg is forward. A still
+// robot (not working) stands at the track's left.
+func agentRobotStep(frame int, walking bool) (position, leg int) {
+	span := agentRobotTrackWidth - ansi.StringWidth(agentRobotHead)
+	if !walking || span <= 0 {
+		return 0, 0
 	}
-	return strings.Repeat(" ", position) + agentRobotGlyph + strings.Repeat(" ", span-position)
+	position = frame % (2 * span)
+	if position > span {
+		position = 2*span - position
+	}
+	return position, frame % 2
+}
+
+// The thinking robot stands still and blinks while the agent works on a
+// comment: eyes open, then shut for a frame every agentRobotBlinkEvery.
+const (
+	agentRobotAwake      = "[o_o]"
+	agentRobotBlinking   = "[-_-]"
+	agentRobotBlinkEvery = 8
+)
+
+// agentThinkingRobot is the blinking robot at a frame.
+func agentThinkingRobot(frame int) string {
+	if frame%agentRobotBlinkEvery == agentRobotBlinkEvery-1 {
+		return agentRobotBlinking
+	}
+	return agentRobotAwake
+}
+
+// agentRobotRows is the walking robot, head on top and its legs stepping
+// under it: the floating panel's, while agents edit a session.
+func agentRobotRows(frame int, walking bool) (head, feet string) {
+	position, leg := agentRobotStep(frame, walking)
+	left, right := strings.Repeat(" ", position), strings.Repeat(" ", agentRobotTrackWidth-ansi.StringWidth(agentRobotHead)-position)
+	return left + agentRobotHead + right, left + agentRobotFeet[leg] + right
 }
 
 // noteBoxLabels are what a note box says on its borders: the title (in

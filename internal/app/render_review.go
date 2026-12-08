@@ -491,7 +491,7 @@ func (m Model) renderReviewStatus() string {
 		}
 	}
 	noteHint := ""
-	if file, ok := m.selectedReviewFile(); ok && len(file.notes) > 1 {
+	if m.reviewHasSeveralNotes() {
 		noteHint = "[/] note · "
 	}
 	repoHint := ""

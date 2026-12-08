@@ -272,6 +272,51 @@ func TestReviewSessionQuitAsksThenTellsTheAgent(t *testing.T) {
 	}
 }
 
+func TestReviewNoteStepping(t *testing.T) {
+	selectedRel := func(m Model) string {
+		file, _ := m.selectedReviewFile()
+		return file.workspaceRel
+	}
+
+	t.Run("should go on to the next file's note when the selected file has only one", func(t *testing.T) {
+		m, _, _ := startedReviewSession(t)
+		m, _ = sendReviewFile(t, m, "r1", "apps/web/new.go#L1", "second stop")
+		m, _ = m.selectReviewPath("apps/web/main.go")
+		m = keySettled(m, typeRune(']'))
+		if selectedRel(m) != "apps/web/new.go" {
+			t.Fatalf("] lands on the next file with a note: %q", selectedRel(m))
+		}
+		if note, ok := m.review.files[m.review.selection.index].activeReviewNote(); !ok || note.line != 1 {
+			t.Fatalf("on its note: %+v %v", note, ok)
+		}
+		m = keySettled(m, typeRune('['))
+		if selectedRel(m) != "apps/web/main.go" {
+			t.Fatalf("[ goes back to the previous file's note: %q", selectedRel(m))
+		}
+	})
+
+	t.Run("should skip files without notes when stepping", func(t *testing.T) {
+		m, _, _ := startedReviewSession(t)
+		m, _ = sendReviewFile(t, m, "r1", "libs/core/lib.go", "third stop")
+		m, _ = m.selectReviewPath("apps/web/main.go")
+		for range 2 {
+			m = keySettled(m, typeRune(']'))
+			if rel := selectedRel(m); rel == "apps/web/new.go" {
+				t.Fatalf("new.go has no note and is skipped")
+			}
+		}
+	})
+
+	t.Run("should stay on the file when it holds the review's only note", func(t *testing.T) {
+		m, _, _ := startedReviewSession(t)
+		m, _ = m.selectReviewPath("apps/web/main.go")
+		m = keySettled(m, typeRune(']'))
+		if selectedRel(m) != "apps/web/main.go" || m.reviewHasSeveralNotes() {
+			t.Fatalf("nowhere else to go: %q", selectedRel(m))
+		}
+	})
+}
+
 func TestReviewSessionTakesStepsAfterEnd(t *testing.T) {
 	t.Run("should add the file to the same open review when it arrives after end", func(t *testing.T) {
 		m, _, history := startedReviewSession(t)

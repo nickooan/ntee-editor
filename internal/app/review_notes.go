@@ -4,6 +4,8 @@ import (
 	"cmp"
 	"hash/fnv"
 	"slices"
+
+	tea "charm.land/bubbletea/v2"
 )
 
 // reviewNote is one of the agent's notes on a review file, keyed by the line
@@ -163,22 +165,77 @@ func reviewContentHash(data []byte) uint64 {
 	return max(hash.Sum64(), 1) // 0 means "no content"
 }
 
-// stepReviewNote makes the next (delta 1) or previous (-1) note of the
-// selected file active, wrapping around, and puts the cursor on its line.
-func (m Model) stepReviewNote(delta int) Model {
+// stepReviewNote makes the next (delta 1) or previous (-1) note active and
+// puts the cursor on its line: within the selected file first, then on to
+// the next (or previous) file with notes in the list — so a walkthrough,
+// one note per file, is walked note by note. With no other file to go to,
+// it wraps around the selected file's notes.
+func (m Model) stepReviewNote(delta int) (Model, tea.Cmd) {
 	file, ok := m.selectedReviewFile()
+	current := min(m.review.selection.index, len(m.review.files)-1)
+	if ok && len(file.notes) > 0 {
+		if next := min(file.activeNote, len(file.notes)-1) + delta; next >= 0 && next < len(file.notes) {
+			return m.landOnReviewNote(current, next), nil
+		}
+	}
+	if index, found := m.reviewFileWithNotes(current, delta); found {
+		note := 0
+		if delta < 0 {
+			note = len(m.review.files[index].notes) - 1
+		}
+		m = m.withActiveReviewNote(index, note)
+		return m.selectReviewFile(index)
+	}
 	if !ok || len(file.notes) == 0 {
-		return m
+		return m, nil
 	}
 	count := len(file.notes)
-	file.activeNote = (min(file.activeNote, count-1) + delta%count + count) % count
-	file.revealOutdated = true // stepping to an outdated thread opens it
+	return m.landOnReviewNote(current, (min(file.activeNote, count-1)+delta%count+count)%count), nil
+}
+
+// reviewHasSeveralNotes reports whether [ and ] have somewhere to go: two
+// notes or more across the review's files. It stops counting at two.
+func (m Model) reviewHasSeveralNotes() bool {
+	notes := 0
+	for _, file := range m.review.files {
+		if notes += len(file.notes); notes > 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// reviewFileWithNotes is the nearest other file with notes from current in
+// direction delta, wrapping around the list.
+func (m Model) reviewFileWithNotes(current, delta int) (int, bool) {
+	count := len(m.review.files)
+	for step := 1; step < count; step++ {
+		index := ((current+step*delta)%count + count) % count
+		if len(m.review.files[index].notes) > 0 {
+			return index, true
+		}
+	}
+	return 0, false
+}
+
+// withActiveReviewNote makes note the active one of the file at index;
+// stepping onto an outdated thread opens it.
+func (m Model) withActiveReviewNote(index, note int) Model {
 	files := slices.Clone(m.review.files)
-	files[min(m.review.selection.index, len(files)-1)] = file
+	files[index].activeNote = note
+	files[index].revealOutdated = true
 	m.review.files = files
+	return m
+}
+
+// landOnReviewNote makes the selected file's note active and puts the
+// cursor on its line once the file has rows.
+func (m Model) landOnReviewNote(index, note int) Model {
+	m = m.withActiveReviewNote(index, note)
+	file := m.review.files[index]
 	if file.loaded() && len(file.document.rows) > 0 {
-		note, _ := file.activeReviewNote()
-		m.review.position = rowCursor{}.anchoredAt(file.noteRow(note), m.reviewSpanFor(file))
+		active, _ := file.activeReviewNote()
+		m.review.position = rowCursor{}.anchoredAt(file.noteRow(active), m.reviewSpanFor(file))
 	}
 	return m
 }

@@ -84,10 +84,23 @@ func TestAWalkthroughIsOneLiveReviewSession(t *testing.T) {
 		t.Fatalf("wait waits on the ended walkthrough with its budget: %q", got)
 	}
 
-	h.setReply(func(string) string { return "ok file 1 queued" })
+	h.setReply(func(string) string {
+		return "ok file 3 added to the review · session " + walkthrough + " takes more steps again"
+	})
 	h.call(5, toolWalkthrough, map[string]any{"path": "c.go", "line": 1})
+	if got := h.nextRequest(); !strings.Contains(got, option) {
+		t.Fatalf("after end, while the user has it open, the next stop joins the same walkthrough: %q", got)
+	}
+
+	h.setReply(func(string) string {
+		return "ok finished — session " + walkthrough + " was finished — the user reviewed all 3 files"
+	})
+	h.call(6, toolWalkthroughWait, map[string]any{"timeout_seconds": 30})
+	h.nextRequest()
+	h.setReply(func(string) string { return "ok file 1 queued" })
+	h.call(7, toolWalkthrough, map[string]any{"path": "d.go", "line": 1})
 	if got := h.nextRequest(); !strings.Contains(got, extmsg.SessionReview.Option()+h.sessionTag+"walk-2") {
-		t.Fatalf("after end the next stop starts a new walkthrough: %q", got)
+		t.Fatalf("once the user finished it, the next stop starts a new walkthrough: %q", got)
 	}
 }
 

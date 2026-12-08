@@ -552,7 +552,7 @@ A session has one of two kinds, fixed by its first step (`externalSession.diff`)
 | `open`/`review`, an ended id / another id while one runs or waits to start | `ended … stop sending steps` / an error naming the running session and its `end` command |
 | `open`/`review`, the running session's id as another kind | an error naming the session's kind and flag |
 | `review` of a review session | `file N queued` before the start; afterwards the file joins the live review (`file N added …`, or `refreshed` for a resent file) |
-| `end` | `complete`: no more steps will come. Enter on the last step then finishes the session; if the user is already past it, the session finishes now. A review session stays open for the user and is saved to history now. |
+| `end` | `complete`: no more steps will come. Enter on the last step then finishes the session; if the user is already past it, the session finishes now. A review session stays open for the user and is saved to history now. A step that still arrives while the user has the session open joins it: `complete` and `saved` are cleared, the reply says it takes more steps again, and the next `end` writes the same history record again with the new step. |
 | `wait` | joins `waiters`, answered when the session is over: `finished …` (the user went through every step) or `ended …` (closed or declined) |
 
 - `externalSession` holds its `kind`, the queued `steps` (resolved `pendingExternal`s, each carrying `diffSession`), `current` (the step on screen; `len(steps)` = past the last, waiting for the agent), `started`, `complete`, and the `waiters`.

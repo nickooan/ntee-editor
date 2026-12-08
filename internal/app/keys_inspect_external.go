@@ -23,6 +23,7 @@ type externalPickerState struct {
 
 const (
 	externalRowAccept = iota
+	externalRowOutsideEdits
 	externalRowSessionStart
 	externalRowLimit
 	externalRowHistory
@@ -95,6 +96,12 @@ func (m Model) handleExternalPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd)
 		switch picker.index {
 		case externalRowAccept:
 			return m.setExternalEnabled(!m.external.settings.Enabled)
+		case externalRowOutsideEdits:
+			next := store.OutsideEditPolicyAllow
+			if m.external.settings.OutsideEditPolicy == store.OutsideEditPolicyAllow {
+				next = store.OutsideEditPolicyAsk
+			}
+			return m.setExternalOutsideEditPolicy(next)
 		case externalRowSessionStart:
 			return m.setExternalSessionAutoStart(!m.external.settings.SessionAutoStart)
 		case externalRowLimit:
@@ -168,6 +175,22 @@ func (m Model) setExternalSessionAutoStart(autoStart bool) (Model, tea.Cmd) {
 	return m, m.saveExternalSettingsCmd(settings, notice)
 }
 
+// setExternalOutsideEditPolicy is whether an agent's edit to a file outside
+// the project asks the user first or is written at once; both are logged.
+func (m Model) setExternalOutsideEditPolicy(policy string) (Model, tea.Cmd) {
+	if !m.external.settingsLoaded {
+		m.errText = "external settings are still loading"
+		return m, nil
+	}
+	settings := m.external.settings
+	settings.OutsideEditPolicy = policy
+	notice := "ext file edits ask you first"
+	if policy == store.OutsideEditPolicyAllow {
+		notice = "ext file edits are allowed — written at once and logged"
+	}
+	return m, m.saveExternalSettingsCmd(settings, notice)
+}
+
 func (m Model) setExternalHistoryLimit(limit int) (Model, tea.Cmd) {
 	if !m.external.settingsLoaded {
 		m.errText = "external settings are still loading"
@@ -179,10 +202,11 @@ func (m Model) setExternalHistoryLimit(limit int) (Model, tea.Cmd) {
 }
 
 // inspectExternalCommand handles the bar forms "ext on", "ext off",
-// "ext sessions ask|direct", "ext limit <n>", and "ext history".
+// "ext files ask|allow", "ext sessions ask|direct", "ext limit <n>", and
+// "ext history".
 func (m Model) inspectExternalCommand(args string) (tea.Model, tea.Cmd) {
 	fields := strings.Fields(args)
-	usage := fmt.Sprintf("usage: ext on|off · ext sessions ask|direct · ext limit <%d-%d> · ext history", store.MinExternalHistoryLimit, store.MaxExternalHistoryLimit)
+	usage := fmt.Sprintf("usage: ext on|off · ext files ask|allow · ext sessions ask|direct · ext limit <%d-%d> · ext history", store.MinExternalHistoryLimit, store.MaxExternalHistoryLimit)
 	m.inspectMenu = inspectMenuExternal
 	switch {
 	case len(fields) == 1 && fields[0] == "on":
@@ -191,6 +215,9 @@ func (m Model) inspectExternalCommand(args string) (tea.Model, tea.Cmd) {
 	case len(fields) == 1 && fields[0] == "off":
 		m.inspectInput, m.inspectCursor = "", 0
 		return m.setExternalEnabled(false)
+	case len(fields) == 2 && fields[0] == "files" && (fields[1] == store.OutsideEditPolicyAsk || fields[1] == store.OutsideEditPolicyAllow):
+		m.inspectInput, m.inspectCursor = "", 0
+		return m.setExternalOutsideEditPolicy(fields[1])
 	case len(fields) == 2 && fields[0] == "sessions" && (fields[1] == "ask" || fields[1] == "direct"):
 		m.inspectInput, m.inspectCursor = "", 0
 		return m.setExternalSessionAutoStart(fields[1] == "direct")

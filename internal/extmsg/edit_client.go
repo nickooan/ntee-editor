@@ -19,7 +19,7 @@ func EditRequest(command, session, agent, absolutePath, payload string) (string,
 	if session != "" {
 		request += " " + EditSessionOption + session
 	}
-	if agent != "" && slices.Contains([]string{CommandWrite, CommandReplace, CommandEnd, CommandStatus, CommandCheck}, command) {
+	if agent != "" && slices.Contains([]string{CommandWrite, CommandReplace, CommandDelete, CommandEnd, CommandStatus, CommandCheck}, command) {
 		request += " " + AgentOption + agent
 	}
 	request += "\n"

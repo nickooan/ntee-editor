@@ -15,6 +15,9 @@ import (
 // its review, then its status, stages, changes and follow-ups, and a table
 // of its agents. It lists no file names: the review has those.
 func (m Model) renderAgentEditDetail(detail agentEditDetailState, width, height int) string {
+	if detail.outsideLogOpen {
+		return m.renderOutsideLog(detail.outside, detail.outsideScroll, width, height, "edit session "+detail.session+" · files outside the project · ↑/↓ PgUp/PgDn scroll · Esc back")
+	}
 	record := detail.record
 	panel := infoPanel{
 		title:       "edit session " + record.Session,
@@ -66,6 +69,10 @@ func (m Model) renderAgentEditDetail(detail agentEditDetailState, width, height 
 	}
 	if git := agentEditGitPieces(record); len(git) > 0 {
 		panel.rows = append(panel.rows, panelRow{label: "git", pieces: git, stacked: true})
+	}
+	if len(detail.outside) > 0 {
+		panel.rows = append(panel.rows, panelRow{label: "ext file edits", pieces: []string{outsideActionsSummary(detail.outside) + panelDimStyle.Render("  ▸ L opens the log")}})
+		panel.legend = append(panel.legend, panelLegendEntry{"L", panelCommandStyle, "the session's edits to files outside the project"})
 	}
 	agents := record.WithAgents().Agents
 	section := panelSection{title: "agents", note: countText(len(agents), "agent") + " · who did what", keyHeader: "AGENT", valueHeader: "ACTIVITY"}

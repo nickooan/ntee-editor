@@ -32,6 +32,10 @@ type ExternalSettings struct {
 	// session, or staged edits to review) at once with a notice, instead of
 	// asking the user first.
 	SessionAutoStart bool `json:"sessionAutoStart"`
+	// OutsideEditPolicy is what happens when an agent edits a file outside
+	// the project: OutsideEditPolicyAsk asks the user first;
+	// OutsideEditPolicyAllow writes it at once. Both log the edit.
+	OutsideEditPolicy string `json:"outsideEditPolicy"`
 }
 
 const (
@@ -42,6 +46,9 @@ const (
 	AgentEditPolicyReview = "review"
 	AgentEditPolicyApply  = "apply"
 
+	OutsideEditPolicyAsk   = "ask"
+	OutsideEditPolicyAllow = "allow"
+
 	DefaultAgentEditKeep = 20
 	MinAgentEditKeep     = 1
 	MaxAgentEditKeep     = 100
@@ -50,11 +57,12 @@ const (
 // DefaultExternalSettings: off until the user turns it on; agent edits wait
 // for the user's review; an agent's session asks before it starts.
 var DefaultExternalSettings = ExternalSettings{
-	Enabled:          false,
-	HistoryLimit:     DefaultExternalHistoryLimit,
-	AgentEditPolicy:  AgentEditPolicyReview,
-	AgentEditKeep:    DefaultAgentEditKeep,
-	SessionAutoStart: false,
+	Enabled:           false,
+	HistoryLimit:      DefaultExternalHistoryLimit,
+	AgentEditPolicy:   AgentEditPolicyReview,
+	AgentEditKeep:     DefaultAgentEditKeep,
+	SessionAutoStart:  false,
+	OutsideEditPolicy: OutsideEditPolicyAsk,
 }
 
 func (settings ExternalSettings) withDefaults() ExternalSettings {
@@ -69,6 +77,9 @@ func (settings ExternalSettings) withDefaults() ExternalSettings {
 		settings.AgentEditKeep = DefaultAgentEditKeep
 	}
 	settings.AgentEditKeep = ClampAgentEditKeep(settings.AgentEditKeep)
+	if settings.OutsideEditPolicy != OutsideEditPolicyAllow {
+		settings.OutsideEditPolicy = OutsideEditPolicyAsk
+	}
 	return settings
 }
 

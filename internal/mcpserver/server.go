@@ -37,6 +37,12 @@ type Config struct {
 	// SandboxTimeout bounds a sandbox, which may copy whole repos; zero
 	// means 60s.
 	SandboxTimeout time.Duration
+	// OutsideEditTimeout bounds a write, replace or delete, which may wait
+	// for the user's OK on a file outside the project; zero means
+	// extmsg.OutsideEditTimeout.
+	OutsideEditTimeout time.Duration
+	// RecallTimeout bounds recall_user; zero means extmsg.RecallTimeout.
+	RecallTimeout time.Duration
 	// RexEnv is the Rex terminal environment inherited by the MCP process: the
 	// agent's tab sent to the editor, and what jumps the user to the editor.
 	RexEnv rexterm.Environment
@@ -103,6 +109,12 @@ func Serve(ctx context.Context, input io.Reader, output io.Writer, config Config
 	}
 	if config.EndTimeout == 0 {
 		config.EndTimeout = extmsg.EditEndTimeout
+	}
+	if config.OutsideEditTimeout == 0 {
+		config.OutsideEditTimeout = extmsg.OutsideEditTimeout
+	}
+	if config.RecallTimeout == 0 {
+		config.RecallTimeout = extmsg.RecallTimeout
 	}
 	if config.WorkingDir == "" {
 		workingDir, err := os.Getwd()
@@ -215,7 +227,7 @@ func (s *server) startCall(ctx context.Context, request rpcRequest) {
 		s.reply(request.ID, nil, &rpcError{Code: codeInvalidParams, Message: "tools/call needs a tool name"})
 		return
 	}
-	if !knownTool(params.Name) {
+	if !knownTool(params.Name, s.config.RexEnv.Detected) {
 		s.reply(request.ID, nil, &rpcError{Code: codeInvalidParams, Message: "unknown tool: " + params.Name})
 		return
 	}

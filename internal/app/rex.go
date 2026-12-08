@@ -2,6 +2,7 @@ package app
 
 import (
 	"context"
+	"maps"
 	"strconv"
 	"sync"
 	"time"
@@ -91,6 +92,10 @@ type rexJumpBack struct {
 	target      rexterm.Location
 	secondsLeft int
 	generation  int
+	// reason and reply belong to an agent's recall: why it asks the user
+	// back, and its waiting sender, told whether the user jumped or stayed.
+	reason string
+	reply  chan<- string
 }
 
 // WithRex configures Rex terminal integration for the editor model. When
@@ -206,10 +211,37 @@ func (m Model) startJumpBackCountdown(target rexterm.Location) (Model, tea.Cmd) 
 		m.notice = "not jumping back to the agent's Rex tab — another prompt is open"
 		return m, nil
 	}
+	return m.openJumpBackCountdown(rexJumpBack{target: target})
+}
+
+func (m Model) openJumpBackCountdown(countdown rexJumpBack) (Model, tea.Cmd) {
 	m.rexJumpGeneration++
-	m.rexJumpBack = &rexJumpBack{target: target, secondsLeft: rexJumpBackCountdownStart, generation: m.rexJumpGeneration}
-	m.choice = jumpBackToAgentChoice(rexJumpBackCountdownStart)
+	countdown.secondsLeft, countdown.generation = rexJumpBackCountdownStart, m.rexJumpGeneration
+	m.rexJumpBack = &countdown
+	m.choice = jumpBackToAgentChoice(countdown.secondsLeft, countdown.reason)
 	return m, m.jumpBackCountdownTick(m.rexJumpGeneration)
+}
+
+// handleRecallMessage is an agent asking the user back to its Rex tab: the
+// jump-back countdown opens with the agent's reason, and the agent hears
+// whether the user jumped or stayed. A user busy with another prompt is told
+// instead of being pulled away.
+func (m Model) handleRecallMessage(msg externalMessageMsg) (Model, tea.Cmd) {
+	target, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexAgent)
+	if !ok {
+		sendExternalReply(msg.reply, extmsg.ErrorReply("the editor cannot reach your Rex tab — it runs outside Rex or on another Rex server"))
+		return m, nil
+	}
+	reason := msg.record.LineNote
+	if m.choice.open() || m.quitConfirm.open() {
+		m.notice = "the agent asks you back to its Rex tab"
+		if reason != "" {
+			m.notice += ": " + reason
+		}
+		sendExternalReply(msg.reply, extmsg.WithRexEditorTab(extmsg.PhraseRecallBusy+" — another prompt is open; the user was told you asked them back", m.rexEnv.Location.Block))
+		return m, nil
+	}
+	return m.openJumpBackCountdown(rexJumpBack{target: target, reason: reason, reply: msg.reply})
 }
 
 func (m Model) jumpBackCountdownTick(generation int) tea.Cmd {
@@ -218,13 +250,16 @@ func (m Model) jumpBackCountdownTick(generation int) tea.Cmd {
 	})
 }
 
-func jumpBackToAgentChoice(secondsLeft int) choiceOverlay {
+func jumpBackToAgentChoice(secondsLeft int, reason string) choiceOverlay {
+	var body []overlayLine
+	if reason != "" {
+		body = append(body, overlayLine{text: "the agent: " + reason, style: overlayLineStrong})
+	}
+	body = append(body, overlayLine{text: "enter jumps now · esc stays in the editor", style: overlayLineDim})
 	return choiceOverlay{
-		kind:  choiceJumpBackToAgent,
-		title: "Jumping back to the agent's Rex tab in " + strconv.Itoa(secondsLeft) + "…",
-		body: []overlayLine{
-			{text: "enter jumps now · esc stays in the editor", style: overlayLineDim},
-		},
+		kind:    choiceJumpBackToAgent,
+		title:   "Jumping back to the agent's Rex tab in " + strconv.Itoa(secondsLeft) + "…",
+		body:    body,
 		choices: []string{"Jump now", "Stay"},
 	}
 }
@@ -243,7 +278,7 @@ func (m Model) handleJumpBackCountdown(msg rexJumpCountdownMsg) (Model, tea.Cmd)
 	next.secondsLeft--
 	m.rexJumpBack = &next
 	selected := m.choice.selected
-	m.choice = jumpBackToAgentChoice(next.secondsLeft)
+	m.choice = jumpBackToAgentChoice(next.secondsLeft, next.reason)
 	m.choice.selected = selected
 	return m, m.jumpBackCountdownTick(next.generation)
 }
@@ -261,7 +296,137 @@ func (m Model) finishJumpBack(jump bool) (Model, tea.Cmd) {
 	}
 	if !jump {
 		m.notice = "stayed in the editor"
+		sendRecallReply(countdown.reply, extmsg.WithRexEditorTab(extmsg.PhraseRecallStayed+" in the editor — carry on in your terminal and tell them there what you need", m.rexEnv.Location.Block))
 		return m, nil
 	}
+	sendRecallReply(countdown.reply, extmsg.WithRexEditorTab(extmsg.PhraseRecallJumped+" to your Rex tab", m.rexEnv.Location.Block))
 	return m, m.jumpToRexTargetCmd(countdown.target)
+}
+
+// backToAgentFromReview is a click on the review's Back-to-agent link: the
+// user goes to the agent's tab, and the agent hears they are there.
+func (m Model) backToAgentFromReview(target rexterm.Location) (Model, tea.Cmd) {
+	jump := m.jumpToRexTargetCmd(target)
+	if source, ok := m.reviewThreadSource(); ok {
+		m = m.tellAgentUserBack(source)
+	}
+	return m, jump
+}
+
+// tellAgentUserBack answers the session's waiting agents that the user came
+// to their tab; with none waiting, the next wait hears it (rexUserBack). The
+// session goes on: coming back is no end.
+func (m Model) tellAgentUserBack(source threadSource) Model {
+	reply := userBackReply(source)
+	switch {
+	case source.kind == extmsg.SessionEdit && len(m.agentEdits.waiters[source.session]) > 0:
+		return m.answerAgentEditWaiters(source.session, reply)
+	case source.kind == extmsg.SessionReview && m.session.id == source.session && len(m.session.waiters) > 0:
+		for _, waiter := range m.session.waiters {
+			select {
+			case waiter <- reply:
+			default:
+			}
+		}
+		m.session.waiters = nil
+		return m
+	}
+	pending := maps.Clone(m.rexUserBack)
+	if pending == nil {
+		pending = map[string]bool{}
+	}
+	pending[source.session] = true
+	m.rexUserBack = pending
+	return m
+}
+
+// takeUserBack reports, once, that the user came back to the agent's tab
+// while nothing of the session's waited.
+func (m Model) takeUserBack(session string) (Model, bool) {
+	if !m.rexUserBack[session] {
+		return m, false
+	}
+	pending := maps.Clone(m.rexUserBack)
+	delete(pending, session)
+	m.rexUserBack = pending
+	return m, true
+}
+
+func userBackReply(source threadSource) string {
+	what := "review session "
+	if source.kind == extmsg.SessionEdit {
+		what = "edit session "
+	}
+	return extmsg.PhraseUserBack + " from the editor's review of " + what + source.session +
+		" — it stays open: talk with them in your terminal, then wait again; run: ntee --msg " + source.kind.MsgFlag() + " " + source.session + " wait"
+}
+
+// handleFocusMessage is an agent taking the user back to the editor for a
+// session: only while that session is still open here. One the user already
+// applied, discarded or closed answers "ended …" without the focus marker,
+// so ntee --mcp keeps the user where they are.
+func (m Model) handleFocusMessage(msg externalMessageMsg) Model {
+	if _, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexAgent); !ok {
+		sendExternalReply(msg.reply, extmsg.ErrorReply("the editor cannot take the user to its Rex tab — it runs outside Rex or on another Rex server"))
+		return m
+	}
+	session := msg.record.Session
+	if ended, over := m.focusSessionEnded(msg.sessionKind, session); over {
+		sendExternalReply(msg.reply, ended)
+		return m
+	}
+	block := m.rexEnv.Location.Block
+	sendExternalReply(msg.reply, extmsg.WithRexFocusEditor("the editor's Rex tab is "+block+" · session "+session+" is still open", block))
+	return m
+}
+
+// focusSessionEnded is the "ended …" reply for a session the user is no
+// longer in, else over=false.
+func (m Model) focusSessionEnded(kind extmsg.SessionKind, session string) (reply string, over bool) {
+	if kind == extmsg.SessionEdit {
+		registry := m.agentEdits.registry
+		if registry == nil {
+			return extmsg.EndedReply("edit session " + session + " is not in this editor"), true
+		}
+		if _, pending := registry.Snapshot(session); pending {
+			return "", false
+		}
+		if record, finished := registry.Finished(session); finished {
+			return extmsg.EndedReply("edit session " + session + " already ended in the editor: " + record.Outcome), true
+		}
+		return extmsg.EndedReply("edit session " + session + " is not open in the editor"), true
+	}
+	if m.session.id == session {
+		return "", false
+	}
+	if ended, ok := m.endedSessionFor(session); ok {
+		return extmsg.EndedReply("session " + session + " already ended in the editor: " + ended.reason), true
+	}
+	return extmsg.EndedReply("session " + session + " is not open in the editor"), true
+}
+
+// handleFocusEditor answers an agent asking for the editor's Rex tab, on the
+// socket goroutine: the reply's focus-editor marker makes ntee --mcp take
+// the user there.
+func (r *ExternalReceiver) handleFocusEditor(message extmsg.Message) string {
+	if !r.rexEnv.Detected {
+		return extmsg.ErrorReply("the editor runs outside Rex — tell the user to switch to it")
+	}
+	if _, ok := resolveRexTargetFromWire(r.rexEnv, message.RexAgent); !ok {
+		return extmsg.ErrorReply("your Rex tab is on another Rex server than the editor's — tell the user to switch to it")
+	}
+	block := r.rexEnv.Location.Block
+	return extmsg.OkReply(extmsg.WithRexFocusEditor("the editor's Rex tab is "+block, block))
+}
+
+// sendRecallReply answers a recall's sender without blocking: one that
+// already gave up has nobody reading.
+func sendRecallReply(reply chan<- string, outcome string) {
+	if reply == nil {
+		return
+	}
+	select {
+	case reply <- outcome:
+	default:
+	}
 }

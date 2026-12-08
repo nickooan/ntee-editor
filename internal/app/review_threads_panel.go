@@ -36,9 +36,10 @@ const paneChatRows = 4
 // otherwise, so both open it.
 func isThreadsPanelKey(key string) bool { return key == "ctrl+h" || key == "backspace" }
 
-// threadsPanelWidth is the right pane's width, 0 while it is closed.
+// threadsPanelWidth is the right pane's width — the comments pane's, or
+// the ext file edits pane's in its place — 0 while both are closed.
 func (m Model) threadsPanelWidth() int {
-	if m.mode != modeReview || !m.review.threadsPanel.open {
+	if m.mode != modeReview || !m.review.threadsPanel.open && !m.outsideEdits.panel.open {
 		return 0
 	}
 	return input.Clamp(m.width/3, 28, 56)
@@ -53,6 +54,7 @@ func (m Model) mainPaneWidth() int {
 // openThreadsPanel opens the comments pane on the thread of the active
 // note, else the first one.
 func (m Model) openThreadsPanel() Model {
+	m.outsideEdits.panel.open = false
 	panel := reviewThreadsPanel{open: true}
 	if file, ok := m.selectedReviewFile(); ok {
 		if note, ok := file.activeReviewNote(); ok && note.thread != "" {
@@ -130,6 +132,7 @@ func (m Model) openThreadConversation(id string) Model {
 		m = m.keepPaneDraft()
 	}
 	index := max(0, slices.IndexFunc(reviewThreadsOf(m), func(thread store.ReviewThread) bool { return thread.ID == id }))
+	m.outsideEdits.panel.open = false
 	m.review.threadsPanel = reviewThreadsPanel{open: true, index: index}
 	return m.openPaneChat(id)
 }
@@ -287,10 +290,9 @@ func (m Model) threadConversationFooter(thread store.ReviewThread, width int) []
 // message under its author and time — scrolled from its end, over the chat
 // input the user keeps talking in.
 func (m Model) renderThreadConversation(thread store.ReviewThread, width, height int) string {
-	header := []string{
+	header := append([]string{
 		panelStrongStyle.Render(truncateRunes(thread.ID+" · "+shortPath(thread.Rel)+" "+threadLinesLabel(thread), width)),
-		panelDimStyle.Render(truncateRunes(m.threadStatusText(thread), width)),
-	}
+	}, m.threadStatusLines(thread, width)...)
 	footer := m.threadConversationFooter(thread, width)
 	_, canJump := m.activeReviewRexTarget()
 	body, _ := m.cachedConversationLines(thread, width, canJump)
@@ -335,7 +337,7 @@ func (m Model) handleThreadsPanelClick(x, y int) (Model, tea.Cmd, bool) {
 	}
 	thread := threads[input.Clamp(panel.index, 0, len(threads)-1)]
 	width := asideWidth - 4
-	const headerRows = 2
+	headerRows := 1 + len(m.threadStatusLines(thread, width))
 	footer := m.threadConversationFooter(thread, width)
 	body, linkRows := m.cachedConversationLines(thread, width, true)
 	visible := max(1, innerHeight-headerRows-len(footer))
@@ -347,7 +349,8 @@ func (m Model) handleThreadsPanelClick(x, y int) (Model, tea.Cmd, bool) {
 		return m, nil, true
 	}
 	if linkRows[start+bodyRow] && asideCol >= 2 && asideCol < 2+ansi.StringWidth(backToAgentLinkLabel) {
-		return m, m.jumpToRexTargetCmd(target), true
+		next, jump := m.backToAgentFromReview(target)
+		return next, jump, true
 	}
 	return m, nil, true
 }
@@ -494,15 +497,27 @@ func (m Model) agentWaitingOn(source threadSource) bool {
 func (m Model) threadStatusText(thread store.ReviewThread) string {
 	switch {
 	case m.threadThinking(thread):
-		return m.threadsSpinner() + " agent thinking…"
+		return m.threadsRobot()
 	case thread.State == store.ThreadDelivered && !thread.Outdated:
 		return "agent read it"
 	}
 	return threadStateLabel(thread)
 }
 
-func (m Model) threadsSpinner() string {
-	return splashSpinner[m.review.threadsFrame%len(splashSpinner)]
+// threadStatusLines are the conversation's status under its title: the
+// blinking robot in the text color while the agent works on the comment,
+// else dimmed text.
+func (m Model) threadStatusLines(thread store.ReviewThread, width int) []string {
+	if m.threadThinking(thread) {
+		return []string{agentRobotPaneStyle.Render(truncateRunes(m.threadsRobot(), width))}
+	}
+	return []string{panelDimStyle.Render(truncateRunes(m.threadStatusText(thread), width))}
+}
+
+// threadsRobot is the robot blinking, still, while the agent works on a
+// comment — unlike the walking one of agents editing a session.
+func (m Model) threadsRobot() string {
+	return agentThinkingRobot(m.review.threadsFrame)
 }
 
 // thinkingThread is the first thread the agent is working on; false for

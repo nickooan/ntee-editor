@@ -172,6 +172,12 @@ func (r *ExternalReceiver) handleAgentEdit(message extmsg.Message, settings stor
 		return r.handleSandbox(message)
 	}
 
+	if outsidePath, line, outside := r.outsideProjectPath(message.Paths[0]); outside {
+		return r.handleOutsideEdit(message, settings, outsidePath, line)
+	}
+	if message.Command == extmsg.CommandDelete {
+		return extmsg.ErrorReply("delete only deletes files outside the project — a project file is not deleted through an edit session")
+	}
 	anchored, err := r.resolvePath(message.Paths[0], false)
 	if err != nil {
 		return extmsg.ErrorReply(err.Error())
@@ -358,7 +364,7 @@ func agentEditReplyText(command string, result staging.EditResult, session strin
 		text += " — the user reviews it once every agent in it sends end"
 	}
 	if result.SessionStart {
-		text += " · edit session " + session + " started — the files stay untouched until it is applied; send end when every edit is staged"
+		text += " · edit session " + session + " " + extmsg.PhraseSessionStarted + "; send end when every edit is staged"
 	}
 	return text
 }

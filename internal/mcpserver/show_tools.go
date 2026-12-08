@@ -67,8 +67,16 @@ func (tools *editTools) walkthroughFor(name string) (string, error) {
 	return "", fmt.Errorf("no walkthrough to wait on — send stops with %s and call %s first", toolWalkthrough, toolWalkthroughEnd)
 }
 
-// walkthroughOver lets the walkthrough go: the agent ended it, or the user
-// closed it, so the next step starts a new one.
+// walkthroughEnded notes the agent's end: wait now defaults to it, but it
+// stays the current walkthrough while the user has it open.
+func (tools *editTools) walkthroughEnded(walkthrough string) {
+	tools.mu.Lock()
+	defer tools.mu.Unlock()
+	tools.lastWalkthrough = walkthrough
+}
+
+// walkthroughOver lets the walkthrough go: the user finished or closed it,
+// so the next step starts a new one.
 func (tools *editTools) walkthroughOver(walkthrough string) {
 	tools.mu.Lock()
 	defer tools.mu.Unlock()
@@ -165,12 +173,16 @@ func (tools *editTools) callShow(ctx context.Context, name string, arguments too
 		tools.walkthroughOver(walkthrough)
 		return textResult(forShowTools(line)+" — the user closed the walkthrough: stop sending stops (a new "+toolWalkthrough+" starts a new walkthrough, only if they ask)"+walkthroughTag(walkthrough), false)
 	case name == toolWalkthroughEnd && !extmsg.IsErrorReply(line):
-		tools.walkthroughOver(walkthrough)
-		return textResult(forShowTools(line)+" — call "+toolWalkthroughWait+" to hear when the user is done, if you need to"+walkthroughTag(walkthrough), false)
+		// The user still has it open: a later stop joins it (the editor
+		// takes steps again), until they finish or close it.
+		tools.walkthroughEnded(walkthrough)
+		return textResult(forShowTools(line)+" — call "+toolWalkthroughWait+" to hear when the user is done, if you need to; while they have it open, a further "+toolWalkthrough+" still adds to this walkthrough (then call "+toolWalkthroughEnd+" again)"+walkthroughTag(walkthrough), false)
 	case name == toolWalkthroughWait && (strings.HasPrefix(line, "ok waiting") || strings.HasPrefix(line, "waiting")):
 		return textResult(walkthroughWaitingText(walkthrough), false)
 	case name == toolWalkthroughWait && strings.HasPrefix(line, "ok finished"):
 		tools.walkthroughOver(walkthrough)
+	case name == toolWalkthroughWait && strings.Contains(line, extmsg.PhraseUserBack):
+		return textResult(userBackText("walkthrough "+walkthrough, toolWalkthroughWait)+walkthroughTag(walkthrough), false)
 	case name == toolWalkthroughWait && extmsg.IsCommentsReply(line):
 		// A comment is no end: the walkthrough goes on.
 		return textResult(commentsText(line, toolWalkthroughWait)+walkthroughTag(walkthrough), false)

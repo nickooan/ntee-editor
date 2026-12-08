@@ -15,6 +15,33 @@ const (
 	EditEndTimeout     = 45 * time.Second // the editor may apply the files before answering
 	EditSandboxTimeout = 60 * time.Second // the editor may be copying whole repos
 	EditorEndWait      = 40 * time.Second
+
+	// OutsideConfirmWait is how long the editor holds an edit to a file
+	// outside the project while the user decides; OutsideEditTimeout, the
+	// sender's limit for write, replace and delete, stays above it.
+	OutsideConfirmWait = 5 * time.Minute
+	OutsideEditTimeout = OutsideConfirmWait + 15*time.Second
+	RecallTimeout      = 30 * time.Second
+	// EditorRecallWait is how long the editor holds a recall for the user's
+	// choice on the jump-back countdown, under RecallTimeout.
+	EditorRecallWait = 25 * time.Second
+)
+
+// Replies to an edit of a file outside the project, which the editor writes
+// at once instead of staging.
+const (
+	PhraseOutsideApplied  = "written outside the project"
+	PhraseOutsideRejected = "the user rejected"
+	PhraseOutsideNoAnswer = "no answer from the user"
+	// PhraseRecallJumped, PhraseRecallStayed, PhraseRecallBusy: how a
+	// recall ended.
+	PhraseRecallJumped = "jumped the user back"
+	PhraseRecallStayed = "the user chose to stay"
+	PhraseRecallBusy   = "the editor is busy"
+	// PhraseUserBack answers a wait when the user clicked the review's
+	// Back-to-agent link: they are in the agent's tab now, and the session
+	// stays open.
+	PhraseUserBack = "the user came back to your tab"
 )
 
 // Edit session replies are written for people — an agent on the command
@@ -35,6 +62,8 @@ const (
 	// the agent's first edit for them sends it back to editing.
 	PhraseStillUsers = "is still the user's to decide"
 	PhraseSetAside   = "aside for later"
+	// PhraseSessionStarted: this edit started a new edit session.
+	PhraseSessionStarted = "started — the files stay untouched until it is applied"
 )
 
 const (

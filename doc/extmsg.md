@@ -50,6 +50,8 @@ Consequences worth knowing:
 
 First-line tokens starting with `--` are options: `--session=<id>`, `--diff-session=<id>` or `--review-session=<id>` (`SessionOption`/`DiffSessionOption`/`ReviewSessionOption`, the id checked against `[A-Za-z0-9._-]{1,64}`) becomes `Message.Session`, and `Message.SessionKind` says which (`SessionNote`, `SessionDiff`, `SessionReview`; `SessionKind.Option` maps back, `sessionKindOf` reads a token); two at once, or anything else, is refused; the rest are the arguments (the base revision), which a `--session=` open refuses. `end` and `wait` need a session option (any kind — the id names the session) and take nothing else, but a `wait`'s `--wait=<duration>` budget (`Message.WaitBudget`, a positive Go duration).
 
+`delete` (`CommandDelete`) is an edit session command naming one path, with no payload: it deletes a file outside the project (the editor refuses a project file). It takes `--agent=` and `--rex-agent=` like a write. `recall` (`CommandRecall`) takes no session, arguments or paths: it needs `--rex-agent=` and carries an optional reason after `---` (at most `MaxCommentReplyBytes`). Paths outside the opened folder are not refused here either: the app decides what an absolute path outside the project may do.
+
 For `write` and `replace` (`carriesPayload`), the text after the first separator line is `Message.Payload` instead of a note, read from the raw request so it stays byte for byte; `HasPayload` tells an empty payload (an empty file) from none. `checkEditSessionCommand` holds what every edit session command shares (the option, no base, no note), and a replace's payload is decoded once here so a malformed one is refused before it reaches the editor.
 
 *Plus: `Message.Base` (the base revision, "" for HEAD), `OkReply`, `ErrorReply`, `IsErrorReply`, `EndedReply`, `IsEndedReply`, (the user's comments, a `wait`'s exit 6 for the CLI, are in comments.go), `oneLine` — the reply format; `BodyReply`, `BodyReplyWith`, `SplitBodyReply` (the size is the first word after `ok`), `BodyDetail` — a reply carrying content.*
@@ -88,9 +90,10 @@ Review comments: the user selects lines in a live review and writes to the sessi
 
 Edit session replies are written for people, but the MCP tools and the Claude Code hook act on a few of their parts. This file is the one home of those parts, so the editor writing a reply and a client reading it cannot drift apart.
 
-- The phrases a client branches on: `PhraseStillUsers` (comments on a session the user is deciding; the agent's first edit for them sends it back to editing), `PhraseUserReviewing`, `PhraseStartNewSession` (the session takes no more edits; staging's `ErrClosedForEdits` carries it, pinned by a test in app), `PhraseFinalising`, `PhraseBackToEditing` and `PhraseSetAside` (what a `wait` answered "waiting" for).
+- The phrases a client branches on: `PhraseStillUsers` (comments on a session the user is deciding; the agent's first edit for them sends it back to editing), `PhraseUserReviewing`, `PhraseStartNewSession` (the session takes no more edits; staging's `ErrClosedForEdits` carries it, pinned by a test in app), `PhraseFinalising`, `PhraseBackToEditing` and `PhraseSetAside` (what a `wait` answered "waiting" for), and `PhraseSessionStarted` (the edit that started a new session — `ntee --mcp` adds its auto-mode hint there).
 - Builders and their parsers: `WithVersion`/`VersionIn` (`· version <v>`), `ReadSourceDetail`/`StagedSessionIn` (where a read came from), `WithStale`/`StaleIn`, `WithAlsoEditing`/`AlsoEditingIn`, and `StagedReply`/`StagedReplySession` for the `staged` request.
-- The send timeouts shared by `ntee --msg` and the MCP tools: `EditRequestTimeout` (10 s), `EditEndTimeout` (45 s — the editor may apply the files first), `EditSandboxTimeout` (60 s), and `EditorEndWait` (40 s), how long the editor holds an end, kept under the sender's (a test pins it).
+- The send timeouts shared by `ntee --msg` and the MCP tools: `EditRequestTimeout` (10 s), `EditEndTimeout` (45 s — the editor may apply the files first), `EditSandboxTimeout` (60 s), and `EditorEndWait` (40 s), how long the editor holds an end, kept under the sender's (a test pins it). `OutsideConfirmWait` (5 min) is how long the editor holds a `write`, `replace` or `delete` of a file outside the project while the user decides, under the sender's `OutsideEditTimeout`; both clients send every write, replace and delete with that limit, since only the editor knows whether a path is outside (a project edit still answers at once). `EditorRecallWait` (25 s) holds a `recall` for the user's jump or stay, under `RecallTimeout` (30 s). Tests pin both orders.
+- The outside phrases: `PhraseOutsideApplied` ("written outside the project"), `PhraseOutsideRejected`, `PhraseOutsideNoAnswer`; and how a recall ended: `PhraseRecallJumped`, `PhraseRecallStayed`, `PhraseRecallBusy`. `PhraseUserBack` answers a session's `wait` when the user clicked the review's Back-to-agent link: they are in the agent's tab, and the session stays open.
 
 `SessionKind.MsgFlag` (extmsg.go) is the `ntee --msg` flag of a session kind, which both the CLI and the editor's replies name.
 
@@ -108,7 +111,10 @@ Wire helpers for optional Superlogical Rex terminal tab jumping (see [rexterm.md
 
 | Direction | Wire form | Meaning |
 |---|---|---|
-| agent → editor, first-line option | `--rex-agent=block=<id>&server=<escaped>` | the agent's Rex tab; `ntee --mcp` adds it on its own to `write`, `replace`, `end`, `open` and `review` when it runs in Rex |
+| agent → editor, first-line option | `--rex-agent=block=<id>&server=<escaped>` | the agent's Rex tab; `ntee --mcp` adds it on its own to `write`, `replace`, `delete`, `end`, `open` and `review` when it runs in Rex; `recall` requires it |
+| agent → editor, command | `recall` + `--rex-agent=…`, reason after `---` | bring the user back to the agent's tab (`RecallRequest`); answered once the user jumped or stayed |
+| agent → editor, command | `focus` + `--rex-agent=…`, optional `--edit-session=` / `--review-session=` | the editor's tab (`FocusEditorRequest`); answered with the focus-editor marker, so `ntee --mcp` jumps there — with a session, only while it is still open, else `ended …` |
+| editor → agent, reply suffix | ` · rex editor tab=<editor block>` | the editor's tab, with no jump asked (a recall's answer), so the agent can take the user back later (`WithRexEditorTab` / `RexEditorTabIn`) |
 | editor → agent, reply suffix | ` · rex focus editor=<editor block>` | the user should look at the editor now; `ntee --mcp` strips it and runs the jump |
 | agent → editor, first-line option | `--back-to-agent` | on `reply` only: add a clickable `↗ Back to agent` link to the answer |
 

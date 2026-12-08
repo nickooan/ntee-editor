@@ -92,15 +92,19 @@ func (m Model) handleSessionMessage(msg externalMessageMsg) (tea.Model, tea.Cmd)
 	}
 
 	if m.session.id == id {
+		reopened := ""
 		if m.session.complete {
-			sendExternalReply(msg.reply, extmsg.ErrorReply("session "+id+" already got end — start a new session for more steps"))
-			return m, nil
+			// The agent ended the session, but the user still has it open:
+			// more steps join it, and its record is written again when the
+			// agent ends it again.
+			m.session.complete, m.session.saved = false, false
+			reopened = " · session " + id + " takes more steps again — send end once its last step is in"
 		}
-		rexSuffix := ""
+		rexSuffix := reopened
 		if m.session.rexTarget == nil {
 			if target, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexAgent); ok {
 				m.session.rexTarget = &target
-				rexSuffix = m.rexFocusEditorSuffix(m.session.rexTarget)
+				rexSuffix += m.rexFocusEditorSuffix(m.session.rexTarget)
 			}
 		}
 		if m.session.kind == extmsg.SessionReview {
@@ -441,6 +445,10 @@ func (m Model) waitForSessionEnd(id string, reply chan<- string) (Model, tea.Cmd
 	if m.session.id == id {
 		if next, save, delivered := m.deliverReviewSessionComments(reply); delivered {
 			return next, save
+		}
+		if next, back := m.takeUserBack(id); back {
+			sendExternalReply(reply, userBackReply(threadSource{kind: m.session.kind, session: id}))
+			return next, nil
 		}
 		m.session.waiters = append(slices.Clip(m.session.waiters), reply)
 		return m, nil

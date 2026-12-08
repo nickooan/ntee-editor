@@ -20,12 +20,19 @@ type floatPanel struct {
 	// minimumWidth keeps the box from resizing when its rows change between
 	// states (0 = fit the rows).
 	minimumWidth int
+	// topTrack, when set, draws the top border after the title instead of
+	// plain line: given the cells left, it returns exactly that many, styled
+	// (the swimming robot).
+	topTrack func(length int) string
 }
 
 type floatPanelRow struct {
 	key, label string
 	segments   []floatPanelSegment
 	rule       bool
+	// link marks a clickable row (drawn with segments); floatPanelLinkRow
+	// finds it under a click.
+	link bool
 }
 
 // floatPanelSegment is a run of a styled row; its style sets its own
@@ -49,6 +56,7 @@ var (
 	floatPanelKeyStyle    lipgloss.Style
 	floatPanelLabelStyle  lipgloss.Style
 	floatPanelTextStyle   lipgloss.Style
+	floatPanelLinkStyle   lipgloss.Style
 )
 
 func rebuildFloatPanelStyles() {
@@ -57,6 +65,7 @@ func rebuildFloatPanelStyles() {
 	floatPanelKeyStyle = lipgloss.NewStyle().Foreground(colYellow).Bold(true).Background(colBgChrome)
 	floatPanelLabelStyle = lipgloss.NewStyle().Foreground(colFg).Background(colBgChrome)
 	floatPanelTextStyle = lipgloss.NewStyle().Foreground(colComment).Background(colBgChrome)
+	floatPanelLinkStyle = lipgloss.NewStyle().Foreground(colAqua).Underline(true).Background(colBgChrome)
 }
 
 const (
@@ -104,8 +113,12 @@ func (panel floatPanel) render() []string {
 	horizontal := width - 2
 	title := renderStyledRun(panel.titleStyle, panel.title)
 	lines := make([]string, 0, panel.height())
-	lines = append(lines, renderStyledRun(floatPanelBorderStyle, "╭─")+title+
-		renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", max(0, horizontal-1-ansiStringWidth(panel.title)))+"╮"))
+	rest := max(0, horizontal-1-ansiStringWidth(panel.title))
+	topRest := renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", rest)+"╮")
+	if panel.topTrack != nil {
+		topRest = panel.topTrack(rest) + renderStyledRun(floatPanelBorderStyle, "╮")
+	}
+	lines = append(lines, renderStyledRun(floatPanelBorderStyle, "╭─")+title+topRest)
 	side := renderStyledRun(floatPanelBorderStyle, "│")
 	padding := renderStyledRun(floatPanelLabelStyle, strings.Repeat(" ", floatPanelPaddingX))
 	blank := side + renderStyledRun(floatPanelLabelStyle, strings.Repeat(" ", horizontal)) + side
@@ -157,6 +170,19 @@ func floatPanelPlacement(paneWidth, paneHeight, cursorRow, panelWidth, panelHeig
 		return floatPanelEdgeMargin, left, true
 	}
 	return paneHeight - panelHeight - floatPanelEdgeMargin, left, true
+}
+
+// floatPanelLinkRow is the link row a click at (paneRow, paneColumn) —
+// pane cells, as top and left are — lands on, else ok=false.
+func floatPanelLinkRow(panel floatPanel, top, left, paneRow, paneColumn int) (row floatPanelRow, ok bool) {
+	if paneColumn < left || paneColumn >= left+panel.width() {
+		return floatPanelRow{}, false
+	}
+	index := paneRow - top - 1 - floatPanelPaddingY
+	if index < 0 || index >= len(panel.rows) || !panel.rows[index].link {
+		return floatPanelRow{}, false
+	}
+	return panel.rows[index], true
 }
 
 // spliceFloatPanel draws the panel's rows over rows (a pane's rendered

@@ -272,6 +272,73 @@ func TestReviewSessionQuitAsksThenTellsTheAgent(t *testing.T) {
 	}
 }
 
+func TestReviewNoteStepping(t *testing.T) {
+	selectedRel := func(m Model) string {
+		file, _ := m.selectedReviewFile()
+		return file.workspaceRel
+	}
+
+	t.Run("should go on to the next file's note when the selected file has only one", func(t *testing.T) {
+		m, _, _ := startedReviewSession(t)
+		m, _ = sendReviewFile(t, m, "r1", "apps/web/new.go#L1", "second stop")
+		m, _ = m.selectReviewPath("apps/web/main.go")
+		m = keySettled(m, typeRune(']'))
+		if selectedRel(m) != "apps/web/new.go" {
+			t.Fatalf("] lands on the next file with a note: %q", selectedRel(m))
+		}
+		if note, ok := m.review.files[m.review.selection.index].activeReviewNote(); !ok || note.line != 1 {
+			t.Fatalf("on its note: %+v %v", note, ok)
+		}
+		m = keySettled(m, typeRune('['))
+		if selectedRel(m) != "apps/web/main.go" {
+			t.Fatalf("[ goes back to the previous file's note: %q", selectedRel(m))
+		}
+	})
+
+	t.Run("should skip files without notes when stepping", func(t *testing.T) {
+		m, _, _ := startedReviewSession(t)
+		m, _ = sendReviewFile(t, m, "r1", "libs/core/lib.go", "third stop")
+		m, _ = m.selectReviewPath("apps/web/main.go")
+		for range 2 {
+			m = keySettled(m, typeRune(']'))
+			if rel := selectedRel(m); rel == "apps/web/new.go" {
+				t.Fatalf("new.go has no note and is skipped")
+			}
+		}
+	})
+
+	t.Run("should stay on the file when it holds the review's only note", func(t *testing.T) {
+		m, _, _ := startedReviewSession(t)
+		m, _ = m.selectReviewPath("apps/web/main.go")
+		m = keySettled(m, typeRune(']'))
+		if selectedRel(m) != "apps/web/main.go" || m.reviewHasSeveralNotes() {
+			t.Fatalf("nowhere else to go: %q", selectedRel(m))
+		}
+	})
+}
+
+func TestReviewSessionTakesStepsAfterEnd(t *testing.T) {
+	t.Run("should add the file to the same open review when it arrives after end", func(t *testing.T) {
+		m, _, history := startedReviewSession(t)
+		m, endReply := sendReviewSession(m, sessionRecord("end", "r1", "", ""))
+		gotReply(t, endReply)
+		m, outcome := sendReviewFile(t, m, "r1", "libs/core/lib.go", "a later note")
+		if extmsg.IsErrorReply(outcome) || !strings.Contains(outcome, "added to the review") {
+			t.Fatalf("the file joins the session: %q", outcome)
+		}
+		if m.session.id != "r1" || m.session.complete || !m.reviewSessionRunning() || len(m.review.files) != 3 {
+			t.Fatalf("same session, open again, three files: id %q complete %v files %d", m.session.id, m.session.complete, len(m.review.files))
+		}
+		m, again := sendReviewSession(m, sessionRecord("end", "r1", "", ""))
+		if outcome := gotReply(t, again); !strings.Contains(outcome, "reviewing 3 files") {
+			t.Fatalf("ending again counts the new file: %q", outcome)
+		}
+		if records, _ := history.LoadExternal(); len(records) != 1 || !strings.Contains(strings.Join(records[0].Paths, ","), "libs/core/lib.go") {
+			t.Fatalf("the one record is written again with the new file: %+v", records)
+		}
+	})
+}
+
 func TestReviewSessionEndSavesThenQuitFinishes(t *testing.T) {
 	m, _, history := startedReviewSession(t)
 	m, reply := sendReviewSession(m, sessionRecord("end", "r1", "", ""))
@@ -284,8 +351,8 @@ func TestReviewSessionEndSavesThenQuitFinishes(t *testing.T) {
 	if !m.reviewSessionRunning() || !strings.Contains(ansi.Strip(m.View().Content), "· complete") {
 		t.Fatal("the review stays open for the user, marked complete")
 	}
-	if _, outcome := sendReviewFile(t, m, "r1", "libs/core/lib.go", ""); !extmsg.IsErrorReply(outcome) || !strings.Contains(outcome, "already got end") {
-		t.Fatalf("no files after end: %q", outcome)
+	if _, outcome := sendReviewFile(t, m, "r1", "libs/core/lib.go", ""); extmsg.IsErrorReply(outcome) || !strings.Contains(outcome, "takes more steps again") {
+		t.Fatalf("a file after end joins the open session, which takes steps again: %q", outcome)
 	}
 	m, waiter := sendReviewSession(m, sessionRecord("wait", "r1", "", ""))
 	m = key(m, keyPress(tea.KeyEscape))

@@ -5,6 +5,7 @@ import (
 	"math"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 
 	"charm.land/lipgloss/v2"
@@ -220,10 +221,9 @@ func (m Model) agentEditDecisionPanel() (floatPanel, bool) {
 		return panel, true
 	}
 	working := func(activity string, agents []string) floatPanel {
-		spinner := m.agentEditsSpinner(m.agentsWorkingRecently())
 		who := ansi.Truncate(activity+" · "+staging.AgentNames(agents)+m.agentsIdleText(), 30, "…")
 		return floatPanel{
-			title:      " " + spinner + " agents working ",
+			title:      " " + activity + " ",
 			titleStyle: lineNoteSessionTitleStyle,
 			rows:       []floatPanelRow{{label: who}, {label: "a x unlock when done"}, {key: "Esc", label: "back to " + strings.TrimPrefix(m.reviewLeaveTarget(), "the ")}},
 		}
@@ -254,15 +254,65 @@ func (m Model) reviewLeaveTarget() string {
 func (m Model) reviewFloatPanel() (floatPanel, bool) {
 	panel, decides := m.agentEditDecisionPanel()
 	if !m.reviewIsLive() {
+		panel.topTrack = m.agentEditSwimTrack()
 		return panel, decides
 	}
 	rows := m.autoDriveRows()
 	if !decides {
-		return floatPanel{title: " review session " + m.review.session + " ", titleStyle: floatPanelTitleStyle, rows: rows, minimumWidth: m.autoDriveWidth()}, true
+		panel = floatPanel{title: " review session " + m.review.session + " ", titleStyle: floatPanelTitleStyle, rows: rows, minimumWidth: m.autoDriveWidth()}
+	} else {
+		panel.rows = append(append(rows, floatPanelRow{rule: true}), panel.rows...)
+		panel.minimumWidth = m.autoDriveWidth()
+		panel.topTrack = m.agentEditSwimTrack()
 	}
-	panel.rows = append(append(rows, floatPanelRow{rule: true}), panel.rows...)
-	panel.minimumWidth = m.autoDriveWidth()
+	if link, ok := m.outsideLogLinkRow(); ok {
+		panel.rows = append(slices.Clip(panel.rows), floatPanelRow{rule: true}, link)
+	}
 	return panel, true
+}
+
+// agentEditSwimTrack is the panel's top border while the staged session's
+// agents edit or check it: the robot swimming along it (still once they
+// went quiet). nil — a plain border — otherwise.
+func (m Model) agentEditSwimTrack() func(length int) string {
+	id := m.review.agentEdits
+	if id == "" || m.review.agentEditsTrace || !m.agentEdits.stillEditing[id] && !m.agentEdits.checking[id] {
+		return nil
+	}
+	frame, swimming := m.agentEdits.frame, m.agentsWorkingRecently()
+	return func(length int) string { return agentSwimTrack(frame, swimming, length) }
+}
+
+// outsideLogLinkRow is the panel's last row while agents edited files
+// outside the project: a link that opens (or closes) their log.
+func (m Model) outsideLogLinkRow() (floatPanelRow, bool) {
+	count := m.outsideLogCount()
+	if count == 0 {
+		return floatPanelRow{}, false
+	}
+	arrow := "↧"
+	if m.outsideEdits.panel.open {
+		arrow = "↥"
+	}
+	return floatPanelRow{link: true, segments: []floatPanelSegment{
+		{arrow + " ext file edits · " + strconv.Itoa(count), floatPanelLinkStyle},
+		{"  " + outsideLogKey, floatPanelKeyStyle},
+	}}, true
+}
+
+// outsideLogLinkHit reports a click at terminal cell (x, y) on the floating
+// panel's ext file edits link.
+func (m Model) outsideLogLinkHit(x, y int) bool {
+	file, ok := m.selectedReviewFile()
+	if !ok {
+		return false
+	}
+	panel, top, left, shown := m.reviewPanelPlacement(file, m.mainPaneWidth()-4, m.reviewRowsHeight())
+	if !shown {
+		return false
+	}
+	_, onLink := floatPanelLinkRow(panel, top, left, y-2-1, x-(m.sidebarWidth()+2))
+	return onLink
 }
 
 // reviewPanelPlacement is where the floating panel sits over the main
@@ -303,7 +353,20 @@ func (m Model) withReviewPanel(file reviewFile, body string, width, height int) 
 }
 
 // threadBoxTitle is a comment thread's box title with its state.
+// threadBoxTitleWidth is the widest title the thread's box can show: any
+// state's, or the blinking robot's while the agent works.
+func threadBoxTitleWidth(note reviewNote) int {
+	width := ansi.StringWidth(threadBoxTitle(note, "")) + ansi.StringWidth(agentRobotAwake) + 1
+	for _, state := range []string{"waiting for agent", "agent read it", "replied", "outdated", note.threadState} {
+		width = max(width, ansi.StringWidth(threadBoxTitle(note, state)))
+	}
+	return width
+}
+
 func threadBoxTitle(note reviewNote, state string) string {
+	if state == "" {
+		return " comment " + note.threadTitle + " · "
+	}
 	return " comment " + note.threadTitle + " · " + state + " "
 }
 
@@ -320,6 +383,10 @@ func (m Model) reviewNoteLabels(file reviewFile, note reviewNote) noteBoxLabels 
 		for _, thread := range reviewThreadsOf(m) {
 			if thread.ID == note.thread {
 				state = m.threadStatusText(thread)
+				if m.threadThinking(thread) {
+					// The robot walks in the state's place while the agent works.
+					state, labels.robot = "", m.threadsRobot()
+				}
 			}
 		}
 		labels.title = threadBoxTitle(note, state)
@@ -413,7 +480,7 @@ func (m Model) renderReviewStatus() string {
 	// is long, and its end is what a narrow window cuts.
 	line := withNotice(m, promptStyle.Render("@review"))
 	if thread, thinking := m.thinkingThread(); thinking {
-		line += statusTextStyle.Render("  ") + agentEditDecisionStyle.Render(" "+m.threadsSpinner()+" agent thinking on "+thread.ID+" ")
+		line += statusTextStyle.Render("  ") + agentRobotChromeStyle.Render(m.threadsRobot()) + statusTextStyle.Render(" "+thread.ID)
 	}
 	// The session itself is named in the header (headerSessionBadge). A
 	// staged review's decision leads here: it is what the user is here for,
@@ -454,7 +521,7 @@ func (m Model) renderReviewStatus() string {
 		}
 	}
 	noteHint := ""
-	if file, ok := m.selectedReviewFile(); ok && len(file.notes) > 1 {
+	if m.reviewHasSeveralNotes() {
 		noteHint = "[/] note · "
 	}
 	repoHint := ""
@@ -466,6 +533,8 @@ func (m Model) renderReviewStatus() string {
 	case m.review.threadsPanel.open:
 		// The pane takes the keys and names them itself.
 		commentHint = "comments pane: Esc closes · "
+	case m.outsideEdits.panel.open:
+		commentHint = "ext file edits pane: PgUp/PgDn scroll · Esc closes · "
 	case m.reviewTakesComments() && m.review.textSelection.active && m.review.textSelection.lineWise:
 		commentHint = "Enter comment · Shift+↑/↓ extend · Esc clear · "
 	case m.reviewTakesComments() && m.review.textSelection.active:

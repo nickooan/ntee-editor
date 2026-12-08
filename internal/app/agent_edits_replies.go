@@ -39,6 +39,11 @@ func (m Model) handleAgentEditMessage(msg externalMessageMsg) (tea.Model, tea.Cm
 			// The user commented while this agent was not waiting.
 			return m.deliverEditComments(source, msg.reply)
 		}
+		if next, back := m.takeUserBack(id); back {
+			// The user went to this agent's tab while it was not waiting.
+			sendExternalReply(msg.reply, userBackReply(source))
+			return next, nil
+		}
 		if _, open := record.OpenChangeRequest(); open && record.Phase() == store.PhaseEditing {
 			// A round logged by an older editor (a plain change request) that
 			// no edit or end has answered yet: the session is open for edits.

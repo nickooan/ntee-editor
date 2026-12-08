@@ -28,6 +28,7 @@ const (
 	choiceAgentEditsUnsaved                      // before applying: replace or skip files with unsaved work — same payload
 	choiceQuitEditor                             // Ctrl+C / Ctrl+Q: quit or cancel — in quitConfirm, above every other overlay
 	choiceJumpBackToAgent                        // a session ended under Rex — counting down to the agent's tab; payload in rexJumpBack
+	choiceOutsideEdit                            // allow an agent's edit to a file outside the project — payload in outsideEdits.asks
 )
 
 // overlayLineStyle is how one body line of a choice overlay is drawn.
@@ -38,6 +39,9 @@ const (
 	overlayLineStrong
 	overlayLineDim
 	overlayLineHighlight // the line the user must not miss (a repo switch)
+	overlayLineAdded     // a line a change adds, in a preview
+	overlayLineRemoved   // a line a change removes, in a preview
+	overlayLinePath      // a file path, strong, cut from its start so the file name stays
 )
 
 type overlayLine struct {
@@ -127,6 +131,12 @@ func (c choiceOverlay) render(width, height int) string {
 			lines = append(lines, overlayHintStyle.Render(text))
 		case overlayLineHighlight:
 			lines = append(lines, overlayHighlightStyle.Render(text))
+		case overlayLineAdded:
+			lines = append(lines, panelGoodStyle.Render(text))
+		case overlayLineRemoved:
+			lines = append(lines, panelBadStyle.Render(text))
+		case overlayLinePath:
+			lines = append(lines, modalTitleStyle.Render(truncatePathStart(line.text, textWidth)))
 		default:
 			lines = append(lines, overlayPlainStyle.Render(text))
 		}
@@ -216,6 +226,8 @@ func (m Model) handleChoiceKey(key string) (tea.Model, tea.Cmd) {
 		return m.resolveAgentEditsChoice(kind, chosen, choiceCount)
 	case choiceJumpBackToAgent:
 		return m.finishJumpBack(chosen == 0)
+	case choiceOutsideEdit:
+		return m.resolveOutsideEditAsk(chosen == 0)
 	}
 	return m, nil
 }

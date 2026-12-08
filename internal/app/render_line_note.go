@@ -38,13 +38,84 @@ func rebuildLineNoteStyles() {
 	lineNoteMarkerStyle = lipgloss.NewStyle().Foreground(colOrange).Background(colBgChrome)
 	lineNoteQuoteStyle = lipgloss.NewStyle().Foreground(colComment).Italic(true).Background(colBgChrome)
 	lineNoteLinkStyle = lipgloss.NewStyle().Foreground(colAqua).Underline(true).Background(colBgChrome)
+	agentRobotChromeStyle = lipgloss.NewStyle().Foreground(colFg).Bold(true).Background(colBgChrome)
+	agentRobotPaneStyle = lipgloss.NewStyle().Foreground(colFg).Bold(true).Background(colBg)
+}
+
+// The agent robot walks while an agent works: in the theme's text color, on
+// the chrome (panel titles, box borders, status line) or the pane.
+var (
+	agentRobotChromeStyle lipgloss.Style
+	agentRobotPaneStyle   lipgloss.Style
+)
+
+// The swimming robot swims along the floating panel's top border while
+// agents edit a session: its arms stroke in turn, a ripple trails behind
+// it, and it turns at each end. All its shapes take agentSwimmerWidth cells.
+var (
+	agentSwimmerRight = [2]string{"∼∼╲[•]_", "∼∼_[•]╱"}
+	agentSwimmerLeft  = [2]string{"_[•]╱∼∼", "╲[•]_∼∼"}
+	agentSwimmerWidth = ansi.StringWidth(agentSwimmerRight[0])
+)
+
+// agentSwimmerStill floats at the left while the agents are quiet.
+const agentSwimmerStill = "──╲[•]╱"
+
+// agentSwimmer is where the swimmer is on a border of length cells at a
+// frame — left to right, then back, a cell a frame — and its shape;
+// position -1 when the border is too short for it.
+func agentSwimmer(frame int, swimming bool, length int) (position int, shape string) {
+	span := length - agentSwimmerWidth
+	switch {
+	case span < 0:
+		return -1, ""
+	case !swimming || span == 0:
+		return 0, agentSwimmerStill
+	}
+	cycle := frame % (2 * span)
+	stroke := frame % 2
+	if cycle < span {
+		return cycle, agentSwimmerRight[stroke]
+	}
+	return 2*span - cycle, agentSwimmerLeft[stroke]
+}
+
+// agentSwimTrack is the border after the panel's title with the swimmer in
+// it: exactly length cells, the line in the border's color and the swimmer
+// in the theme's text color.
+func agentSwimTrack(frame int, swimming bool, length int) string {
+	position, shape := agentSwimmer(frame, swimming, length)
+	if position < 0 {
+		return renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", max(0, length)))
+	}
+	return renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", position)) +
+		agentRobotChromeStyle.Render(shape) +
+		renderStyledRun(floatPanelBorderStyle, strings.Repeat("─", length-position-agentSwimmerWidth))
+}
+
+// The thinking robot stands still and blinks while the agent works on a
+// comment: eyes open, then shut for a frame every agentRobotBlinkEvery.
+const (
+	agentRobotAwake      = "[o_o]"
+	agentRobotBlinking   = "[-_-]"
+	agentRobotBlinkEvery = 8
+)
+
+// agentThinkingRobot is the blinking robot at a frame.
+func agentThinkingRobot(frame int) string {
+	if frame%agentRobotBlinkEvery == agentRobotBlinkEvery-1 {
+		return agentRobotBlinking
+	}
+	return agentRobotAwake
 }
 
 // noteBoxLabels are what a note box says on its borders: the title (in
 // orange when highlighted, a session step), and the keys that close and
-// scroll it, each long and short ("" = none).
+// scroll it, each long and short ("" = none). robot, when set, walks right
+// after the title, in the theme's text color.
 type noteBoxLabels struct {
 	title       string
+	robot       string
 	highlighted bool
 	dimmed      bool // an earlier note, written against older content
 	closeHints  [2]string
@@ -93,6 +164,10 @@ func spliceNoteBox(rows []string, box lineNoteBox, boxRows []string) []string {
 func renderLineNoteBox(box lineNoteBox, labels noteBoxLabels) []string {
 	horizontal := box.width - 2
 	title := ansi.Truncate(labels.title, max(0, horizontal-1), "")
+	robot := ""
+	if labels.robot != "" {
+		robot = ansi.Truncate(labels.robot+" ", max(0, horizontal-1-ansi.StringWidth(title)), "")
+	}
 	titleStyle := lineNoteTitleStyle
 	switch {
 	case labels.highlighted:
@@ -100,8 +175,8 @@ func renderLineNoteBox(box lineNoteBox, labels noteBoxLabels) []string {
 	case labels.dimmed:
 		titleStyle = lineNoteDimTitleStyle
 	}
-	top := lineNoteBorderStyle.Render("╭─") + titleStyle.Render(title) +
-		lineNoteBorderStyle.Render(strings.Repeat("─", max(0, horizontal-1-ansi.StringWidth(title)))+"╮")
+	top := lineNoteBorderStyle.Render("╭─") + titleStyle.Render(title) + agentRobotChromeStyle.Render(robot) +
+		lineNoteBorderStyle.Render(strings.Repeat("─", max(0, horizontal-1-ansi.StringWidth(title)-ansi.StringWidth(robot)))+"╮")
 
 	// The longest hint that fits the border wins.
 	hint := ""

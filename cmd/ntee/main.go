@@ -171,9 +171,15 @@ func runEditor(absRoot, startFile string, startLine int) int {
 	// Agent edit sessions belong to a folder window; single-file mode never
 	// listens on the socket.
 	var agentEdits *staging.Registry
+	var outsideActions store.OutsideActionStore = store.NewMemoryOutsideActionLog()
 	if startFile == "" {
+		if log, err := store.NewOutsideActionLog(absRoot); err == nil {
+			outsideActions = log
+		}
 		var agentEditLog store.AgentEditLogStore = store.NewMemoryAgentEditLog()
 		if log, err := store.NewAgentEditLog(absRoot); err == nil {
+			// A session the keep limit trims takes its outside actions along.
+			log.OnSessionsTrimmed(func(sessions []string) { _ = outsideActions.DeleteOutsideActionsForSessions(sessions) })
 			agentEditLog = log
 		}
 		agentEdits = staging.NewRegistry(absRoot, agentEditLog)
@@ -213,8 +219,8 @@ func runEditor(absRoot, startFile string, startLine int) int {
 		if history, err := store.NewExternalHistory(absRoot); err == nil {
 			historyStore = history
 		}
-		receiver = app.NewExternalReceiver(absRoot, settingsStore, historyStore).WithAgentEdits(agentEdits).WithRex(rexEnv, rexTargets)
-		model = model.WithAgentEdits(agentEdits)
+		receiver = app.NewExternalReceiver(absRoot, settingsStore, historyStore).WithAgentEdits(agentEdits).WithRex(rexEnv, rexTargets).WithOutsideActions(outsideActions)
+		model = model.WithAgentEdits(agentEdits).WithOutsideActions(outsideActions)
 	}
 	server, socketPath, socketProblem := listenForExternalMessages(absRoot, receiver)
 	if server != nil {

@@ -136,7 +136,7 @@ func TestACommentReachesTheWaitingAgentAndItsAnswerJoinsTheThread(t *testing.T) 
 		t.Fatal("the review goes on, the bar and selection cleared")
 	}
 	plain := ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "comment c1 · L3 · ⠋ agent thinking…") || !strings.Contains(plain, "from: @you") {
+	if !strings.Contains(plain, "comment c1 · L3 · ") || !strings.Contains(plain, agentRobotAwake) || strings.Contains(plain, "agent thinking") || !strings.Contains(plain, "from: @you") {
 		t.Fatalf("the thread's box shows on its line:\n%s", plain)
 	}
 	records, _ := history.LoadExternal()
@@ -420,8 +420,8 @@ func TestTheAgentShowsAtWorkOnADeliveredComment(t *testing.T) {
 		t.Fatal("the spinner starts once the agent heard the comment")
 	}
 	plain := ansi.Strip(m.View().Content)
-	if !strings.Contains(plain, "agent thinking on c1") || !strings.Contains(plain, "agent thinking…") {
-		t.Fatalf("the status line and the box show the agent at work:\n%s", plain)
+	if strings.Count(plain, agentRobotAwake) < 2 || strings.Contains(plain, "agent thinking") {
+		t.Fatalf("the status line and the box show the robot at work, without the old text:\n%s", plain)
 	}
 	frame := m.review.threadsFrame
 	next, _ = m.Update(threadsTickMsg{gen: m.review.gen})

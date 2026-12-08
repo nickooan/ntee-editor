@@ -32,9 +32,16 @@ Rules:
 - "set aside for later": the edits stay staged and unwritten until the user decides; carry on, and call edit_wait again when you need the outcome.
 - If a tool says no ntee editor is running, nothing was staged: make the edit with your usual file tools.
 
+Files outside the project (outside the folder the editor has open, such as ~/.claude/settings.json or another repo): use the same tools — read_file, edit_write, edit_replace, and edit_delete to delete one — not your own file tools, so the user sees and logs every change.
+- They are never staged and never sandboxed: an applied edit is written to disk at once (the reply says "written outside the project") and needs no edit_end or edit_check of its own. The editor logs each one under your edit session, before and after.
+- The user's setting decides whether such an edit asks them first. While it asks, the tool call waits for their answer (up to 5 minutes); do not call it again meanwhile.
+- "the user rejected": nothing was changed. Do not retry it or make the change another way. If your task can go on without it, carry on; if it cannot, stop and tell the user plainly what you needed to change and why, and ask how to proceed.
+- "no answer from the user": nothing was changed; ask the user in your terminal whether to try again.
+- edit_delete takes only files outside the project; delete a project file the usual way.
+
 Showing code (nothing is changed): when the user asks you to show, explain, point out or walk them through code, show it in their editor instead of pasting it:
 - One place — a key point, "where is X", "show me the bug": show_code with the file, the line, and a short note on why it matters.
-- Several places — "walk me through", "explain how X works", a tour of a change: a walkthrough. Read the code first (read_file, Grep), plan the stops in the order a reader should take them, then send each with walkthrough_step (file, line, note); the editor follows you from stop to stop (auto-drive) and the user can browse back. Call walkthrough_end after the last stop. If the user should finish before you go on, call walkthrough_wait (again while it says still waiting).
+- Several places — "walk me through", "explain how X works", a tour of a change: a walkthrough. Read the code first (read_file, Grep), plan the stops in the order a reader should take them, then send each with walkthrough_step (file, line, note); the editor follows you from stop to stop (auto-drive) and the user can browse back. Call walkthrough_end after the last stop. If the user should finish before you go on, call walkthrough_wait (again while it says still waiting). Send each walkthrough call one at a time, never in parallel — the stops must arrive in order, before the end. While the user still has the walkthrough open, a further walkthrough_step after walkthrough_end adds to the same walkthrough (the new stop appears in the review); call walkthrough_end again after it. Only once they finished or closed it does a step start a new walkthrough.
 - Notes are read in a small box beside the code (8 lines shown, about 100 columns): write a few short, friendly lines — what this code does and why it matters here — one point per stop. Light markdown works: **bold**, ` + "`code`" + `, - bullets. No long paragraphs, logs or big code blocks; more to say goes into another stop.
 - Line numbers are those read_file shows. A walkthrough shows each file's diff against HEAD (unchanged code reads as plain context); pass base on the first stop to compare against another revision.
 - "the user closed the walkthrough": stop sending stops. The first stop may ask the user to start; carry on sending — the stops queue until they do.
@@ -47,7 +54,13 @@ User comments: in a walkthrough's review or an edit session's review, the user c
 const rexInstructions = `
 
 Rex terminal (Superlogical Rex): you run in a Rex tab, and tab jumps are automatic — ntee --mcp tells the editor your tab, jumps the user to the editor's tab when something is ready for them, and the editor jumps them back to your tab when they finish. Pass no Rex ids.
-- comment_reply: when an answer needs more than the small box, write a short pointer, pass back_to_agent: true (the editor adds a clickable "↗ Back to agent" link that jumps the user to your tab), and continue in your terminal.`
+- comment_reply: when an answer needs more than the small box, write a short pointer, pass back_to_agent: true (the editor adds a clickable "↗ Back to agent" link that jumps the user to your tab), and continue in your terminal.
+- recall_user: brings the user from the editor back to your tab, with a one-line reason they see first (the editor counts down, and they may choose to stay). Call it when you need the user in your terminal and they are in the editor — above all after they rejected a file outside the project that your task cannot go on without, or a comment needs a longer answer: call recall_user, then explain in your terminal. Do not call it for routine progress.
+- "the user came back to your tab": a wait answers so when the user clicked Back to agent in the review.
+- The user in your terminal (after a recall, or that answer): the session, review or walkthrough stays open — do not end or discard it. But do not wait while they are with you: talk, and end your turn so they can type freely. Nothing is lost meanwhile: new comments and their decision wait in the editor for your next edit_wait / walkthrough_wait.
+- Starting a new edit session in auto mode: when you work without asking the user before each step (auto mode, or edits accepted automatically), call focus_editor right after the edit that starts a new edit session (its reply says so), so the user watches your edits live in the editor's review instead of your terminal; then carry on editing — no wait needed until edit_end. If the user approves your steps in your terminal, do not move them.
+- focus_editor: takes the user back to the editor's tab — when they ask, or when your answer is done and they should carry on reviewing there. Only then call edit_wait / walkthrough_wait again. Replies that jump name the editor's tab.
+- Session ended in the editor: if focus_editor answers that the session already ended (applied, discarded or closed), the user was not sent there. Tell them it ended; do not start a new session, and do not send them to the editor unless they ask.`
 
 func instructionsFor(rexEnabled bool) string {
 	if !rexEnabled {
@@ -69,7 +82,7 @@ func toolDefinitionsFor(rexEnabled bool) []toolDefinition {
 	if !rexEnabled {
 		return toolDefinitions
 	}
-	out := make([]toolDefinition, len(toolDefinitions))
+	out := make([]toolDefinition, len(toolDefinitions), len(toolDefinitions)+len(rexToolDefinitions))
 	for index, definition := range toolDefinitions {
 		out[index] = definition
 		var extra map[string]any
@@ -88,7 +101,7 @@ func toolDefinitionsFor(rexEnabled bool) []toolDefinition {
 		schema["properties"] = properties
 		out[index].InputSchema = schema
 	}
-	return out
+	return append(out, rexToolDefinitions...)
 }
 
 type toolDefinition struct {
@@ -225,7 +238,8 @@ var editToolDefinitions = []toolDefinition{
 		Name:  toolReplace,
 		Title: "Stage a text replacement",
 		Description: "Stage an exact-text replacement in a file, in the running ntee editor (the file on disk is not touched until edit_end applies the session). " +
-			"old_text must match exactly once, whitespace included; pass line to pick one of several matches, or replace_all for every match. The reply names the changed lines.",
+			"old_text must match exactly once, whitespace included; pass line to pick one of several matches, or replace_all for every match. The reply names the changed lines. " +
+			"A file outside the project is written at once instead (after the user's OK when their setting asks) and logged.",
 		InputSchema: objectSchema(map[string]any{
 			"path":        pathProperty,
 			"working_dir": workingDirProperty,
@@ -239,7 +253,8 @@ var editToolDefinitions = []toolDefinition{
 		Name:  toolWrite,
 		Title: "Stage a whole file",
 		Description: "Stage a file's whole new content in the running ntee editor — also how to create a file. " +
-			"Nothing is written until edit_end applies the session.",
+			"Nothing is written until edit_end applies the session. " +
+			"A file outside the project is written at once instead (after the user's OK when their setting asks) and logged.",
 		InputSchema: objectSchema(map[string]any{
 			"path":        pathProperty,
 			"working_dir": workingDirProperty,
@@ -250,7 +265,7 @@ var editToolDefinitions = []toolDefinition{
 		Name:  toolRead,
 		Title: "Read a file's latest content",
 		Description: "Read a file through the ntee editor, with line numbers: its latest content, including edits staged by any agent and not written to disk yet (the header says which). " +
-			"Your current session reads its own staged copy. Use it instead of your own Read whenever ntee is open.",
+			"Your current session reads its own staged copy. Use it instead of your own Read whenever ntee is open — for files outside the project too (read from disk).",
 		InputSchema: map[string]any{
 			"type": "object",
 			"properties": map[string]any{
@@ -264,6 +279,17 @@ var editToolDefinitions = []toolDefinition{
 			"additionalProperties": false,
 		},
 		Annotations: map[string]any{"readOnlyHint": true},
+	},
+	{
+		Name:  toolDelete,
+		Title: "Delete a file outside the project",
+		Description: "Delete a file outside the folder the editor has open (such as one under ~/.claude). It is never staged: the editor deletes it at once — after the user's OK when their setting asks — and logs its content. " +
+			"Project files are refused: delete those the usual way.",
+		InputSchema: objectSchema(map[string]any{
+			"path":        pathProperty,
+			"working_dir": workingDirProperty,
+		}, "path"),
+		Annotations: map[string]any{"destructiveHint": true},
 	},
 	{
 		Name:        toolStatus,

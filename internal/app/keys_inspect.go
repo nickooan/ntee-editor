@@ -233,9 +233,11 @@ func (m Model) inspectHint() string {
 	case m.externalPicker.focused:
 		return "↑/↓ setting · Enter change · ← back"
 	case m.inspectMenu == inspectMenuExternal:
-		return "→ change settings · ext on|off · ext limit <n> · ext history · Shift+↑/↓ pane · Esc back"
+		return "→ change settings · ext on|off · ext files ask|allow · ext limit <n> · ext history · Shift+↑/↓ pane · Esc back"
 	case m.agentEditsPicker.editingKeep:
 		return "type a number · Enter save · Esc cancel"
+	case m.agentEditsPicker.detail != nil && m.agentEditsPicker.detail.outsideLogOpen:
+		return "↑/↓ · PgUp/PgDn scroll · Home oldest · End newest · Esc back to the session"
 	case m.agentEditsPicker.detail != nil && m.agentEditsPicker.detail.pending:
 		return "Enter review · a apply · x discard · f stop waiting · Esc back to the sessions"
 	case m.agentEditsPicker.detail != nil:

@@ -659,7 +659,7 @@ func (m Model) threadNotes(file reviewFile, threads []store.ReviewThread) (notes
 		}
 		// The box is as wide as its text needs: a short comment would cut its
 		// title (reviewNoteLabels), so the title counts too.
-		note.overlay.naturalWidth = max(note.overlay.naturalWidth, ansi.StringWidth(threadBoxTitle(note, "⠋ agent thinking…"))+2)
+		note.overlay.naturalWidth = max(note.overlay.naturalWidth, threadBoxTitleWidth(note)+2)
 		wanted = append(wanted, note)
 	}
 	if !changed && len(wanted) == len(existing) {

@@ -100,6 +100,7 @@ func TestExternalPanelTogglesSessionAutoStart(t *testing.T) {
 	}
 	m = key(m, keyPress(tea.KeyRight))
 	m = key(m, keyPress(tea.KeyDown)) // ext file edits
+	m = key(m, keyPress(tea.KeyDown)) // op-commands
 	m = key(m, keyPress(tea.KeyDown))
 	next, cmd = m.Update(keyPress(tea.KeyEnter))
 	m = settleAgentEdits(next.(Model), cmd)

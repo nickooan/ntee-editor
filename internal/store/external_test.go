@@ -28,7 +28,8 @@ func TestGlobalExternalSettingsDefaultsAndExplicitWrite(t *testing.T) {
 		return json.Unmarshal(data, &raw)
 	})
 	if err != nil || raw["enabled"] != true || raw["historyLimit"] != float64(DefaultExternalHistoryLimit) ||
-		raw["agentEditPolicy"] != AgentEditPolicyReview || raw["agentEditKeep"] != float64(DefaultAgentEditKeep) || raw["sessionAutoStart"] != false {
+		raw["agentEditPolicy"] != AgentEditPolicyReview || raw["agentEditKeep"] != float64(DefaultAgentEditKeep) ||
+		raw["sessionAutoStart"] != false || raw["opCommandPolicy"] != OpCommandPolicyAsk {
 		t.Fatalf("stored record = %v %v", raw, err)
 	}
 	if err := settingsStore.SaveExternalSettings(ExternalSettings{Enabled: false, HistoryLimit: 500}); err != nil {
@@ -43,11 +44,11 @@ func TestGlobalExternalSettingsDefaultsAndExplicitWrite(t *testing.T) {
 	if settings, _ = settingsStore.LoadExternalSettings(); settings.AgentEditPolicy != AgentEditPolicyApply || settings.AgentEditKeep != MaxAgentEditKeep {
 		t.Fatalf("agent edit settings round-trip, keep clamped: %+v", settings)
 	}
-	if err := settingsStore.SaveExternalSettings(ExternalSettings{SessionAutoStart: true}); err != nil {
+	if err := settingsStore.SaveExternalSettings(ExternalSettings{SessionAutoStart: true, OpCommandPolicy: OpCommandPolicyAllow}); err != nil {
 		t.Fatal(err)
 	}
-	if settings, _ = settingsStore.LoadExternalSettings(); !settings.SessionAutoStart {
-		t.Fatalf("session auto-start round-trips: %+v", settings)
+	if settings, _ = settingsStore.LoadExternalSettings(); !settings.SessionAutoStart || settings.OpCommandPolicy != OpCommandPolicyAllow {
+		t.Fatalf("session auto-start and op-command policy round-trip: %+v", settings)
 	}
 }
 
@@ -60,7 +61,8 @@ func TestLegacyExternalSettingsGetAgentEditDefaults(t *testing.T) {
 		t.Fatal(err)
 	}
 	settings, err := NewGlobalExternalSettings(dir).LoadExternalSettings()
-	if err != nil || settings.AgentEditPolicy != AgentEditPolicyReview || settings.AgentEditKeep != DefaultAgentEditKeep || settings.HistoryLimit != 7 || settings.SessionAutoStart {
+	if err != nil || settings.AgentEditPolicy != AgentEditPolicyReview || settings.AgentEditKeep != DefaultAgentEditKeep ||
+		settings.HistoryLimit != 7 || settings.SessionAutoStart || settings.OpCommandPolicy != OpCommandPolicyAsk {
 		t.Fatalf("a record saved before agent edits loads their defaults: %+v %v", settings, err)
 	}
 }

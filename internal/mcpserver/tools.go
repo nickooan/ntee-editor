@@ -45,29 +45,34 @@ const (
 )
 
 type toolArguments struct {
-	Session        string   `json:"session"`
-	Path           string   `json:"path"`
-	OldText        *string  `json:"old_text"`
-	NewText        *string  `json:"new_text"`
-	ReplaceAll     bool     `json:"replace_all"`
-	Line           int      `json:"line"`
-	Content        *string  `json:"content"`
-	TimeoutSeconds int      `json:"timeout_seconds"`
-	Offset         int      `json:"offset"`
-	Limit          int      `json:"limit"`
-	Fresh          bool     `json:"fresh"`
-	Drop           bool     `json:"drop"`
-	Include        []string `json:"include"`
-	Result         string   `json:"result"`
-	Note           string   `json:"note"`
-	WorkingDir     string   `json:"working_dir"`
-	Commit         string   `json:"commit"`
-	PullRequest    string   `json:"pull_request"`
-	Base           string   `json:"base"`
-	Comment        string   `json:"comment"`
-	Text           string   `json:"text"`
-	BackToAgent    bool     `json:"back_to_agent"`
-	Reason         string   `json:"reason"`
+	Session         string   `json:"session"`
+	Path            string   `json:"path"`
+	OldText         *string  `json:"old_text"`
+	NewText         *string  `json:"new_text"`
+	ReplaceAll      bool     `json:"replace_all"`
+	Line            int      `json:"line"`
+	Content         *string  `json:"content"`
+	TimeoutSeconds  int      `json:"timeout_seconds"`
+	Offset          int      `json:"offset"`
+	Limit           int      `json:"limit"`
+	Fresh           bool     `json:"fresh"`
+	Drop            bool     `json:"drop"`
+	Include         []string `json:"include"`
+	Result          string   `json:"result"`
+	Note            string   `json:"note"`
+	WorkingDir      string   `json:"working_dir"`
+	Commit          string   `json:"commit"`
+	PullRequest     string   `json:"pull_request"`
+	Base            string   `json:"base"`
+	Comment         string   `json:"comment"`
+	Text            string   `json:"text"`
+	BackToAgent     bool     `json:"back_to_agent"`
+	Reason          string   `json:"reason"`
+	TargetName      string   `json:"target_name"`
+	TargetFileTypes string   `json:"target_file_types"`
+	Name            *string  `json:"name"`
+	FileTypes       *string  `json:"file_types"`
+	Command         *string  `json:"command"`
 }
 
 type textContent struct {
@@ -309,6 +314,8 @@ func (tools *editTools) call(ctx context.Context, name string, raw json.RawMessa
 		return tools.callRecallUser(ctx, arguments)
 	case name == toolFocusEditor:
 		return tools.callFocusEditor(ctx)
+	case isOpCommandTool(name):
+		result = tools.callOpCommand(ctx, name, arguments)
 	case isShowTool(name):
 		result = tools.callShow(ctx, name, arguments)
 	default:
@@ -543,7 +550,7 @@ func changesFiles(name string) bool {
 }
 
 func takesWorkingDir(name string) bool {
-	return needsPath(name) || showNeedsPath(name) || name == toolSandbox
+	return needsPath(name) || showNeedsPath(name) || isOpCommandTool(name) || name == toolSandbox
 }
 
 func (tools *editTools) rexAgent() *extmsg.RexAgent {

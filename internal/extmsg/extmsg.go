@@ -426,8 +426,12 @@ func Parse(text string) (Message, error) {
 		if len(message.Paths) > 0 {
 			return Message{}, errors.New(message.Command + " takes only the session option")
 		}
+	case CommandOpCommand:
+		if err := checkOpCommand(message); err != nil {
+			return Message{}, err
+		}
 	default:
-		return Message{}, fmt.Errorf("unknown command %q — use open, review, read, staged, reply, recall, focus, end or wait (an edit session also takes write, replace, delete, show, status, discard, sandbox, check and report)", message.Command)
+		return Message{}, fmt.Errorf("unknown command %q — use open, review, read, staged, reply, recall, focus, opcmd, end or wait (an edit session also takes write, replace, delete, show, status, discard, sandbox, check and report)", message.Command)
 	}
 	return message, nil
 }
@@ -482,7 +486,37 @@ func ParseReportArgs(args []string) (ReportArgs, error) {
 // carriesPayload reports whether a command's text after the separator line
 // is a payload rather than a note.
 func carriesPayload(command string) bool {
-	return command == CommandWrite || command == CommandReplace
+	return command == CommandWrite || command == CommandReplace || command == CommandOpCommand
+}
+
+func checkOpCommand(message Message) error {
+	switch {
+	case message.SessionKind != SessionNone:
+		return errors.New("opcmd takes no session option")
+	case len(message.Paths) > 0:
+		return errors.New("opcmd takes no paths")
+	case len(message.Args) != 1:
+		return errors.New("opcmd takes one action: " + OpCommandActionList + ", " + OpCommandActionCreate + ", " + OpCommandActionUpdate + " or " + OpCommandActionDelete)
+	}
+	action := strings.ToLower(message.Args[0])
+	message.Args[0] = action
+	switch action {
+	case OpCommandActionList:
+		if message.HasPayload {
+			return errors.New("opcmd list takes no payload")
+		}
+	case OpCommandActionCreate, OpCommandActionUpdate, OpCommandActionDelete:
+		if !message.HasPayload {
+			return errors.New("opcmd " + action + " needs its JSON payload after a " + LineNoteSeparator + " line")
+		}
+		if _, err := DecodeOpCommandPayload(action, message.Payload); err != nil {
+			return err
+		}
+	default:
+		return fmt.Errorf("unknown opcmd action %q — use %s, %s, %s or %s",
+			action, OpCommandActionList, OpCommandActionCreate, OpCommandActionUpdate, OpCommandActionDelete)
+	}
+	return nil
 }
 
 // checkEditSessionCommand checks what every edit session command shares:

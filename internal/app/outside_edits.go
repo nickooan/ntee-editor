@@ -50,9 +50,10 @@ type outsideLogLoadedMsg struct {
 }
 
 // rexFocusEditorResultMsg lands the editor focusing its own Rex tab, so the
-// user sees an outside edit's ask.
+// user sees an agent prompt (outside edit or op-command change).
 type rexFocusEditorResultMsg struct {
-	err error
+	err    error
+	reason string
 }
 
 // WithOutsideActions attaches the outside action log the panes read.
@@ -81,19 +82,19 @@ func withOutsideEditAsks(m *Model, cmd tea.Cmd) (tea.Cmd, bool) {
 	ask := state.asks[0]
 	state.askShown = ask.id
 	m.choice = outsideEditChoice(ask)
-	return tea.Batch(cmd, m.focusOwnRexTabCmd()), true
+	return tea.Batch(cmd, m.focusOwnRexTabCmd("an agent's edit outside the project waits for you here")), true
 }
 
 // focusOwnRexTabCmd brings the user to the editor's own Rex tab. The agent
 // cannot do it for an ask, as it does for a review: its reply waits for the
 // user's answer.
-func (m Model) focusOwnRexTabCmd() tea.Cmd {
+func (m Model) focusOwnRexTabCmd(reason string) tea.Cmd {
 	if !m.rexEnv.Detected || m.focusRex == nil {
 		return nil
 	}
 	focus, location := m.focusRex, m.rexEnv.Location
 	return func() tea.Msg {
-		return rexFocusEditorResultMsg{err: focus(location)}
+		return rexFocusEditorResultMsg{err: focus(location), reason: reason}
 	}
 }
 

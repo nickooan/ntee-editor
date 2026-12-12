@@ -49,7 +49,14 @@ Showing code (nothing is changed): when the user asks you to show, explain, poin
 User comments: in a walkthrough's review or an edit session's review, the user can select lines and send you a comment. walkthrough_wait or edit_wait then returns the comments: each has an id (c3), the absolute file path, the lines (or a column span on one line) with the code quoted, and the user's text. A reply that says "unread user comment" means one is waiting: call the wait to read it.
 - Answer each with comment_reply (comment id, text): a few short, clear lines (ideally 1–4, at most 2 KiB). The user reads it in a small box beside the code (cut with … when long) and chats on with you from the review, so keep each answer to the point — no long text, logs or big code blocks. For a longer explanation, say so in one line and continue in your terminal.
 - To change the code, change it as usual (an edit session: stage it, edit_end, edit_wait; a walkthrough: edit the file and send it again with walkthrough_step). If your change touches the commented lines, answer first with what you changed and why: the comment then shows as outdated.
-- Then wait again. In an edit session the user is deciding, stage a change only when they ask for one or it is clearly needed: that edit sends the session back to editing, and you end it again once done.`
+- Then wait again. In an edit session the user is deciding, stage a change only when they ask for one or it is clearly needed: that edit sends the session back to editing, and you end it again once done.
+
+Ctrl+R op-commands (global shell command templates stored in ~/.ntee-editor/global/): when the user asks you to list, generate, create, modify or delete a Ctrl+R script, use op_command_list, op_command_create, op_command_update and op_command_delete — never edit ~/.ntee-editor directly.
+- Call op_command_list first before creating, updating or deleting when you are unsure what commands already exist.
+- Templates are single-line sh -c commands (join steps with && or ; — no embedded newlines) executed from the editor's workspace root.
+- Placeholders: {$1}, {$2}, … for required user args; {$N or default} / {$N or "quoted text"} / {$N or ""} for optional args; {#"-flag $N"} for a fragment included only when $N is given; {$fpath} for the open file's workspace-relative path; {$dpath} for its directory. Values are auto-shell-quoted at run time, so placeholders must sit bare outside quotes and never right after \ or $.
+- file_types is "*" (all files) or a comma list of extensions/names such as "go,rb" or "Dockerfile".
+- Depending on the user's setting (Ctrl+T › external › op-commands), create/update/delete may ask for their OK in the editor (waiting up to 5 minutes). On "the user rejected", nothing was changed — do not retry it.`
 
 const rexInstructions = `
 
@@ -229,9 +236,98 @@ var showToolDefinitions = []toolDefinition{
 	},
 }
 
-// toolDefinitions is every tool tools/list offers: the edit tools, then the
-// show tools.
-var toolDefinitions = append(editToolDefinitions[:len(editToolDefinitions):len(editToolDefinitions)], showToolDefinitions...)
+var opCommandFileTypesProperty = map[string]any{
+	"type":        "string",
+	"description": "Which files Ctrl+R offers this command for: '*' for all files, or a comma list of extensions or filenames such as 'go,rb' or 'Dockerfile'.",
+}
+
+var opCommandTemplateProperty = map[string]any{
+	"type": "string",
+	"description": "Single-line sh -c command template (no newlines; join steps with && or ;). " +
+		"Placeholders: {$1}, {$2}, … (required args), {$N or default} / {$N or \"quoted\"} / {$N or \"\"} (optional args), " +
+		"{#\"-flag $N\"} (conditional fragment), {$fpath} (open file path), {$dpath} (open file directory). Placeholders must sit bare outside quotes.",
+}
+
+// opCommandToolDefinitions manage the user's global Ctrl+R op-commands
+// (opcmd_tools.go): no edit session, so no session property.
+var opCommandToolDefinitions = []toolDefinition{
+	{
+		Name:        toolOpCommandList,
+		Title:       "List saved Ctrl+R op-commands",
+		Description: "List all saved global Ctrl+R op-commands from the running ntee editor, showing each command's name, file_types and template.",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"working_dir": workingDirProperty,
+			},
+			"additionalProperties": false,
+		},
+		Annotations: map[string]any{"readOnlyHint": true},
+	},
+	{
+		Name:  toolOpCommandCreate,
+		Title: "Create a Ctrl+R op-command",
+		Description: "Create a new global Ctrl+R op-command (shell command template) in the running ntee editor. " +
+			"Fails if a command with the same name and overlapping file_types already exists. " +
+			"When the user's setting asks first, the call waits for their OK in the editor (up to 5 minutes).",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name":        map[string]any{"type": "string", "description": "Command key shown in Ctrl+R (no spaces or '@', single line)."},
+				"file_types":  opCommandFileTypesProperty,
+				"command":     opCommandTemplateProperty,
+				"working_dir": workingDirProperty,
+			},
+			"required":             []string{"name", "command"},
+			"additionalProperties": false,
+		},
+	},
+	{
+		Name:  toolOpCommandUpdate,
+		Title: "Update a Ctrl+R op-command",
+		Description: "Update an existing global Ctrl+R op-command in the running ntee editor: change its command template, rename it, or change its file_types. " +
+			"Identifies the command by target_name (and target_file_types when multiple commands share that name). " +
+			"When the user's setting asks first, the call waits for their OK in the editor (up to 5 minutes).",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"target_name":       map[string]any{"type": "string", "description": "Existing command name to update."},
+				"target_file_types": map[string]any{"type": "string", "description": "Existing file_types spec (optional when target_name is unique; required when multiple variants share that name)."},
+				"name":              map[string]any{"type": "string", "description": "New command name (omit to keep current)."},
+				"file_types":        opCommandFileTypesProperty,
+				"command":           opCommandTemplateProperty,
+				"working_dir":       workingDirProperty,
+			},
+			"required":             []string{"target_name"},
+			"additionalProperties": false,
+		},
+	},
+	{
+		Name:  toolOpCommandDelete,
+		Title: "Delete a Ctrl+R op-command",
+		Description: "Delete an existing global Ctrl+R op-command from the running ntee editor. " +
+			"Identifies the command by name (and file_types when multiple commands share that name). " +
+			"When the user's setting asks first, the call waits for their OK in the editor (up to 5 minutes).",
+		InputSchema: map[string]any{
+			"type": "object",
+			"properties": map[string]any{
+				"name":        map[string]any{"type": "string", "description": "Existing command name to delete."},
+				"file_types":  map[string]any{"type": "string", "description": "Existing file_types spec (optional when name is unique; required when multiple variants share that name)."},
+				"working_dir": workingDirProperty,
+			},
+			"required":             []string{"name"},
+			"additionalProperties": false,
+		},
+		Annotations: map[string]any{"destructiveHint": true},
+	},
+}
+
+// toolDefinitions is every tool tools/list offers: the edit tools, the show
+// tools, then the Ctrl+R op-command tools.
+var toolDefinitions = append(
+	append(editToolDefinitions[:len(editToolDefinitions):len(editToolDefinitions)], showToolDefinitions...),
+	opCommandToolDefinitions...,
+)
 
 var editToolDefinitions = []toolDefinition{
 	{

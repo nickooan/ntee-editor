@@ -284,12 +284,7 @@ func (m Model) opEditConflict() (store.OpCommand, bool) {
 	if name == "" || err != nil {
 		return store.OpCommand{}, false
 	}
-	for _, existing := range m.opCommands {
-		if existing.Key() != m.opTable.originalKey && existing.Name == name && opcmd.FileTypesOverlap(existing.FileTypes, fileTypes) {
-			return existing, true
-		}
-	}
-	return store.OpCommand{}, false
+	return findOpCommandConflict(m.opCommands, m.opTable.originalKey, name, fileTypes)
 }
 
 // describeFileTypes names a spec for messages: "go,rb" or "all files".

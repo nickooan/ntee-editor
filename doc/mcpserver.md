@@ -10,7 +10,7 @@ Set it up once per agent, for example in Claude Code:
 claude mcp add ntee -- ntee --mcp
 ```
 
-The agent then sees `read_file`, `edit_replace`, `edit_write`, `edit_delete` (files outside the project only), `edit_status`, `edit_discard`, `edit_end` and `edit_wait` (plus the sandbox, check and report tools, and under Rex `recall_user`), the show tools `show_code`, `walkthrough_step`, `walkthrough_end` and `walkthrough_wait`, and `comment_reply`, which answers a comment the user left in a review. `read_file` reads a file's latest content through the editor — edits staged by any agent and not yet on disk included — so a second agent working on the project sees the first one's staged changes, and its edits to those files build on them.
+The agent then sees `read_file`, `edit_replace`, `edit_write`, `edit_delete` (files outside the project only), `edit_status`, `edit_discard`, `edit_end` and `edit_wait` (plus the sandbox, check and report tools, and under Rex `recall_user` / `focus_editor`), the show tools `show_code`, `walkthrough_step`, `walkthrough_end` and `walkthrough_wait`, `comment_reply` (which answers a comment the user left in a review), and the Ctrl+R op-command tools `op_command_list`, `op_command_create`, `op_command_update` and `op_command_delete`. `read_file` reads a file's latest content through the editor — edits staged by any agent and not yet on disk included — so a second agent working on the project sees the first one's staged changes, and its edits to those files build on them.
 
 The agent's own Read, Edit and Write tools only see the disk. To keep Claude Code from using them on a file with staged edits, add the optional hook `ntee --hook` to the project's `.claude/settings.json`:
 
@@ -86,10 +86,18 @@ The show tools change nothing; they put code in front of the user. They take no 
 
 *Plus: `isShowTool`, `showNeedsPath`, `showCodeText`, `noShowEditorText` (no editor: show the code in the reply instead), `walkthroughTag`, `walkthroughWaitingText`.*
 
+### opcmd_tools.go
+
+Tools for inspecting and managing the user's global Ctrl+R op-commands (`~/.ntee-editor/global/`) through the running editor: `op_command_list`, `op_command_create`, `op_command_update`, and `op_command_delete`. None takes an edit session; all accept optional `working_dir` for editor discovery and refuse cleanly when no ntee editor is open.
+
+- `callOpCommand` — locally validates arguments (`buildOpCommandCall`: single-line checks, `opcmd.NormalizeFileTypes`, and `opcmd.Parse`) before dialing, sends `extmsg.OpCommandRequest` via `extmsg.SendOpCommand` (`RequestTimeout` for `list`, `OpCommandTimeout` for mutations which may wait for the user's confirmation in the editor), and formats `op_command_list` JSON into readable lines (`formatOpCommandListResult`).
+
+*Plus: `isOpCommandTool`, `checkOpCommandName`, `checkOpCommandFileTypes`, `checkOpCommandTemplate`, `noOpCommandEditorText`.*
+
 ### instructions.go
 
-- `instructions` / `instructionsFor` — the teaching text sent at `initialize` (its last part, "User comments", teaches the comment flow above; when this process runs in Rex, `rexInstructions` says tab jumps are automatic and teaches `comment_reply`'s `back_to_agent` link): when to use the tools, the read → replace → end → wait flow (read with `read_file`, since Read, Grep and Glob see only the disk), the matching rules, and what each outcome asks of the agent. Its "Showing code" part teaches the show tools: `show_code` for one key place, a walkthrough for several (read first, plan the stops in reading order, one point per stop), and how to write a note for the small box beside the code — a few short, friendly lines, light markdown, no long paragraphs.
-- `toolDefinitions` / `toolDefinitionsFor` — `editToolDefinitions` then `showToolDefinitions` (no `session` property: the show tools have none), with their JSON schemas and hints (`readOnlyHint` for read_file, status and wait; `destructiveHint` for discard). When this process runs in Rex, `toolDefinitionsFor` clones `comment_reply`'s schema and adds its optional `back_to_agent`; no other tool takes a Rex argument.
+- `instructions` / `instructionsFor` — the teaching text sent at `initialize` (including "User comments" and "Ctrl+R op-commands" with the `opcmd` placeholder syntax; when this process runs in Rex, `rexInstructions` says tab jumps are automatic and teaches `comment_reply`'s `back_to_agent` link): when to use the tools, the read → replace → end → wait flow (read with `read_file`, since Read, Grep and Glob see only the disk), the matching rules, and what each outcome asks of the agent. Its "Showing code" part teaches the show tools: `show_code` for one key place, a walkthrough for several (read first, plan the stops in reading order, one point per stop), and how to write a note for the small box beside the code — a few short, friendly lines, light markdown, no long paragraphs.
+- `toolDefinitions` / `toolDefinitionsFor` — `editToolDefinitions`, `showToolDefinitions`, then `opCommandToolDefinitions` (no `session` property: show and op-command tools have none), with their JSON schemas and hints (`readOnlyHint` for read_file, status, wait and op_command_list; `destructiveHint` for discard and op_command_delete). When this process runs in Rex, `toolDefinitionsFor` clones `comment_reply`'s schema and adds its optional `back_to_agent`; no other tool takes a Rex argument.
 
 - The instructions' "Files outside the project" part teaches the outside flow: use the same tools (and `edit_delete`) for files outside the opened folder, they are written at once and logged, an asking setting makes the call wait, and after "the user rejected" never retry — go on without it, or stop and tell the user what was needed and why. Under Rex, `rexInstructions` also teaches `recall_user`.
 

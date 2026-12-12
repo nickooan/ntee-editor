@@ -77,6 +77,13 @@ type ExternalReceiver struct {
 	outsideConfirmWait time.Duration
 	outsideAskSequence atomic.Int64
 
+	// opCommands is the global Ctrl+R op-command store; opCommandMu guards
+	// validation + writes (never held while waiting for the user's prompt).
+	opCommands           store.OpCommandStore
+	opCommandConfirmWait time.Duration
+	opCommandAskSequence atomic.Int64
+	opCommandMu          sync.Mutex
+
 	sinkMu sync.Mutex
 	sink   func(msg any)
 
@@ -108,8 +115,9 @@ func NewExternalReceiver(workspaceRoot string, settings store.ExternalSettingsSt
 		sessionWait:   extmsg.MaxSessionWait,
 		recallWait:    extmsg.EditorRecallWait,
 
-		outsideActions:     store.NewMemoryOutsideActionLog(),
-		outsideConfirmWait: extmsg.OutsideConfirmWait,
+		outsideActions:       store.NewMemoryOutsideActionLog(),
+		outsideConfirmWait:   extmsg.OutsideConfirmWait,
+		opCommandConfirmWait: extmsg.OpCommandConfirmWait,
 	}
 }
 
@@ -143,6 +151,9 @@ func (r *ExternalReceiver) Handle(text string) string {
 	}
 	if message.Command == extmsg.CommandFocus && message.Session == "" {
 		return r.handleFocusEditor(message)
+	}
+	if message.Command == extmsg.CommandOpCommand {
+		return r.handleOpCommand(message, settings)
 	}
 	// The request that makes an edit session the user's — the last check,
 	// or an older session's last end — goes on to the UI.

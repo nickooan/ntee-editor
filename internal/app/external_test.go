@@ -239,6 +239,7 @@ func TestExternalPanelTogglesAndLimits(t *testing.T) {
 	}
 
 	m = key(m, keyPress(tea.KeyDown)) // ext file edits
+	m = key(m, keyPress(tea.KeyDown)) // op-commands
 	m = key(m, keyPress(tea.KeyDown)) // agent sessions
 	m = key(m, keyPress(tea.KeyDown))
 	m = key(m, keyPress(tea.KeyEnter)) // edit the limit

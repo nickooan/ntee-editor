@@ -36,6 +36,10 @@ type ExternalSettings struct {
 	// the project: OutsideEditPolicyAsk asks the user first;
 	// OutsideEditPolicyAllow writes it at once. Both log the edit.
 	OutsideEditPolicy string `json:"outsideEditPolicy"`
+	// OpCommandPolicy is what happens when an agent creates, updates or
+	// deletes a global Ctrl+R op-command: OpCommandPolicyAsk asks the user
+	// first; OpCommandPolicyAllow applies it at once.
+	OpCommandPolicy string `json:"opCommandPolicy"`
 }
 
 const (
@@ -48,6 +52,9 @@ const (
 
 	OutsideEditPolicyAsk   = "ask"
 	OutsideEditPolicyAllow = "allow"
+
+	OpCommandPolicyAsk   = "ask"
+	OpCommandPolicyAllow = "allow"
 
 	DefaultAgentEditKeep = 20
 	MinAgentEditKeep     = 1
@@ -63,6 +70,7 @@ var DefaultExternalSettings = ExternalSettings{
 	AgentEditKeep:     DefaultAgentEditKeep,
 	SessionAutoStart:  false,
 	OutsideEditPolicy: OutsideEditPolicyAsk,
+	OpCommandPolicy:   OpCommandPolicyAsk,
 }
 
 func (settings ExternalSettings) withDefaults() ExternalSettings {
@@ -79,6 +87,9 @@ func (settings ExternalSettings) withDefaults() ExternalSettings {
 	settings.AgentEditKeep = ClampAgentEditKeep(settings.AgentEditKeep)
 	if settings.OutsideEditPolicy != OutsideEditPolicyAllow {
 		settings.OutsideEditPolicy = OutsideEditPolicyAsk
+	}
+	if settings.OpCommandPolicy != OpCommandPolicyAllow {
+		settings.OpCommandPolicy = OpCommandPolicyAsk
 	}
 	return settings
 }

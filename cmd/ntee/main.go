@@ -205,8 +205,10 @@ func runEditor(absRoot, startFile string, startLine int) int {
 
 	model := app.New(cfg, db, absRoot, notice, reg)
 	var settingsStore store.ExternalSettingsStore = store.NewMemoryExternalSettings(store.DefaultExternalSettings)
+	var opCommandStore store.OpCommandStore = store.NewMemoryOpCommands()
 	if globalDir, err := store.GlobalDir(); err == nil {
-		model = model.WithOpCommandStore(store.NewGlobalOpCommands(globalDir))
+		opCommandStore = store.NewGlobalOpCommands(globalDir)
+		model = model.WithOpCommandStore(opCommandStore)
 		settingsStore = store.NewCachedExternalSettings(store.NewGlobalExternalSettings(globalDir))
 	}
 
@@ -219,7 +221,7 @@ func runEditor(absRoot, startFile string, startLine int) int {
 		if history, err := store.NewExternalHistory(absRoot); err == nil {
 			historyStore = history
 		}
-		receiver = app.NewExternalReceiver(absRoot, settingsStore, historyStore).WithAgentEdits(agentEdits).WithRex(rexEnv, rexTargets).WithOutsideActions(outsideActions)
+		receiver = app.NewExternalReceiver(absRoot, settingsStore, historyStore).WithAgentEdits(agentEdits).WithRex(rexEnv, rexTargets).WithOutsideActions(outsideActions).WithOpCommands(opCommandStore)
 		model = model.WithAgentEdits(agentEdits).WithOutsideActions(outsideActions)
 	}
 	server, socketPath, socketProblem := listenForExternalMessages(absRoot, receiver)

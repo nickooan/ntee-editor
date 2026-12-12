@@ -184,6 +184,9 @@ type Model struct {
 	// asks waiting for the user, and the log the review's pane shows.
 	outsideEdits outsideEditsState
 
+	// Agents' Ctrl+R op-command changes awaiting confirmation (opcommand_asks.go).
+	opCommandAsks opCommandAsksState
+
 	// Review mode (an external "review" request): read-only diffs of a file
 	// set that may span nested repos.
 	review reviewState
@@ -1076,6 +1079,8 @@ func (m Model) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 	changed = changed || hookChanged
 	cmd, hookChanged = withOutsideEditAsks(&next, cmd)
 	changed = changed || hookChanged
+	cmd, hookChanged = withOpCommandAsks(&next, cmd)
+	changed = changed || hookChanged
 	cmd, hookChanged = withRexJumpBack(&next, cmd)
 	changed = changed || hookChanged
 	if !changed {
@@ -1158,7 +1163,11 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case rexFocusEditorResultMsg:
 		if msg.err != nil {
-			m.errText = "rex focus: " + msg.err.Error() + " — an agent's edit outside the project waits for you here"
+			reason := msg.reason
+			if reason == "" {
+				reason = "an agent's request waits for you here"
+			}
+			m.errText = "rex focus: " + msg.err.Error() + " — " + reason
 		}
 		return m, nil
 
@@ -1167,6 +1176,15 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 
 	case outsideAskExpiredMsg:
 		return m.handleOutsideAskExpired(msg), nil
+
+	case opCommandAskMsg:
+		return m.handleOpCommandAsk(msg), nil
+
+	case opCommandAskExpiredMsg:
+		return m.handleOpCommandAskExpired(msg), nil
+
+	case opCommandsChangedMsg:
+		return m.handleOpCommandsChanged(msg)
 
 	case outsideActionLoggedMsg:
 		return m.handleOutsideActionLogged(msg), nil

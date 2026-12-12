@@ -24,10 +24,10 @@ func stagedReviewInRepo(t *testing.T) (Model, string, chan string) {
 func TestTheApplyPopupOffersGitFollowUpsForFilesInARepo(t *testing.T) {
 	m, _, _ := stagedReviewInRepo(t)
 	m = key(m, typeRune('a'))
-	if m.choice.kind != choiceApplyAgentEdits || strings.Join(m.choice.choices, "|") != "Apply only|Apply & commit|Apply & new PR|Cancel" {
+	if m.choice.kind != choiceApplyAgentEdits || strings.Join(m.choice.choices, "|") != "Apply only|Apply & commit|Apply & commit & PR|Cancel" {
 		t.Fatalf("the popup offers the follow-ups: %+v", m.choice.choices)
 	}
-	if last := m.choice.body[len(m.choice.body)-1].text; !strings.Contains(last, "commits in ") || !strings.Contains(last, "it asks you the name") {
+	if last := m.choice.body[len(m.choice.body)-1].text; !strings.Contains(last, "commits in ") || !strings.Contains(last, "existing open PR or create a new branch") {
 		t.Fatalf("it says what each does: %q", last)
 	}
 
@@ -82,19 +82,20 @@ func TestApplyAndCommitAsksTheAgentToCommitTheAppliedFiles(t *testing.T) {
 	}
 }
 
-func TestApplyAndNewPRAsksTheAgentToAgreeTheBranchName(t *testing.T) {
+func TestApplyAndCommitAndPRAsksTheAgentToCheckOpenPROrCreateNewBranch(t *testing.T) {
 	m, _, waitReply := stagedReviewInRepo(t)
 	m = applyWith(t, m, 2)
 	outcome := gotReply(t, waitReply)
-	if !strings.Contains(outcome, "the user asks for a pull request: the current branch is unknown — if the user already agreed on that branch for this change, use it; otherwise first ask them for the branch name") ||
-		!strings.Contains(outcome, "commit only main.go, push it and open the pull request") {
-		t.Fatalf("the agent is asked for a PR, the branch name first unless already agreed: %q", outcome)
+	if !strings.Contains(outcome, "the user asks to commit & PR: the current branch is unknown — check whether the current branch is the default branch or has an open PR") ||
+		!strings.Contains(outcome, "push to that existing PR") ||
+		!strings.Contains(outcome, "ask the user to create a new branch (suggest a name from the change), commit only main.go, push it and open a pull request") {
+		t.Fatalf("the agent is asked to commit & PR (existing open PR or new branch): %q", outcome)
 	}
 	if !strings.Contains(outcome, "if your harness asks the user to confirm a git step, say so in your reply and wait for them") ||
 		!strings.Contains(outcome, "run: ntee --msg --msg-edit-session e1 --msg-note '<what happened>' report done|blocked|declined") {
 		t.Fatalf("the agent is told to report back, blocked included: %q", outcome)
 	}
-	if !strings.Contains(m.notice, "asked the agent to open a PR") {
+	if !strings.Contains(m.notice, "asked the agent to commit & PR") {
 		t.Fatalf("the notice says so: %q", m.notice)
 	}
 }
@@ -118,7 +119,7 @@ func TestTheGitFollowUpNamesEachRepoCurrentBranch(t *testing.T) {
 		t.Fatalf("the commit text names the branches, sorted by repo: %q", text)
 	}
 	record.GitFollowUp = store.GitFollowUpPullRequest
-	if text := agentEditGitFollowUpText(record); !strings.Contains(text, "the current branch is (repo: fix-thing, zeta: main) — if the user already agreed on that branch") {
+	if text := agentEditGitFollowUpText(record); !strings.Contains(text, "the current branch is (repo: fix-thing, zeta: main) — check whether the current branch is the default branch or has an open PR") {
 		t.Fatalf("the PR text names the branches: %q", text)
 	}
 }

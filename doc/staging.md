@@ -79,4 +79,4 @@ Several agents may edit one file; their edits apply one at a time in arrival ord
 - `SettleFile` — records a result on a pending session's file, saved like an edit.
 - `Load` — picks up pending sessions from an earlier run at startup.
 
-*Plus small helpers: `AgentLabel`, `AgentNames`, `agentList`, `stoppedAgents`, `Snapshot`, `Pending`, `Finished`, `Log`, `WithClock`, `DiskMatchesBase`, `setFor`, `dropIfEmpty`, `readBase`, `readDisk`, `fileIn`, `pendingSet`, `applyFile`, `noSession`, `replaceText`, `matchLinesText`, `lineAt`, `lineCount`, `splitLines`, `countFiles`, `abs`.*
+*Plus small helpers: `AgentLabel`, `AgentNames`, `agentList`, `stoppedAgents`, `Snapshot`, `Pending`, `Finished`, `Log`, `WithClock`, `WaitSandboxCleanup`, `DiskMatchesBase`, `setFor`, `dropIfEmpty`, `readBase`, `readDisk`, `fileIn`, `pendingSet`, `applyFile`, `noSession`, `replaceText`, `matchLinesText`, `lineAt`, `lineCount`, `splitLines`, `countFiles`, `abs`.*

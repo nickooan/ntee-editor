@@ -29,6 +29,7 @@ const (
 	choiceQuitEditor                             // Ctrl+C / Ctrl+Q: quit or cancel — in quitConfirm, above every other overlay
 	choiceJumpBackToAgent                        // a session ended under Rex — counting down to the agent's tab; payload in rexJumpBack
 	choiceOutsideEdit                            // allow an agent's edit to a file outside the project — payload in outsideEdits.asks
+	choiceOpCommand                              // allow an agent's create/update/delete of a Ctrl+R op-command — payload in opCommandAsks.asks
 )
 
 // overlayLineStyle is how one body line of a choice overlay is drawn.
@@ -228,6 +229,8 @@ func (m Model) handleChoiceKey(key string) (tea.Model, tea.Cmd) {
 		return m.finishJumpBack(chosen == 0)
 	case choiceOutsideEdit:
 		return m.resolveOutsideEditAsk(chosen == 0)
+	case choiceOpCommand:
+		return m.resolveOpCommandAsk(chosen == 0)
 	}
 	return m, nil
 }

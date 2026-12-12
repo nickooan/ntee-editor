@@ -218,7 +218,7 @@ func (m Model) handleAgentEditsFinished(msg agentEditsFinishedMsg) (tea.Model, t
 	m = m.agentEditSessionOver(msg.session, msg.record)
 	outcome := "edit session " + msg.session + " " + msg.record.Outcome
 	if agentEditGitFollowUpText(msg.record) != "" {
-		outcome += " · asked the agent to " + map[store.AgentEditGitFollowUp]string{store.GitFollowUpCommit: "commit", store.GitFollowUpPullRequest: "open a PR"}[msg.record.GitFollowUp]
+		outcome += " · asked the agent to " + map[store.AgentEditGitFollowUp]string{store.GitFollowUpCommit: "commit", store.GitFollowUpPullRequest: "commit & PR"}[msg.record.GitFollowUp]
 		if !agentHeard {
 			outcome += " (no agent is waiting now — it hears on its next wait)"
 		} else {

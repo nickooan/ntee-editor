@@ -21,7 +21,11 @@ const (
 	// sender's limit for write, replace and delete, stays above it.
 	OutsideConfirmWait = 5 * time.Minute
 	OutsideEditTimeout = OutsideConfirmWait + 15*time.Second
-	RecallTimeout      = 30 * time.Second
+	// OpCommandConfirmWait is how long the editor holds an op-command change
+	// while the user decides; OpCommandWriteTimeout stays above it.
+	OpCommandConfirmWait  = 5 * time.Minute
+	OpCommandWriteTimeout = OpCommandConfirmWait + 15*time.Second
+	RecallTimeout         = 30 * time.Second
 	// EditorRecallWait is how long the editor holds a recall for the user's
 	// choice on the jump-back countdown, under RecallTimeout.
 	EditorRecallWait = 25 * time.Second
@@ -30,9 +34,11 @@ const (
 // Replies to an edit of a file outside the project, which the editor writes
 // at once instead of staging.
 const (
-	PhraseOutsideApplied  = "written outside the project"
-	PhraseOutsideRejected = "the user rejected"
-	PhraseOutsideNoAnswer = "no answer from the user"
+	PhraseOutsideApplied    = "written outside the project"
+	PhraseOutsideRejected   = "the user rejected"
+	PhraseOutsideNoAnswer   = "no answer from the user"
+	PhraseOpCommandRejected = "the user rejected"
+	PhraseOpCommandNoAnswer = "no answer from the user"
 	// PhraseRecallJumped, PhraseRecallStayed, PhraseRecallBusy: how a
 	// recall ended.
 	PhraseRecallJumped = "jumped the user back"

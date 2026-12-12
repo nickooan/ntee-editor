@@ -96,11 +96,12 @@ type Registry struct {
 	sandboxDir string
 	// cloner makes the sandboxes' copies: treeclone, unless a test on a
 	// filesystem that cannot clone swaps it (WithSandboxCloner).
-	cloner    sandboxCloner
-	sandboxMu sync.Mutex
-	sandboxes map[string]*sandboxState
-	repoMu    sync.Mutex
-	repoCache map[string]string
+	cloner           sandboxCloner
+	sandboxMu        sync.Mutex
+	sandboxes        map[string]*sandboxState
+	sandboxTrashWait sync.WaitGroup
+	repoMu           sync.Mutex
+	repoCache        map[string]string
 	// versions keeps recent file contents by version (versions.go).
 	versions *versionCache
 

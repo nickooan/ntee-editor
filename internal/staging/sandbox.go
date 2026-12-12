@@ -191,11 +191,19 @@ func (r *Registry) DropSandbox(session string) {
 		state.mu.Unlock()
 		return
 	}
+	r.sandboxTrashWait.Add(1)
 	go func() {
+		defer r.sandboxTrashWait.Done()
 		state.mu.Lock()
 		defer state.mu.Unlock()
 		r.dropStaleSandbox(state, box)
 	}()
+}
+
+// WaitSandboxCleanup waits for any background sandbox removal goroutines to
+// finish (so tests using t.TempDir never race with TempDir cleanup).
+func (r *Registry) WaitSandboxCleanup() {
+	r.sandboxTrashWait.Wait()
 }
 
 // dropStaleSandbox trashes a box marked stale; the caller holds state.mu.
@@ -219,7 +227,7 @@ func (r *Registry) sweepSandboxes() {
 	for _, entry := range entries {
 		name := entry.Name()
 		if strings.HasPrefix(name, sandboxTrashPrefix) {
-			go os.RemoveAll(filepath.Join(r.sandboxDir, name))
+			r.removeSandboxTrashAsync(filepath.Join(r.sandboxDir, name))
 			continue
 		}
 		if _, ok := r.Snapshot(name); !ok {
@@ -254,7 +262,15 @@ func (r *Registry) trashSandbox(box string) {
 		os.RemoveAll(box)
 		return
 	}
-	go os.RemoveAll(trash)
+	r.removeSandboxTrashAsync(trash)
+}
+
+func (r *Registry) removeSandboxTrashAsync(path string) {
+	r.sandboxTrashWait.Add(1)
+	go func() {
+		defer r.sandboxTrashWait.Done()
+		os.RemoveAll(path)
+	}()
 }
 
 // copyUnit clones one workspace unit into the box at the same relative

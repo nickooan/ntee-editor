@@ -41,6 +41,10 @@ type Config struct {
 	// for the user's OK on a file outside the project; zero means
 	// extmsg.OutsideEditTimeout.
 	OutsideEditTimeout time.Duration
+	// OpCommandTimeout bounds op_command_create, op_command_update and
+	// op_command_delete, which may wait for the user's OK in the editor;
+	// zero means extmsg.OpCommandWriteTimeout.
+	OpCommandTimeout time.Duration
 	// RecallTimeout bounds recall_user; zero means extmsg.RecallTimeout.
 	RecallTimeout time.Duration
 	// RexEnv is the Rex terminal environment inherited by the MCP process: the
@@ -112,6 +116,9 @@ func Serve(ctx context.Context, input io.Reader, output io.Writer, config Config
 	}
 	if config.OutsideEditTimeout == 0 {
 		config.OutsideEditTimeout = extmsg.OutsideEditTimeout
+	}
+	if config.OpCommandTimeout == 0 {
+		config.OpCommandTimeout = extmsg.OpCommandWriteTimeout
 	}
 	if config.RecallTimeout == 0 {
 		config.RecallTimeout = extmsg.RecallTimeout

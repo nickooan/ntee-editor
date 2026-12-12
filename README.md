@@ -154,6 +154,21 @@ Pressing `a` offers **Apply only**, **Apply & commit**, or **Apply & commit & PR
 </tr>
 </table>
 
+### Why a CoW Sandbox Instead of `git worktree`?
+
+Each edit session gets its own **independent copy-on-write sandbox** (`~/.ntee-editor/external/<hash>/sandboxes/<session>/`), isolated from other sessions and from your working tree. `ntee` uses CoW clones instead of `git worktree` because they solve different jobs:
+
+| Dimension | `ntee` CoW Sandbox (APFS / btrfs) | `git worktree` |
+|---|---|---|
+| **Speed & disk usage** | Instant (`clonefile` on macOS, `FICLONE` on btrfs); zero extra disk blocks until written | Checks out tracked files from `.git`; slower on large repos and duplicates bytes |
+| **Untracked deps & config** | Includes `node_modules`, `.venv`, `target/`, `.env`, and build caches at zero cost — tests run immediately | Tracked files only — every worktree needs dependency installs and `.env` setup |
+| **Uncommitted local edits** | Preserved — tests run against your real workspace + the session's staged edits | Checks out `HEAD` only, ignoring dirty edits already in your working tree |
+| **Multi-repo & parallel sessions** | Mirrors multi-repo workspaces (`Ctrl+W`) and non-git folders; no git branch or index locks; stacked sessions stay isolated | Per-repo only; two worktrees cannot share a branch; shares `.git` metadata |
+| **Filesystem portability** | Requires APFS (macOS) or btrfs (Linux); gracefully skips on `ext4` | Works on any filesystem and OS |
+
+- **Choose `ntee`'s CoW sandbox** for **human-in-the-loop review on your active branch** — including multiple agents collaborating or running independent sessions in parallel without touching disk until you approve.
+- **Choose `git worktree`** for **autonomous, long-running background workers on separate git branches** where each agent needs its own checked-out branch on disk from minute one to run generators, make multi-step commits, and open independent PRs without switching your active branch.
+
 ---
 
 ## Highlight Code, Ask Your Agent

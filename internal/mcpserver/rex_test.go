@@ -154,8 +154,9 @@ func TestRexToolsList(t *testing.T) {
 				}
 			}
 		}
-		if !strings.Contains(instructions, "back_to_agent: true") || !strings.Contains(instructions, "Pass no Rex ids") {
-			t.Fatalf("expected Rex instructions, got:\n%s", instructions)
+		if !strings.Contains(instructions, "back_to_agent: true") || !strings.Contains(instructions, "Pass no Rex ids") ||
+			!strings.Contains(instructions, "Commit & PR after applying:") || !strings.Contains(instructions, "call recall_user to bring the user back") {
+			t.Fatalf("expected Rex instructions including commit & PR recall rule, got:\n%s", instructions)
 		}
 	})
 
@@ -167,8 +168,11 @@ func TestRexToolsList(t *testing.T) {
 				t.Fatalf("%s lists back_to_agent outside Rex", tool.Name)
 			}
 		}
-		if strings.Contains(instructions, "Rex") {
-			t.Fatalf("instructions mention Rex outside Rex")
+		if strings.Contains(instructions, "Rex") || strings.Contains(instructions, "recall_user") {
+			t.Fatalf("instructions mention Rex or recall_user outside Rex")
+		}
+		if !strings.Contains(instructions, "asks to commit & PR") || !strings.Contains(instructions, "push to that existing PR") {
+			t.Fatalf("non-Rex instructions should still include commit & PR rule:\n%s", instructions)
 		}
 	})
 

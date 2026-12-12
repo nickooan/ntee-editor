@@ -98,7 +98,7 @@ type AgentEditGitFollowUp string
 const (
 	GitFollowUpNone        AgentEditGitFollowUp = "none"         // apply only: the agent leaves git alone
 	GitFollowUpCommit      AgentEditGitFollowUp = "commit"       // commit the applied files on the current branch
-	GitFollowUpPullRequest AgentEditGitFollowUp = "pull-request" // a new branch (name agreed with the user), commit, push, open a PR
+	GitFollowUpPullRequest AgentEditGitFollowUp = "pull-request" // commit & PR: push to an existing open PR or create a new branch and open a PR (confirmed with the user)
 )
 
 // AgentEditChangeRequest is the user asking a ready session's agents for

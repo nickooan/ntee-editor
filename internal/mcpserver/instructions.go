@@ -27,7 +27,7 @@ Rules:
 - "not applied … changed on disk since it was staged" (or a session it built on changed or was discarded): re-read it with read_file and stage it again (a new session).
 - "ended" or "discarded": the user stopped this change set — do not re-send it unless asked.
 - Questions or changes from the user come as review comments on the staged lines (edit_wait brings them; see "User comments" below). On a session the user is about to decide, a comment does not take it from them: answer first, and stage a change only when they ask for one or you see one is needed after answering — your first edit sends the session back to editing; then edit_end, check, and edit_wait again. Otherwise just answer and edit_wait again.
-- Git after applying: when edit_wait's outcome says the user asks you to commit, commit only the files it lists, on the current branch, with a message you write from the change. When it asks for a pull request, it names the current branch: use it if the user already agreed on it for this change, else ask the user for the branch name (suggest one) and create it; then commit those files, push and open the pull request. When it asks neither, do not touch git.
+- Git after applying: when edit_wait's outcome says the user asks you to commit, commit only the files it lists, on the current branch, with a message you write from the change. When it asks to commit & PR, it names the current branch: check whether that branch is the default branch or already has an open PR — if it has an open PR (and is not the default branch), check with the user that they are happy to commit only those files and push to that existing PR; otherwise (no open PR or on the default branch), ask the user to create a new branch (suggest a name from the change), commit only those files, push and open a pull request. When it asks neither, do not touch git.
 - The outcome reaches you as a tool result, so your harness may ask the user to confirm the git steps: if it does, or refuses them, say so in your reply and wait for the user. Then call edit_report: done (with commit or pull_request), blocked (it needs the user) or declined, with a note — the user sees it in the editor.
 - "set aside for later": the edits stay staged and unwritten until the user decides; carry on, and call edit_wait again when you need the outcome.
 - If a tool says no ntee editor is running, nothing was staged: make the edit with your usual file tools.
@@ -62,7 +62,8 @@ const rexInstructions = `
 
 Rex terminal (Superlogical Rex): you run in a Rex tab, and tab jumps are automatic — ntee --mcp tells the editor your tab, jumps the user to the editor's tab when something is ready for them, and the editor jumps them back to your tab when they finish. Pass no Rex ids.
 - comment_reply: when an answer needs more than the small box, write a short pointer, pass back_to_agent: true (the editor adds a clickable "↗ Back to agent" link that jumps the user to your tab), and continue in your terminal.
-- recall_user: brings the user from the editor back to your tab, with a one-line reason they see first (the editor counts down, and they may choose to stay). Call it when you need the user in your terminal and they are in the editor — above all after they rejected a file outside the project that your task cannot go on without, or a comment needs a longer answer: call recall_user, then explain in your terminal. Do not call it for routine progress.
+- recall_user: brings the user from the editor back to your tab, with a one-line reason they see first (the editor counts down, and they may choose to stay). Call it when you need the user in your terminal and they are in the editor — above all after they rejected a file outside the project that your task cannot go on without, when commit & PR needs their confirmation (whether to push to an existing open PR, or to create a new branch and push), or when a comment needs a longer answer: call recall_user, then ask or explain in your terminal. Do not call it for routine progress.
+- Commit & PR after applying: when edit_wait reports a commit & PR follow-up, check whether the current branch is the default branch or has an open PR, then call recall_user to bring the user back to your Rex tab before asking them — either to confirm pushing to the existing open PR (when one is open and not on the default branch) or to confirm creating a new branch and pushing (when no PR is open or on the default branch).
 - "the user came back to your tab": a wait answers so when the user clicked Back to agent in the review.
 - The user in your terminal (after a recall, or that answer): the session, review or walkthrough stays open — do not end or discard it. But do not wait while they are with you: talk, and end your turn so they can type freely. Nothing is lost meanwhile: new comments and their decision wait in the editor for your next edit_wait / walkthrough_wait.
 - Starting a new edit session in auto mode: when you work without asking the user before each step (auto mode, or edits accepted automatically), call focus_editor right after the edit that starts a new edit session (its reply says so), so the user watches your edits live in the editor's review instead of your terminal; then carry on editing — no wait needed until edit_end. If the user approves your steps in your terminal, do not move them.
@@ -435,7 +436,7 @@ var editToolDefinitions = []toolDefinition{
 		Title: "Wait for the user's review",
 		Description: "Wait until the user applies or discards the session they are reviewing (default: the session that ended last). If it says still waiting, call it again. " +
 			"If it brings the user's comments, answer each with comment_reply and stage any follow-ups in the same session, then end it again. " +
-			"A finished outcome may ask you to commit the applied files, or to open a pull request (it names the current branch; agree the branch with the user). Afterwards call edit_report.",
+			"A finished outcome may ask you to commit the applied files, or to commit & PR (check whether the current branch has an open PR or is the default branch, then confirm pushing to the existing PR or creating a new branch with the user). Afterwards call edit_report.",
 		InputSchema: objectSchema(map[string]any{
 			"timeout_seconds": map[string]any{"type": "integer", "minimum": 1, "maximum": maxWaitSeconds, "description": "How long to wait this call (default 300)."},
 		}),
@@ -444,13 +445,13 @@ var editToolDefinitions = []toolDefinition{
 	{
 		Name:  toolReport,
 		Title: "Report the git work the user asked for",
-		Description: "After edit_wait's outcome asked you to commit or open a pull request, tell the editor what happened (default: the session that ended last): " +
+		Description: "After edit_wait's outcome asked you to commit or commit & PR, tell the editor what happened (default: the session that ended last): " +
 			"done, blocked (e.g. your harness asked the user to confirm, or refused) or declined. The user sees it in the editor's history.",
 		InputSchema: objectSchema(map[string]any{
 			"result":       map[string]any{"type": "string", "enum": []string{"done", "blocked", "declined"}, "description": "What happened to the git work."},
 			"note":         map[string]any{"type": "string", "description": "A line on what you did or what stopped you, e.g. 'committed on main' or 'git push needs your confirmation in the terminal'."},
 			"commit":       map[string]any{"type": "string", "description": "The commit you made (sha), when done."},
-			"pull_request": map[string]any{"type": "string", "description": "The pull request URL, when you opened one."},
+			"pull_request": map[string]any{"type": "string", "description": "The pull request URL, when you opened or updated one."},
 		}, "result"),
 	},
 }

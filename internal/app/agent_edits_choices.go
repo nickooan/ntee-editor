@@ -32,10 +32,9 @@ func agentEditsReadyChoice(record store.AgentEditSession) choiceOverlay {
 }
 
 // agentEditApplyChoice confirms applying a session, and asks what the agent
-// should do in git afterwards: nothing, commit, or a new branch with a pull
-// request. The git choices are offered only when every staged file is in a
-// git repo the editor knows of. It returns the follow-up behind each choice
-// but the last (Cancel).
+// should do in git afterwards: nothing, commit, or commit & PR. The git
+// choices are offered only when every staged file is in a git repo the editor
+// knows of. It returns the follow-up behind each choice but the last (Cancel).
 func (m Model) agentEditApplyChoice(record store.AgentEditSession) (choiceOverlay, []store.AgentEditGitFollowUp) {
 	choice := choiceOverlay{kind: choiceApplyAgentEdits, title: "Apply edit session " + record.Session + "?"}
 	choice.body = append(choice.body, overlayLine{text: "write " + countText(len(record.Files), "file") + " to disk", style: overlayLineStrong})
@@ -64,8 +63,8 @@ func (m Model) agentEditApplyChoice(record store.AgentEditSession) (choiceOverla
 		return choice, []store.AgentEditGitFollowUp{store.GitFollowUpNone}
 	}
 	choice.body = append(choice.body,
-		overlayLine{text: "then the agent: commits in " + strings.Join(repos, ", ") + ", or opens a PR on a new branch (it asks you the name) — Apply only leaves git alone", style: overlayLineDim})
-	choice.choices = []string{apply + " only", apply + " & commit", apply + " & new PR", "Cancel"}
+		overlayLine{text: "then the agent: commits in " + strings.Join(repos, ", ") + ", or commits & PRs (asks you to push to an existing open PR or create a new branch) — Apply only leaves git alone", style: overlayLineDim})
+	choice.choices = []string{apply + " only", apply + " & commit", apply + " & commit & PR", "Cancel"}
 	return choice, []store.AgentEditGitFollowUp{store.GitFollowUpNone, store.GitFollowUpCommit, store.GitFollowUpPullRequest}
 }
 

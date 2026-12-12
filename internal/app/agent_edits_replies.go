@@ -192,9 +192,10 @@ func agentEditGitFollowUpText(record store.AgentEditSession) string {
 		return " · the user asks you to commit the applied files on the current branch" + branches + ": commit only " + files +
 			", with a message you write from the change — no new branch, no push" + afterwards
 	}
-	return " · the user asks for a pull request: the current branch is" + cmp.Or(branches, " unknown") +
-		" — if the user already agreed on that branch for this change, use it; otherwise first ask them for the branch name (suggest one from the change) and create it; then commit only " +
-		files + ", push it and open the pull request" + afterwards
+	return " · the user asks to commit & PR: the current branch is" + cmp.Or(branches, " unknown") +
+		" — check whether the current branch is the default branch or has an open PR: if it has an open PR (and is not the default branch), check with the user that they are happy to commit only " +
+		files + " and push to that existing PR; otherwise (no open PR or on the default branch), ask the user to create a new branch (suggest a name from the change), commit only " +
+		files + ", push it and open a pull request" + afterwards
 }
 
 // gitBranchesText is " (repo: branch, …)" for the outcome text, sorted by

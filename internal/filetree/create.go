@@ -15,7 +15,7 @@ import (
 // verbatim); lexical is the plain cleaned join, suitable for display and for
 // operations that must act on a link rather than its target. ok is false on
 // any escape or resolution failure.
-func containedPath(root, rel string) (lexical, real string, ok bool) {
+func resolveJailRoot(root string) (resolvedRoot, realRoot string, ok bool) {
 	if root == "" {
 		return "", "", false
 	}
@@ -23,14 +23,26 @@ func containedPath(root, rel string) (lexical, real string, ok bool) {
 	if err != nil {
 		return "", "", false
 	}
-	lexical = filepath.Join(resolvedRoot, filepath.FromSlash(rel))
-	if !isInsideRoot(resolvedRoot, lexical) {
-		return "", "", false
-	}
 	// The root itself may be a symlink (darwin's /tmp → /private/tmp), so
 	// containment must be re-checked in fully-resolved space.
-	realRoot, err := filepath.EvalSymlinks(resolvedRoot)
+	realRoot, err = filepath.EvalSymlinks(resolvedRoot)
 	if err != nil {
+		return "", "", false
+	}
+	return resolvedRoot, realRoot, true
+}
+
+func containedPath(root, rel string) (lexical, real string, ok bool) {
+	resolvedRoot, realRoot, ok := resolveJailRoot(root)
+	if !ok {
+		return "", "", false
+	}
+	return containedPathResolved(resolvedRoot, realRoot, rel)
+}
+
+func containedPathResolved(resolvedRoot, realRoot, rel string) (lexical, real string, ok bool) {
+	lexical = filepath.Join(resolvedRoot, filepath.FromSlash(rel))
+	if !isInsideRoot(resolvedRoot, lexical) {
 		return "", "", false
 	}
 	// Resolve the deepest existing ancestor of the target, carrying the

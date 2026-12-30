@@ -334,4 +334,5 @@ func applyUIPalette(palette uiPalette) {
 	clear(segStyles)
 	clear(segRunEnds)
 	clearStyleRunEnds()
+	rebuildCoreRunEnds()
 }

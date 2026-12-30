@@ -49,18 +49,26 @@ func CreateMultilineSearchRegex(query string) *regexp.Regexp {
 
 // FindSearchMatches returns every match of query across content.
 func FindSearchMatches(content, query string) []SearchMatch {
-	if CreateSearchRegex(query) == nil {
+	if query == "" {
 		return nil
 	}
 	return FindSearchMatchesInLines(strings.Split(content, "\n"), query)
 }
 
 // FindSearchMatchesInLines is FindSearchMatches over content already split on
-// "\n", for callers that keep the split lines.
+// "\n", for callers that keep the split lines. Plain literal queries (and
+// invalid regexes that fall back to literal matching) scan with strings.Index
+// instead of the regexp engine.
 func FindSearchMatchesInLines(lines []string, query string) []SearchMatch {
-	re := CreateSearchRegex(query)
-	if re == nil {
+	if query == "" {
 		return nil
+	}
+	if regexp.QuoteMeta(query) == query {
+		return findLiteralMatchesInLines(lines, query)
+	}
+	re, err := regexp.Compile(query)
+	if err != nil {
+		return findLiteralMatchesInLines(lines, query)
 	}
 
 	var matches []SearchMatch
@@ -70,6 +78,25 @@ func FindSearchMatchesInLines(lines []string, query string) []SearchMatch {
 				continue
 			}
 			matches = append(matches, SearchMatch{LineIndex: lineIndex, Start: loc[0], End: loc[1]})
+		}
+	}
+	return matches
+}
+
+func findLiteralMatchesInLines(lines []string, query string) []SearchMatch {
+	queryLen := len(query)
+	var matches []SearchMatch
+	for lineIndex, line := range lines {
+		offset := 0
+		for offset+queryLen <= len(line) {
+			found := strings.Index(line[offset:], query)
+			if found < 0 {
+				break
+			}
+			start := offset + found
+			end := start + queryLen
+			matches = append(matches, SearchMatch{LineIndex: lineIndex, Start: start, End: end})
+			offset = end
 		}
 	}
 	return matches

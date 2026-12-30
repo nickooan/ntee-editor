@@ -13,8 +13,16 @@ import (
 // pane rendered by paneStyle, joined by lipgloss. composeFrame must match it
 // byte for byte.
 func composeFrameWithLipgloss(pieces framePieces) string {
-	sidebar := paneStyle.Width(pieces.sidebarWidth).Height(pieces.bodyHeight).Render(fitPaneLinesBefore(pieces.sidebarBody, pieces.sidebarWidth-4))
-	mainPane := paneStyle.Width(pieces.mainWidth).Height(pieces.bodyHeight).Render(fitPaneLinesBefore(pieces.mainBody, pieces.mainWidth-4))
+	sidebarBody := pieces.sidebarBody
+	if pieces.sidebarRows != nil {
+		sidebarBody = strings.Join(pieces.sidebarRows, "\n")
+	}
+	mainBody := pieces.mainBody
+	if pieces.mainRows != nil {
+		mainBody = strings.Join(pieces.mainRows, "\n")
+	}
+	sidebar := paneStyle.Width(pieces.sidebarWidth).Height(pieces.bodyHeight).Render(fitPaneLinesBefore(sidebarBody, pieces.sidebarWidth-4))
+	mainPane := paneStyle.Width(pieces.mainWidth).Height(pieces.bodyHeight).Render(fitPaneLinesBefore(mainBody, pieces.mainWidth-4))
 	body := lipgloss.JoinHorizontal(lipgloss.Top, sidebar, mainPane)
 	return lipgloss.JoinVertical(lipgloss.Left, pieces.header, body, pieces.status)
 }

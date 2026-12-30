@@ -182,3 +182,86 @@ func TestFilterDirPrefixCaseInsensitive(t *testing.T) {
 		t.Fatalf("order = %q, %q", corpus[matches[0].Index], corpus[matches[1].Index])
 	}
 }
+
+func TestFilterTopMatchesFilterPrefixExactly(t *testing.T) {
+	corpus := []string{
+		"internal/app/render.go",
+		"internal/app/render_diff.go",
+		"internal/app/render_overlay.go",
+		"internal/app/render_review.go",
+		"internal/app/render_panel.go",
+		"internal/store/store.go",
+		"internal/syntax/syntax.go",
+		"internal/fuzzy/fuzzy.go",
+		"docs/Résumé.md",
+		"cmd/ntee/main.go",
+		"README.md",
+	}
+	prepared := Prepare(corpus)
+	for _, query := range []string{"", "r", "re", "ren", "internal/app/", "rés", "z"} {
+		full := Filter(query, prepared)
+		for _, limit := range []int{1, 3, 5, 20} {
+			got := FilterTop(query, prepared, limit)
+			want := full
+			if len(want) > limit {
+				want = want[:limit]
+			}
+			if len(got) != len(want) {
+				t.Fatalf("query %q limit %d: len got=%d want=%d", query, limit, len(got), len(want))
+			}
+			for i := range want {
+				if got[i] != want[i] {
+					t.Fatalf("query %q limit %d idx %d: got %+v want %+v", query, limit, i, got[i], want[i])
+				}
+			}
+		}
+	}
+}
+
+func TestFilterSubsetMatchesFullFilterOnPrefixExtension(t *testing.T) {
+	corpus := []string{
+		"internal/app/render.go",
+		"internal/app/render_diff.go",
+		"internal/app/render_overlay.go",
+		"internal/app/review_mode.go",
+		"internal/filetree/filetree.go",
+		"docs/Résumé.md",
+	}
+	prepared := Prepare(corpus)
+	prev := Filter("re", prepared)
+	narrowed := FilterSubset("ren", prepared, prev)
+	full := Filter("ren", prepared)
+	if len(narrowed) != len(full) {
+		t.Fatalf("len got=%d want=%d", len(narrowed), len(full))
+	}
+	for i := range full {
+		if narrowed[i] != full[i] {
+			t.Fatalf("idx %d: got %+v want %+v", i, narrowed[i], full[i])
+		}
+	}
+}
+
+func TestASCIIFastPathMatchesRuneScorer(t *testing.T) {
+	corpus := []string{
+		"internal/app/keys_edit.go",
+		"Internal/App/KeysEdit.go",
+		"a_b-c.d/e f/TestFile.go",
+		"very/deeply/nested/path/with/many/segments/render_overlay.go",
+	}
+	prepared := Prepare(corpus)
+	for _, query := range []string{"k", "ke", "keys", "Edit", "ren_ov", "a/e/t"} {
+		qRunes := []rune(strings.ToLower(query))
+		qBytes, qMask, qASCII := prepareASCIIQuery(query)
+		if !qASCII {
+			t.Fatalf("expected ASCII query for %q", query)
+		}
+		for i := range prepared {
+			c := &prepared[i]
+			wantScore, _, wantOK := align(qRunes, c.Text, c.baseStart, false)
+			gotScore, gotOK := scoreCandidate(c, qBytes, qMask, true, nil, query)
+			if gotOK != wantOK || gotScore != wantScore {
+				t.Fatalf("query %q cand %q: got (%d,%v) want (%d,%v)", query, c.Text, gotScore, gotOK, wantScore, wantOK)
+			}
+		}
+	}
+}

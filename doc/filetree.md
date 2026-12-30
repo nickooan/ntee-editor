@@ -59,7 +59,7 @@ The files divide the work cleanly:
 
 ### create.go
 
-`containedPath` is the jail. It joins a root-relative path to the root, checks containment lexically, then resolves symlinks (including a possibly-symlinked root — macOS's `/tmp` → `/private/tmp`) and checks again in resolved space, carrying any not-yet-existing tail along verbatim. It returns both the lexical path (for display, and for acting on a link itself) and the resolved one; `ok` is false on any escape.
+`containedPath` is the jail. It calls `resolveJailRoot` to resolve the root's absolute and symlink-resolved paths, then `containedPathResolved` joins a root-relative path to the root, checks containment lexically, resolves symlinks, and checks again in resolved space, carrying any not-yet-existing tail along verbatim. It returns both the lexical path (for display, and for acting on a link itself) and the resolved one; `ok` is false on any escape.
 
 `resolveInsideRoot` layers on the stricter create/remove rules: absolute paths are rejected up front (a `filepath.Join` would silently swallow them), and the root itself is never a valid target. It returns the lexical path because `Remove` on a symlink must delete the link, not its target — but the link's resolution is still verified, so a link pointing outside the root is refused rather than removed.
 
@@ -67,7 +67,7 @@ The files divide the work cleanly:
 
 ### viewfile.go
 
-`ReadViewFile` loads a file for viewing/editing through the jail. Read errors surface *as the file content* (the caller just displays them), and `looksBinary` — the classic NUL-byte-in-the-first-8KB heuristic — flags native files so the editor doesn't render garbage. `ReadContainedFile` is the same jailed read for callers that must tell outcomes apart — review mode treats a missing file as a deletion — so it returns the error instead (`fs.ErrNotExist` for a missing file, `fs.ErrInvalid` for a jail escape). `IsContained` is the jail check alone, for paths named by outside callers (external messages) whether or not they exist yet. `LooksBinary` exposes the binary sniff to the one caller that reads outside the jail: agents' edits to files outside the project ([outsidefiles.md](outsidefiles.md)).
+`ReadViewFile` loads a file for viewing/editing through the jail. Read errors surface *as the file content* (the caller just displays them), and `looksBinary` — the classic NUL-byte-in-the-first-8KB heuristic — flags native files so the editor doesn't render garbage. `NewJailedReader` / `JailedReader.ReadTextMax` resolve the root's symlinks once for bulk reads (repo grep indexing) and stat-reject oversized or non-regular files before reading their contents. `ReadContainedFile` is the same jailed read for callers that must tell outcomes apart — review mode treats a missing file as a deletion — so it returns the error instead (`fs.ErrNotExist` for a missing file, `fs.ErrInvalid` for a jail escape). `IsContained` is the jail check alone, for paths named by outside callers (external messages) whether or not they exist yet. `LooksBinary` exposes the binary sniff to the one caller that reads outside the jail: agents' edits to files outside the project ([outsidefiles.md](outsidefiles.md)).
 
 `WriteViewFile` is the jailed atomic save; the write itself is `WriteFileAtomic` (shared with the staging sandbox): temp file in the target's directory, content written, permissions copied from the existing file (the given mode for new ones), then a rename over the target. Saving through an in-root symlink replaces the resolved file and leaves the link intact.
 
@@ -91,7 +91,7 @@ The files divide the work cleanly:
 
 ### inputsuggest.go
 
-`BuildInputSuggestions` powers the query-bar popup in three stages: exact and prefix matches run over the *visible* tree entries (preserving directory-path navigation), then a fuzzy stage runs score-ranked over the full file-and-directory corpus so keywords reach into collapsed directories. Results are deduped by path, ordered exact ++ prefix ++ fuzzy, and capped (the `MaxInputSuggestions` cap of 200 is deliberately large so ↓ can walk every match, not just one screenful).
+`BuildInputSuggestions` powers the query-bar popup in three stages: exact and prefix matches run over the *visible* tree entries (preserving directory-path navigation), then a fuzzy stage runs `fuzzy.FilterTop` over the full file-and-directory corpus so keywords reach into collapsed directories without sorting tens of thousands of discarded matches. Results are deduped by path, ordered exact ++ prefix ++ fuzzy, and capped (the `MaxInputSuggestions` cap of 200 is deliberately large so ↓ can walk every match, not just one screenful).
 
 `PrepareCorpus` pre-runs `fuzzy.Prepare` over the concatenated files+dirs corpus, for callers that keep it alive across keystrokes instead of re-preparing per call.
 

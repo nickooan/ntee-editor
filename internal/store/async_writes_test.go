@@ -75,6 +75,52 @@ func (g *gatedMemory) LoadDraft(path string) (Draft, bool) {
 	return g.Memory.LoadDraft(path)
 }
 
+func (g *gatedMemory) SaveTabsFor(scope string, t Tabs) error {
+	<-g.gate
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.Memory.SaveTabsFor(scope, t)
+}
+
+func (g *gatedMemory) LoadTabsFor(scope string) (Tabs, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.Memory.LoadTabsFor(scope)
+}
+
+func (g *gatedMemory) SaveSession(s Session) error {
+	<-g.gate
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.Memory.SaveSession(s)
+}
+
+func (g *gatedMemory) LoadSession() (Session, bool) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.Memory.LoadSession()
+}
+
+func (g *gatedMemory) TouchOpened(f OpenedFile) error {
+	<-g.gate
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.Memory.TouchOpened(f)
+}
+
+func (g *gatedMemory) DeleteOpenedUnder(rel string) error {
+	<-g.gate
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.Memory.DeleteOpenedUnder(rel)
+}
+
+func (g *gatedMemory) RecentFiles(limit int) []OpenedFile {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.Memory.RecentFiles(limit)
+}
+
 func newGatedWrites() (*AsyncWrites, *gatedMemory) {
 	inner := &gatedMemory{Memory: NewMemory(), gate: make(chan struct{})}
 	return NewAsyncWrites(inner), inner
@@ -180,6 +226,9 @@ func TestScopedStashDraftKeepsTheRepoPrefix(t *testing.T) {
 	if _, ok := scoped.LoadDraft("a.go"); !ok {
 		t.Fatal("the scoped view reads its stash back")
 	}
+	// LoadDraft answers from pendingDrafts without flushing, so drain before
+	// inspecting the inner store directly.
+	writes.flush()
 	if draft, ok := inner.LoadDraft("repo/a.go"); !ok || draft.Path != "repo/a.go" {
 		t.Fatalf("the record is keyed by the workspace path: %+v %v", draft, ok)
 	}
@@ -194,6 +243,67 @@ func TestStashDraftWithoutAQueueSavesAtOnce(t *testing.T) {
 	if !ok || !slices.Equal(draftStepContents(draft), []string{"one"}) {
 		t.Fatalf("missing seqs are skipped and equal live content adds no step: %+v %v", draft, ok)
 	}
+}
+
+func TestAsyncWritesLoadDraftAnswersWithoutFlushing(t *testing.T) {
+	writes, inner := newGatedWrites()
+	must(t, writes.SnapshotPut("a.go", 1, "edit", "one"))
+	must(t, writes.StashDraft(DraftStash{Draft: Draft{Path: "a.go", Content: "two"}, StepSeqs: []int64{1}}))
+	// Gate is still closed: LoadDraft must assemble from pending state without blocking.
+	draft, ok := writes.LoadDraft("a.go")
+	if !ok || !slices.Equal(draftStepContents(draft), []string{"one", "two"}) {
+		t.Fatalf("queued stash should read without flushing: %+v %v", draft, ok)
+	}
+	must(t, writes.SaveDraft(Draft{Path: "b.go", Content: "saved", Steps: []DraftStep{{Kind: "edit", Content: "saved"}}}))
+	saved, ok := writes.LoadDraft("b.go")
+	if !ok || saved.Content != "saved" {
+		t.Fatalf("queued SaveDraft should read without flushing: %+v %v", saved, ok)
+	}
+	must(t, writes.DeleteDraft("b.go"))
+	if _, ok := writes.LoadDraft("b.go"); ok {
+		t.Fatal("queued DeleteDraft should hide draft immediately without flushing")
+	}
+	close(inner.gate)
+	must(t, writes.Close())
+}
+
+func TestAsyncWritesQueueTabsSessionAndOpened(t *testing.T) {
+	writes, inner := newGatedWrites()
+	tabs := Tabs{Paths: []string{"a.go", "b.go"}, Active: 1, Cursors: map[string]TabCursor{"a.go": {Cy: 5, Cx: 2}}}
+	must(t, writes.SaveTabs(tabs))
+	// Mutating the caller's slice/map must not corrupt the queued write.
+	tabs.Paths[0] = "mutated.go"
+	tabs.Cursors["a.go"] = TabCursor{Cy: 99, Cx: 99}
+
+	loadedTabs, ok := writes.LoadTabs()
+	if !ok || !slices.Equal(loadedTabs.Paths, []string{"a.go", "b.go"}) || loadedTabs.Cursors["a.go"] != (TabCursor{Cy: 5, Cx: 2}) {
+		t.Fatalf("queued tabs should read back immediately and be isolated from caller mutations: %+v %v", loadedTabs, ok)
+	}
+	if _, ok := inner.LoadTabs(); ok {
+		t.Fatal("tabs must not hit inner backend while writer waits")
+	}
+
+	session := Session{LastFile: "a.go", Repos: map[string]RepoSession{"r1": {LastFile: "x.go"}}}
+	must(t, writes.SaveSession(session))
+	session.Repos["r1"] = RepoSession{LastFile: "mutated.go"}
+	loadedSession, ok := writes.LoadSession()
+	if !ok || loadedSession.LastFile != "a.go" || loadedSession.Repos["r1"].LastFile != "x.go" {
+		t.Fatalf("queued session should read back immediately and be isolated: %+v %v", loadedSession, ok)
+	}
+	if _, ok := inner.LoadSession(); ok {
+		t.Fatal("session must not hit inner backend while writer waits")
+	}
+
+	must(t, writes.TouchOpened(OpenedFile{Path: "a.go", LastOpenedAt: 10}))
+	must(t, writes.TouchOpened(OpenedFile{Path: "b.go", LastOpenedAt: 20}))
+	must(t, writes.DeleteOpenedUnder("a.go"))
+	close(inner.gate)
+
+	recents := writes.RecentFiles(10)
+	if len(recents) != 1 || recents[0].Path != "b.go" {
+		t.Fatalf("RecentFiles should observe queued touches and deletes in order: %+v", recents)
+	}
+	must(t, writes.Close())
 }
 
 func must(t *testing.T, err error) {

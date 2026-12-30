@@ -19,6 +19,7 @@ The pipeline is short: filename → lexer → tokens → per-line segments.
 File map:
 
 - `syntax.go` — lexer resolution and the tokenize-and-bucket entry point.
+- `fast_lexers.go` — native zero-regex tokenizers for high-frequency languages (Go via `go/scanner`, JSON, TypeScript/JavaScript/TSX/JSX, and YAML) plus the shared `lineHighlightBuilder` slab coalescer.
 - `theme.go` — active chroma style, style selection, token-type → segment mapping.
 - `ntee.go` — lexical fragments shared by the two ntee-r1quest languages (comments, macros, strings, primitives).
 - `nts.go` — lexer for `.nts` request scripts.
@@ -30,7 +31,14 @@ File map:
 
 - `LexerFor(filename)` — resolves the lexer for a filename: custom `.nts`/`.ntd` lexers, then the `explicitLexers` extension map (Go, TypeScript, YAML, bash, GraphQL, ...), then chroma's own filename matcher. Returns nil when the file should render unstyled. Everything is wrapped in `chroma.Coalesce` so adjacent same-type tokens merge. Results are memoized in a mutex-guarded map (chroma's registry walk is expensive and this runs on every full re-highlight) — keyed by extension for the pinned tables, by basename for the registry fallback (chroma globs can match specific basenames like `CMakeLists.txt`).
 - `HighlightLinesWithStyle(filename, content, styleName)` — the same output in a named style, for the inspect panel's style preview. It resolves the style itself and caches segments per call (`segmentLookup`). It never takes `styleMu` or touches `activeStyle`, so browsing styles can't recolor the editor. Both entry points share `highlightWith`, which takes the token→segment function.
-- `HighlightLines(filename, content)` — the main entry point. It is slow, about 1 ms per KB, almost all of it in chroma's regexp lexers (`BenchmarkHighlightLines` measures Go, TS and YAML from 16 to 512 KB), so the app runs it on the UI goroutine only for small files. It reads the active style once (`currentStyle`, the only `styleMu` hold) and caches segments for that pass alone, so parallel passes — review loads, grep, previews — never contend on a lock per token. Normalizes line breaks first (chroma's `EnsureLF` converts a lone `\r` to `\n`, so counting the raw content would desync rows), then streams tokens from the lexer iterator (`it()`) into a flat 3-index-sliced segment slab, fast-pathing `\n` tokens and coalescing adjacent equal-style segments per line (`sameSegmentStyle`) so downstream ANSI rendering emits roughly half as many runs. The result always has exactly as many rows as `view.NormalizeLines(content)` would produce; nil means "no lexer, render plain".
+- `HighlightLines(filename, content)` — the main entry point. For high-frequency languages (`fastTokenizerFor` in `fast_lexers.go`), `highlightWith` runs a native zero-regex tokenizer mapped onto `chroma.TokenType` so every chroma style renders identically at tens-to-hundreds of MB/s instead of chroma's ~1 ms/KB `regexp2` path; all other languages fall back to `LexerFor` and chroma's iterator. Both paths stream into `lineHighlightBuilder` (a flat 3-index-sliced segment slab that splits multi-line tokens and coalesces adjacent equal-style segments per line via `sameSegmentStyle`). It reads the active style once (`currentStyle`, the only `styleMu` hold) and caches segments for that pass alone, so parallel passes never contend on a lock per token. Normalizes line breaks first (`view.NormalizeLineBreaks`) so lone `\r` matches line counts. The result always has exactly as many rows as `view.NormalizeLines(content)` would produce; nil means "no lexer, render plain".
+
+### fast_lexers.go
+
+- `fastTokenizerFor(filename)` — selects the native tokenizer for `.go` (`tokenizeGo` via stdlib `go/scanner`), `.json` (`tokenizeJSON`), `.ts`/`.tsx`/`.js`/`.jsx`/`.mts`/`.cts`/`.mjs`/`.cjs` (`tokenizeTS`, tracking nested `${...}` template literal interpolation), and `.yaml`/`.yml` (`tokenizeYAML`, tracking block scalars `|`/`>`). Returns nil for all other extensions so chroma handles them.
+- `lineHighlightBuilder` — shared per-line segment slab builder (`emit`, `finish`) used by both native tokenizers and chroma's token iterator.
+
+*Plus small helpers: `classifyGoToken`, `scanTemplateSegment`, `tokenizeYAMLLine`, `findYAMLMappingColon`, `tokenizeYAMLValue`, `classifyYAMLScalar`, `isYAMLNumber` — per-language token classification and scanning helpers.*
 
 ### theme.go
 

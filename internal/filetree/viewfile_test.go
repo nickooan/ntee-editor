@@ -164,3 +164,46 @@ func TestReadContainedFileKeepsErrorsAndJail(t *testing.T) {
 		t.Fatal("lexical and symlink escapes are not contained")
 	}
 }
+
+func TestJailedReaderReadTextMax(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "small.txt"), []byte("hello"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "large.txt"), []byte("0123456789abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "bin.dat"), []byte{0, 1, 2}, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(outside, "secret.txt"), []byte("nope"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+
+	reader, ok := NewJailedReader(root)
+	if !ok {
+		t.Fatal("NewJailedReader should succeed for existing root")
+	}
+	if got, ok := reader.ReadTextMax("small.txt", 10); !ok || got != "hello" {
+		t.Fatalf("small.txt: got %q, %v", got, ok)
+	}
+	if _, ok := reader.ReadTextMax("large.txt", 10); ok {
+		t.Fatal("large.txt exceeds maxBytes and must be rejected")
+	}
+	if got, ok := reader.ReadTextMax("large.txt", 0); !ok || got != "0123456789abcdef" {
+		t.Fatalf("maxBytes=0 should allow large.txt: got %q, %v", got, ok)
+	}
+	if _, ok := reader.ReadTextMax("bin.dat", 100); ok {
+		t.Fatal("binary file must be rejected")
+	}
+	if _, ok := reader.ReadTextMax("link/secret.txt", 100); ok {
+		t.Fatal("symlink escape must be rejected")
+	}
+	if _, ok := reader.ReadTextMax("../secret.txt", 100); ok {
+		t.Fatal("lexical escape must be rejected")
+	}
+}

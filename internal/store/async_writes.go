@@ -1,32 +1,42 @@
 package store
 
-import "sync"
+import (
+	"maps"
+	"slices"
+	"sync"
+)
 
 // asyncWriteQueueSize bounds the writes waiting for the writer goroutine;
 // past it a write waits for room, as it would have waited for the db.
 const asyncWriteQueueSize = 64
 
-// AsyncWrites is a Backend whose heavy, frequent writes — undo snapshots
-// (the whole buffer, every typing burst), drafts (up to 16 copies of a file,
-// on every switch away from unsaved edits) and the search corpus (up to 50k
-// paths) — are made by one writer goroutine, in the order they were asked
-// for, so the UI goroutine never marshals or writes them. Reads see every
-// write still queued: SnapshotGet answers from the queued snapshots,
-// LoadDraft waits for its path's queued draft writes, and the reads that
-// scan the db (LastSave, LoadCorpus, maintenance) wait for the queue to
+// AsyncWrites is a Backend whose frequent writes — undo snapshots (the whole
+// buffer, every typing burst), drafts (up to 16 copies of a file, on every
+// switch away from unsaved edits), tabs, session, recent-file touches, and the
+// search corpus (up to 50k paths) — are made by one writer goroutine, in the
+// order they were asked for, so the UI goroutine never marshals or writes
+// them. Reads see every write still queued: SnapshotGet, LoadDraft, LoadTabs,
+// and LoadSession answer directly from pending in-memory entries without
+// blocking on the queue, while scanning reads (LastSave, LoadCorpus,
+// RecentFiles with pending opened writes, maintenance) wait for the queue to
 // drain first. Every other call passes straight through.
 type AsyncWrites struct {
 	Backend
 	queue chan func()
 	done  chan struct{}
 
-	mu             sync.Mutex
-	pendingPuts    map[int64]pendingSnapshot
-	pendingDeletes map[int64]int // seq → deletes queued for it
-	putVersion     int64
-	// pendingDraftWrites counts the queued draft saves, stashes and deletes
-	// per path, so LoadDraft waits only when its own path has one.
-	pendingDraftWrites map[string]int
+	mu                  sync.Mutex
+	pendingPuts         map[int64]pendingSnapshot
+	pendingDeletes      map[int64]int // seq → deletes queued for it
+	putVersion          int64
+	pendingDrafts       map[string]pendingDraftEntry
+	draftVersion        int64
+	pendingTabs         map[string]pendingTabsEntry
+	tabsVersion         int64
+	pendingSession      *pendingSessionEntry
+	sessionVersion      int64
+	pendingOpenedWrites int
+	corpusVersions      map[string]int64
 }
 
 // pendingSnapshot is a queued SnapshotPut; version tells a re-put of the
@@ -34,6 +44,31 @@ type AsyncWrites struct {
 type pendingSnapshot struct {
 	snapshot Snapshot
 	version  int64
+}
+
+type pendingDraftKind uint8
+
+const (
+	pendingDraftSaved pendingDraftKind = iota
+	pendingDraftStashed
+	pendingDraftDeleted
+)
+
+type pendingDraftEntry struct {
+	kind    pendingDraftKind
+	draft   Draft
+	stash   DraftStash
+	version int64
+}
+
+type pendingTabsEntry struct {
+	tabs    Tabs
+	version int64
+}
+
+type pendingSessionEntry struct {
+	session Session
+	version int64
 }
 
 // NewAsyncWrites wraps inner and starts its writer goroutine; Close drains
@@ -45,8 +80,9 @@ func NewAsyncWrites(inner Backend) *AsyncWrites {
 		done:           make(chan struct{}),
 		pendingPuts:    map[int64]pendingSnapshot{},
 		pendingDeletes: map[int64]int{},
-
-		pendingDraftWrites: map[string]int{},
+		pendingDrafts:  map[string]pendingDraftEntry{},
+		pendingTabs:    map[string]pendingTabsEntry{},
+		corpusVersions: map[string]int64{},
 	}
 	go writes.write()
 	return writes
@@ -75,6 +111,59 @@ func (w *AsyncWrites) flush() {
 	reached := make(chan struct{})
 	w.queue <- func() { close(reached) }
 	<-reached
+}
+
+func cloneDraft(draft Draft) Draft {
+	draft.Steps = slices.Clone(draft.Steps)
+	return draft
+}
+
+func cloneTabs(tabs Tabs) Tabs {
+	tabs.Paths = slices.Clone(tabs.Paths)
+	tabs.Cursors = maps.Clone(tabs.Cursors)
+	return tabs
+}
+
+func cloneSession(session Session) Session {
+	session.Expanded = slices.Clone(session.Expanded)
+	session.Repos = maps.Clone(session.Repos)
+	return session
+}
+
+func (w *AsyncWrites) TouchOpened(f OpenedFile) error {
+	w.mu.Lock()
+	w.pendingOpenedWrites++
+	w.mu.Unlock()
+	w.enqueue(func() {
+		_ = w.Backend.TouchOpened(f)
+		w.mu.Lock()
+		w.pendingOpenedWrites--
+		w.mu.Unlock()
+	})
+	return nil
+}
+
+func (w *AsyncWrites) DeleteOpenedUnder(rel string) error {
+	w.mu.Lock()
+	w.pendingOpenedWrites++
+	w.mu.Unlock()
+	w.enqueue(func() {
+		_ = w.Backend.DeleteOpenedUnder(rel)
+		w.mu.Lock()
+		w.pendingOpenedWrites--
+		w.mu.Unlock()
+	})
+	return nil
+}
+
+func (w *AsyncWrites) RecentFiles(limit int) []OpenedFile {
+	w.mu.Lock()
+	pending := w.pendingOpenedWrites > 0
+	w.mu.Unlock()
+	if pending {
+		w.flush()
+	}
+	return w.Backend.RecentFiles(limit)
 }
 
 func (w *AsyncWrites) SnapshotPut(path string, seq int64, kind, content string) error {
@@ -133,11 +222,22 @@ func (w *AsyncWrites) SnapshotGet(seq int64) (Snapshot, bool) {
 
 // StashDraft queues the stash. The writer reads its snapshots when it gets
 // to it: every snapshot write queued before is in the db by then, and none
-// queued after has run, so it reads exactly what the caller saw.
+// queued after has run, so it reads exactly what the caller saw. Superseded
+// stashes for the same path are skipped before touching disk.
 func (w *AsyncWrites) StashDraft(stash DraftStash) error {
-	stash.StepSeqs = append([]int64(nil), stash.StepSeqs...)
-	w.enqueueDraftWrite(stash.Draft.Path, func() {
+	stash.StepSeqs = slices.Clone(stash.StepSeqs)
+	path := stash.Draft.Path
+	w.mu.Lock()
+	w.draftVersion++
+	version := w.draftVersion
+	w.pendingDrafts[path] = pendingDraftEntry{kind: pendingDraftStashed, stash: stash, version: version}
+	w.mu.Unlock()
+	w.enqueue(func() {
+		if w.isDraftSuperseded(path, version) {
+			return
+		}
 		_ = w.Backend.SaveDraft(AssembleDraft(w.Backend.SnapshotGet, stash))
+		w.clearPendingDraft(path, version)
 	})
 	return nil
 }
@@ -146,37 +246,155 @@ func (w *AsyncWrites) StashDraft(stash DraftStash) error {
 // queued stash: a delete can never run before a stash queued ahead of it and
 // see the draft come back.
 func (w *AsyncWrites) SaveDraft(draft Draft) error {
-	w.enqueueDraftWrite(draft.Path, func() { _ = w.Backend.SaveDraft(draft) })
+	cloned := cloneDraft(draft)
+	path := cloned.Path
+	w.mu.Lock()
+	w.draftVersion++
+	version := w.draftVersion
+	w.pendingDrafts[path] = pendingDraftEntry{kind: pendingDraftSaved, draft: cloned, version: version}
+	w.mu.Unlock()
+	w.enqueue(func() {
+		if w.isDraftSuperseded(path, version) {
+			return
+		}
+		_ = w.Backend.SaveDraft(cloned)
+		w.clearPendingDraft(path, version)
+	})
 	return nil
 }
 
 func (w *AsyncWrites) DeleteDraft(path string) error {
-	w.enqueueDraftWrite(path, func() { _ = w.Backend.DeleteDraft(path) })
+	w.mu.Lock()
+	w.draftVersion++
+	version := w.draftVersion
+	w.pendingDrafts[path] = pendingDraftEntry{kind: pendingDraftDeleted, version: version}
+	w.mu.Unlock()
+	w.enqueue(func() {
+		if w.isDraftSuperseded(path, version) {
+			return
+		}
+		_ = w.Backend.DeleteDraft(path)
+		w.clearPendingDraft(path, version)
+	})
 	return nil
 }
 
 func (w *AsyncWrites) LoadDraft(path string) (Draft, bool) {
 	w.mu.Lock()
-	pending := w.pendingDraftWrites[path] > 0
+	entry, hasPending := w.pendingDrafts[path]
+	needsFlush := false
+	if hasPending && entry.kind == pendingDraftStashed {
+		// If a snapshot referenced by the stash was deleted after the stash
+		// was queued, flushing preserves queue-order semantics.
+		for _, seq := range entry.stash.StepSeqs {
+			if w.pendingDeletes[seq] > 0 {
+				needsFlush = true
+				break
+			}
+		}
+	}
 	w.mu.Unlock()
-	if pending {
-		w.flush()
+	if hasPending {
+		if needsFlush {
+			w.flush()
+			return w.Backend.LoadDraft(path)
+		}
+		switch entry.kind {
+		case pendingDraftDeleted:
+			return Draft{}, false
+		case pendingDraftSaved:
+			return cloneDraft(entry.draft), true
+		case pendingDraftStashed:
+			return AssembleDraft(w.SnapshotGet, entry.stash), true
+		}
 	}
 	return w.Backend.LoadDraft(path)
 }
 
-func (w *AsyncWrites) enqueueDraftWrite(path string, run func()) {
+func (w *AsyncWrites) isDraftSuperseded(path string, version int64) bool {
 	w.mu.Lock()
-	w.pendingDraftWrites[path]++
+	superseded := w.pendingDrafts[path].version != version
+	w.mu.Unlock()
+	return superseded
+}
+
+func (w *AsyncWrites) clearPendingDraft(path string, version int64) {
+	w.mu.Lock()
+	if pending, ok := w.pendingDrafts[path]; ok && pending.version == version {
+		delete(w.pendingDrafts, path)
+	}
+	w.mu.Unlock()
+}
+
+func (w *AsyncWrites) SaveTabs(t Tabs) error  { return w.SaveTabsFor("", t) }
+func (w *AsyncWrites) LoadTabs() (Tabs, bool) { return w.LoadTabsFor("") }
+
+func (w *AsyncWrites) SaveTabsFor(scope string, t Tabs) error {
+	cloned := cloneTabs(t)
+	w.mu.Lock()
+	w.tabsVersion++
+	version := w.tabsVersion
+	w.pendingTabs[scope] = pendingTabsEntry{tabs: cloned, version: version}
 	w.mu.Unlock()
 	w.enqueue(func() {
-		run()
 		w.mu.Lock()
-		if w.pendingDraftWrites[path]--; w.pendingDraftWrites[path] <= 0 {
-			delete(w.pendingDraftWrites, path)
+		superseded := w.pendingTabs[scope].version != version
+		w.mu.Unlock()
+		if superseded {
+			return
+		}
+		_ = w.Backend.SaveTabsFor(scope, cloned)
+		w.mu.Lock()
+		if pending, ok := w.pendingTabs[scope]; ok && pending.version == version {
+			delete(w.pendingTabs, scope)
 		}
 		w.mu.Unlock()
 	})
+	return nil
+}
+
+func (w *AsyncWrites) LoadTabsFor(scope string) (Tabs, bool) {
+	w.mu.Lock()
+	pending, ok := w.pendingTabs[scope]
+	w.mu.Unlock()
+	if ok {
+		return cloneTabs(pending.tabs), true
+	}
+	return w.Backend.LoadTabsFor(scope)
+}
+
+func (w *AsyncWrites) SaveSession(s Session) error {
+	cloned := cloneSession(s)
+	w.mu.Lock()
+	w.sessionVersion++
+	version := w.sessionVersion
+	w.pendingSession = &pendingSessionEntry{session: cloned, version: version}
+	w.mu.Unlock()
+	w.enqueue(func() {
+		w.mu.Lock()
+		superseded := w.pendingSession == nil || w.pendingSession.version != version
+		w.mu.Unlock()
+		if superseded {
+			return
+		}
+		_ = w.Backend.SaveSession(cloned)
+		w.mu.Lock()
+		if w.pendingSession != nil && w.pendingSession.version == version {
+			w.pendingSession = nil
+		}
+		w.mu.Unlock()
+	})
+	return nil
+}
+
+func (w *AsyncWrites) LoadSession() (Session, bool) {
+	w.mu.Lock()
+	pending := w.pendingSession
+	w.mu.Unlock()
+	if pending != nil {
+		return cloneSession(pending.session), true
+	}
+	return w.Backend.LoadSession()
 }
 
 func (w *AsyncWrites) LastSave(path string) (Snapshot, bool) {
@@ -185,12 +403,27 @@ func (w *AsyncWrites) LastSave(path string) (Snapshot, bool) {
 }
 
 func (w *AsyncWrites) SaveCorpus(c CorpusIndex) error {
-	w.enqueue(func() { _ = w.Backend.SaveCorpus(c) })
-	return nil
+	return w.SaveCorpusFor("", c)
 }
 
 func (w *AsyncWrites) SaveCorpusFor(scope string, c CorpusIndex) error {
-	w.enqueue(func() { _ = w.Backend.SaveCorpusFor(scope, c) })
+	w.mu.Lock()
+	version := w.corpusVersions[scope] + 1
+	w.corpusVersions[scope] = version
+	w.mu.Unlock()
+	w.enqueue(func() {
+		w.mu.Lock()
+		superseded := w.corpusVersions[scope] != version
+		w.mu.Unlock()
+		if superseded {
+			return
+		}
+		if scope == "" {
+			_ = w.Backend.SaveCorpus(c)
+		} else {
+			_ = w.Backend.SaveCorpusFor(scope, c)
+		}
+	})
 	return nil
 }
 

@@ -100,105 +100,31 @@ func HighlightLinesWithStyle(filename, content, styleName string) [][]view.Highl
 }
 
 func highlightWith(filename, content string, segment func(chroma.TokenType) view.HighlightSegment) [][]view.HighlightSegment {
+	// Count lines on the same normalization chroma tokenizes with (EnsureLF
+	// turns lone \r into \n) — counting the raw content would shift every row
+	// after a stray \r onto the previous row's colors.
+	if fast := fastTokenizerFor(filename); fast != nil {
+		content = view.NormalizeLineBreaks(content)
+		builder := newLineHighlightBuilder(strings.Count(content, "\n")+1, segment)
+		fast(content, builder.emit)
+		return builder.finish()
+	}
+
 	lexer := LexerFor(filename)
 	if lexer == nil {
 		return nil
 	}
-	// Count lines on the same normalization chroma tokenizes with (EnsureLF
-	// turns lone \r into \n) — counting the raw content would shift every row
-	// after a stray \r onto the previous row's colors.
 	content = view.NormalizeLineBreaks(content)
 	it, err := lexer.Tokenise(nil, content)
 	if err != nil {
 		return nil
 	}
 
-	lineCount := strings.Count(content, "\n") + 1
-	lines := make([][]view.HighlightSegment, lineCount)
-	slab := make([]view.HighlightSegment, 0, lineCount*6)
-	lineStart := 0
-	currentLine := 0
-
-	var (
-		hasPending     bool
-		pendingStyle   view.HighlightSegment
-		pendingText    string
-		pendingBuilder strings.Builder
-	)
-
-	flushPending := func() {
-		if !hasPending {
-			return
-		}
-		if pendingBuilder.Len() > 0 {
-			pendingStyle.Text = pendingBuilder.String()
-			pendingBuilder.Reset()
-		} else {
-			pendingStyle.Text = pendingText
-		}
-		slab = append(slab, pendingStyle)
-		hasPending = false
-		pendingText = ""
-	}
-
-	emitPart := func(style view.HighlightSegment, text string) {
-		if text == "" {
-			return
-		}
-		if !hasPending {
-			hasPending = true
-			pendingStyle = style
-			pendingText = text
-			return
-		}
-		if sameSegmentStyle(pendingStyle, style) {
-			if pendingBuilder.Len() == 0 {
-				pendingBuilder.WriteString(pendingText)
-			}
-			pendingBuilder.WriteString(text)
-			return
-		}
-		flushPending()
-		hasPending = true
-		pendingStyle = style
-		pendingText = text
-	}
-
-	finishLine := func() {
-		flushPending()
-		if currentLine < lineCount && len(slab) > lineStart {
-			lines[currentLine] = slab[lineStart:len(slab):len(slab)]
-		}
-		lineStart = len(slab)
-		currentLine++
-	}
-
+	builder := newLineHighlightBuilder(strings.Count(content, "\n")+1, segment)
 	for token := it(); token != chroma.EOF; token = it() {
-		value := token.Value
-		if value == "" {
-			continue
-		}
-		if value == "\n" {
-			finishLine()
-			continue
-		}
-		style := segment(token.Type)
-		if strings.IndexByte(value, '\n') < 0 {
-			emitPart(style, value)
-			continue
-		}
-		for {
-			part, rest, hasNewline := strings.Cut(value, "\n")
-			emitPart(style, part)
-			if !hasNewline {
-				break
-			}
-			finishLine()
-			value = rest
-		}
+		builder.emit(token.Type, token.Value)
 	}
-	finishLine()
-	return lines
+	return builder.finish()
 }
 
 func sameSegmentStyle(left, right view.HighlightSegment) bool {

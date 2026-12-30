@@ -8,9 +8,12 @@ import (
 
 // framePieces are a frame's parts before composition: the header and status
 // rows span the terminal; the two pane bodies sit inside paneStyle borders.
+// sidebarRows and mainRows, when non-nil, supply pre-split lines to skip the
+// strings.Join → strings.Split round-trip on hot frames.
 type framePieces struct {
 	header, status          string
 	sidebarBody, mainBody   string
+	sidebarRows, mainRows   []string
 	sidebarWidth, mainWidth int
 	bodyHeight              int
 	// asideBody is a third pane on the right (a review's comments), shown
@@ -60,6 +63,15 @@ type framePane struct {
 
 func newFramePane(body string, width, height int) framePane {
 	lines, widths := fitPaneLines(body, width-4)
+	pane := framePane{lines: lines, widths: widths, width: width, height: height}
+	if width < 3 || height < 2 || maxOf(widths) > width-2 {
+		pane.rendered = strings.Split(paneStyle.Width(width).Height(height).Render(strings.Join(lines, "\n")), "\n")
+	}
+	return pane
+}
+
+func newFramePaneRows(rows []string, width, height int) framePane {
+	lines, widths := fitPaneRowSlice(rows, width-4)
 	pane := framePane{lines: lines, widths: widths, width: width, height: height}
 	if width < 3 || height < 2 || maxOf(widths) > width-2 {
 		pane.rendered = strings.Split(paneStyle.Width(width).Height(height).Render(strings.Join(lines, "\n")), "\n")
@@ -123,8 +135,17 @@ func (pane framePane) writeRow(builder *strings.Builder, chrome paneChrome, row 
 // re-measuring every line of the frame several times over.
 func composeFrame(pieces framePieces) string {
 	chrome := currentPaneChrome()
-	sidebar := newFramePane(pieces.sidebarBody, pieces.sidebarWidth, pieces.bodyHeight)
-	main := newFramePane(pieces.mainBody, pieces.mainWidth, pieces.bodyHeight)
+	var sidebar, main framePane
+	if pieces.sidebarRows != nil {
+		sidebar = newFramePaneRows(pieces.sidebarRows, pieces.sidebarWidth, pieces.bodyHeight)
+	} else {
+		sidebar = newFramePane(pieces.sidebarBody, pieces.sidebarWidth, pieces.bodyHeight)
+	}
+	if pieces.mainRows != nil {
+		main = newFramePaneRows(pieces.mainRows, pieces.mainWidth, pieces.bodyHeight)
+	} else {
+		main = newFramePane(pieces.mainBody, pieces.mainWidth, pieces.bodyHeight)
+	}
 	panes := []framePane{sidebar, main}
 	if pieces.asideWidth > 0 {
 		panes = append(panes, newFramePane(pieces.asideBody, pieces.asideWidth, pieces.bodyHeight))
@@ -140,7 +161,14 @@ func composeFrame(pieces framePieces) string {
 	frameWidth := max(bodyWidth, maxOf(headerWidths), maxOf(statusWidths))
 
 	var builder strings.Builder
-	estimatedBytes := len(pieces.header) + len(pieces.sidebarBody) + len(pieces.mainBody) + len(pieces.asideBody) + len(pieces.status) +
+	paneBytes := len(pieces.sidebarBody) + len(pieces.mainBody) + len(pieces.asideBody)
+	for _, row := range pieces.sidebarRows {
+		paneBytes += len(row) + 1
+	}
+	for _, row := range pieces.mainRows {
+		paneBytes += len(row) + 1
+	}
+	estimatedBytes := len(pieces.header) + paneBytes + len(pieces.status) +
 		(len(headerRows)+bodyRows+len(statusRows))*96 + frameWidth*4
 	builder.Grow(estimatedBytes)
 	for index, row := range headerRows {
@@ -284,14 +312,25 @@ func fitPaneLines(body string, width int) ([]string, []int) {
 	if strings.ContainsAny(body, "\t\r") {
 		body = strings.ReplaceAll(strings.ReplaceAll(body, "\t", "    "), "\r\n", "\n")
 	}
-	lines := strings.Split(body, "\n")
-	widths := make([]int, len(lines))
-	for index, line := range lines {
+	return fitPaneRowSlice(strings.Split(body, "\n"), width)
+}
+
+func fitPaneRowSlice(rows []string, width int) ([]string, []int) {
+	if len(rows) == 0 {
+		return []string{""}, []int{0}
+	}
+	lines := make([]string, len(rows))
+	widths := make([]int, len(rows))
+	for index, line := range rows {
+		if strings.ContainsAny(line, "\t\r") {
+			line = strings.ReplaceAll(strings.ReplaceAll(line, "\t", "    "), "\r\n", "\n")
+		}
 		lineWidth := ansiStringWidth(line)
 		if width >= 1 && lineWidth > width {
-			lines[index] = ansi.Truncate(line, width, "")
-			lineWidth = ansiStringWidth(lines[index])
+			line = ansi.Truncate(line, width, "")
+			lineWidth = ansiStringWidth(line)
 		}
+		lines[index] = line
 		widths[index] = lineWidth
 	}
 	return lines, widths

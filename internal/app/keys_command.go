@@ -2,6 +2,7 @@ package app
 
 import (
 	"path/filepath"
+	"slices"
 	"strings"
 
 	tea "charm.land/bubbletea/v2"
@@ -131,6 +132,9 @@ func (m Model) fuzzyGotoCandidates() []fuzzy.Prepared {
 		prepared = filetree.PrepareCorpus(m.corpus, m.dirCorpus)
 	}
 	recents := m.db.RecentFiles(20)
+	if len(recents) == 0 {
+		return slices.Clone(prepared)
+	}
 	recentRank := make(map[string]int, len(recents))
 	for rank, recent := range recents {
 		if _, seen := recentRank[recent.Path]; !seen {
@@ -139,21 +143,33 @@ func (m Model) fuzzyGotoCandidates() []fuzzy.Prepared {
 	}
 	foundRecents := make([]fuzzy.Prepared, len(recents))
 	found := make([]bool, len(recents))
-	ordered := make([]fuzzy.Prepared, 0, len(prepared))
+	// Single allocation: reserve len(recents) leading slots, write non-recents
+	// after them, then place matched recents directly in front.
+	ordered := make([]fuzzy.Prepared, len(prepared)+len(recents))
+	writeIndex := len(recents)
 	for index, candidate := range prepared {
 		if rank, recent := recentRank[candidate.Text]; recent && index < len(m.corpus) {
 			foundRecents[rank], found[rank] = candidate, true
 			continue
 		}
-		ordered = append(ordered, candidate)
+		ordered[writeIndex] = candidate
+		writeIndex++
 	}
-	front := make([]fuzzy.Prepared, 0, len(recents))
-	for rank, candidate := range foundRecents {
-		if found[rank] {
-			front = append(front, candidate)
+	foundCount := 0
+	for _, ok := range found {
+		if ok {
+			foundCount++
 		}
 	}
-	return append(front, ordered...)
+	start := len(recents) - foundCount
+	frontIndex := start
+	for rank, candidate := range foundRecents {
+		if found[rank] {
+			ordered[frontIndex] = candidate
+			frontIndex++
+		}
+	}
+	return ordered[start:writeIndex]
 }
 
 // fuzzyUncommittedCandidates builds the Ctrl+U list: the corpus ∩ gitDirty
@@ -186,6 +202,7 @@ func (m Model) showFuzzy(prompt string, candidates []string) Model {
 func (m Model) showFuzzyPrepared(prompt string, candidates []fuzzy.Prepared) Model {
 	m.fuzzyOpen = true
 	m.fuzzyQuery = ""
+	m.fuzzyLastQuery = ""
 	m.fuzzyIndex = 0
 	m.fuzzyPrompt = prompt
 	m.fuzzyCorpus = candidates
@@ -245,7 +262,8 @@ func (m Model) refreshFuzzyCandidates() Model {
 	default:
 		m.fuzzyCorpus = m.fuzzyGotoCandidates()
 	}
-	m = m.refreshFuzzy() // re-filters the preserved fuzzyQuery, resets the index
+	m.fuzzyLastQuery = "" // corpus replaced: cannot reuse prior match indices
+	m = m.refreshFuzzy()  // re-filters the preserved fuzzyQuery, resets the index
 	for i, match := range m.fuzzyMatches {
 		if m.fuzzyCorpus[match.Index].Text == selected {
 			m.fuzzyIndex = i
@@ -264,6 +282,7 @@ func (m Model) closeFuzzy() Model {
 	m.fuzzyCorpus = nil
 	m.fuzzyMatches = nil
 	m.fuzzyQuery = ""
+	m.fuzzyLastQuery = ""
 	m.fuzzyIndex = 0
 	m.fuzzyPrompt = ""
 	m.repoRels = nil
@@ -421,7 +440,15 @@ func (m Model) fuzzySearchText() string {
 
 func (m Model) refreshFuzzy() Model {
 	searchText := m.fuzzySearchText()
-	m.fuzzyMatches = fuzzy.Filter(searchText, m.fuzzyCorpus)
+	// Extending a non-directory query can only keep a subset of the previous
+	// matches: narrow them instead of rescanning the full 50k corpus.
+	if m.fuzzyLastQuery != "" && !strings.HasSuffix(m.fuzzyLastQuery, "/") &&
+		len(searchText) > len(m.fuzzyLastQuery) && strings.HasPrefix(searchText, m.fuzzyLastQuery) {
+		m.fuzzyMatches = fuzzy.FilterSubset(searchText, m.fuzzyCorpus, m.fuzzyMatches)
+	} else {
+		m.fuzzyMatches = fuzzy.Filter(searchText, m.fuzzyCorpus)
+	}
+	m.fuzzyLastQuery = searchText
 	// Repo rows are directories the user selects, not drills into, so an
 	// exact "repo/" query must stay in the list. The goto finder drops that
 	// row: Enter-on-a-directory sets the query to the dir, and leaving it

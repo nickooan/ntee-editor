@@ -1,6 +1,10 @@
 package view
 
-import "testing"
+import (
+	"slices"
+	"strings"
+	"testing"
+)
 
 func TestBuildTerminalViewportClamps(t *testing.T) {
 	vp := BuildTerminalViewport("a\nb\nc\nd", 10, 2, 0, 99)
@@ -84,4 +88,39 @@ func TestBuildMatchesByLineKeepsGlobalIndex(t *testing.T) {
 	if len(byLine[1]) != 2 || byLine[1][0].MatchIndex != 2 {
 		t.Fatalf("global index lost: %+v", byLine)
 	}
+}
+
+func TestFindSearchMatchesLiteralMatchesRegexParity(t *testing.T) {
+	content := "aaa aa aaaa\nfoo(bar) foo(baz)\nhéllo world foo(\n"
+	lines := strings.Split(content, "\n")
+	for _, query := range []string{"aa", "foo(", "héllo", "missing", "a"} {
+		got := FindSearchMatchesInLines(lines, query)
+		re := CreateSearchRegex(query)
+		var want []SearchMatch
+		for lineIndex, line := range lines {
+			for _, loc := range re.FindAllStringIndex(line, -1) {
+				if loc[0] != loc[1] {
+					want = append(want, SearchMatch{LineIndex: lineIndex, Start: loc[0], End: loc[1]})
+				}
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Fatalf("query %q: got %+v, want %+v", query, got, want)
+		}
+	}
+}
+
+func BenchmarkFindSearchMatchesInLines(b *testing.B) {
+	line := "    result := processCandidate(context, candidateIndex, previousRevision)\n"
+	lines := strings.Split(strings.Repeat(line, 10000), "\n")
+	b.Run("literal", func(b *testing.B) {
+		for b.Loop() {
+			_ = FindSearchMatchesInLines(lines, "candidateIndex")
+		}
+	})
+	b.Run("regex", func(b *testing.B) {
+		for b.Loop() {
+			_ = FindSearchMatchesInLines(lines, `candidate[A-Z]\w+`)
+		}
+	})
 }

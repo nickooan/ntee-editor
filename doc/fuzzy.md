@@ -20,9 +20,13 @@ Everything lives in one file. The flow is: `Prepare` once when the finder opens,
 
 ### fuzzy.go
 
-`Prepare` wraps candidates for repeated matching, preserving order so a `Match.Index` still points into the caller's original slice, and computes each candidate's basename start.
+`Prepare` wraps candidates for repeated matching, preserving order so a `Match.Index` still points into the caller's original slice, and computes each candidate's basename start, ASCII flag, and 64-bit case-folded ASCII presence bitmask (`asciiCharBit`) so non-matching paths are rejected in one bitwise check before dereferencing `Text`.
 
-`Filter` returns the candidates matching the query as a case-folded subsequence, best score first; an empty query matches everything at score 0 in original order. It's the per-keystroke hot path: cheap subsequence reject, then the multi-start scorer, then a stable sort (score, then shorter-path tiebreak), then the directory-browse reorder.
+`Filter` returns the candidates matching the query as a case-folded subsequence, best score first; an empty query matches everything at score 0 in original order. It's the per-keystroke hot path: bitmask reject + ASCII byte-loop subsequence/alignment (`scoreCandidate`, `isSubsequenceASCII`, `alignASCII`, `scoreFromASCII`) with a rune fallback for non-ASCII paths, then a stable sort (score, then shorter-path tiebreak), then the directory-browse reorder.
+
+`FilterSubset` runs the same scoring and ordering over an existing `[]Match` subset, letting the finder narrow results incrementally when the user extends a typed query instead of rescanning the full 50k corpus.
+
+`FilterTop` returns at most `limit` top-ranked matches in the exact order of `Filter(query, candidates)[:limit]`, maintaining a bounded `limit`-element heap for non-directory queries so query-bar suggestions (`limit = 200`) never allocate or sort tens of thousands of discarded matches.
 
 `orderDirPrefix` implements the directory-browse rule. When the query contains a `/`, candidates under that literal prefix partition to the front via a single stable-partition pass — one case-folded prefix test per match, where a comparator-based sort would re-fold it O(n log n) times. With no typed tail (query ends in `/`) the in-class span then sorts like a file explorer — directories (trailing `/`) first, then files, each group alphabetical — and with a tail the in-class order stays score-ranked. Without this, every child of a directory scores identically and the listing degrades to path-length order.
 

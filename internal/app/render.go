@@ -48,7 +48,7 @@ func (m Model) renderFramePieces() framePieces {
 	// terminal-default background against the themed panes.
 	mainWidth := m.mainPaneWidth()
 
-	sidebarBody := renderSidebarList(m.sidebarListForMode(sidebarWidth-4), sidebarWidth-4, bodyHeight-2)
+	sidebarRows := renderSidebarRows(m.sidebarListForMode(sidebarWidth-4), sidebarWidth-4, bodyHeight-2)
 
 	// Overlays own the whole pane; otherwise the tab strip steals the top row.
 	showTabs := m.tabStripVisible()
@@ -58,6 +58,7 @@ func (m Model) renderFramePieces() framePieces {
 	}
 
 	var mainBody string
+	var mainRows []string
 	overlay := m.topOverlay()
 	switch {
 	case overlay == overlayQuitConfirm:
@@ -93,13 +94,23 @@ func (m Model) renderFramePieces() framePieces {
 	case m.mode == modeExternalHistory:
 		mainBody = m.renderExternalHistory(mainWidth-4, innerH)
 	case m.openFile != nil:
-		mainBody = m.renderFile(mainWidth-4, innerH)
+		mainRows = m.renderFileRows(mainWidth-4, innerH)
 	default:
 		mainBody = baseStyle.Render("Type a path or fuzzy fragment · enter opens · " + m.keys.Key(keymap.GotoFile) + " goto.")
 	}
 	if showTabs {
-		divider := tabDividerStyle.Render(strings.Repeat("─", max(0, mainWidth-4)))
-		mainBody = m.renderTabStrip(mainWidth-4) + "\n" + divider + "\n" + mainBody
+		var dividerBuilder strings.Builder
+		writeRunEnds(&dividerBuilder, cachedRunEnds.tabDivider, tabDividerStyle, strings.Repeat("─", max(0, mainWidth-4)))
+		divider := dividerBuilder.String()
+		tabRow := m.renderTabStrip(mainWidth - 4)
+		if mainRows != nil {
+			combined := make([]string, 0, len(mainRows)+2)
+			combined = append(combined, tabRow, divider)
+			combined = append(combined, mainRows...)
+			mainRows = combined
+		} else {
+			mainBody = tabRow + "\n" + divider + "\n" + mainBody
+		}
 	}
 	// lipgloss v2 semantics: a pane's width and height include its border.
 	// A review's comments pane sits on the right, like the tree on the left.
@@ -112,7 +123,7 @@ func (m Model) renderFramePieces() framePieces {
 	}
 	return framePieces{
 		header: header, status: status,
-		sidebarBody: sidebarBody, mainBody: mainBody,
+		sidebarRows: sidebarRows, mainBody: mainBody, mainRows: mainRows,
 		sidebarWidth: sidebarWidth, mainWidth: mainWidth, bodyHeight: bodyHeight,
 		asideBody: asideBody, asideWidth: asideWidth,
 	}
@@ -123,8 +134,12 @@ func (m Model) renderFramePieces() framePieces {
 func (m Model) padStatusRows(status string) string {
 	rows := strings.Split(status, "\n")
 	for i, row := range rows {
-		if pad := m.width - lipgloss.Width(row); pad > 0 {
-			rows[i] = row + statusTextStyle.Render(strings.Repeat(" ", pad))
+		if pad := m.width - ansiStringWidth(row); pad > 0 {
+			var builder strings.Builder
+			builder.Grow(len(row) + pad + 32)
+			builder.WriteString(row)
+			writeRunEndsSpaces(&builder, cachedRunEnds.statusText, statusTextStyle, pad)
+			rows[i] = builder.String()
 		}
 	}
 	return strings.Join(rows, "\n")
@@ -448,27 +463,28 @@ func (m Model) renderQuerySuggestions(width int) []string {
 // cell per tab (base filename), the active tab highlighted, unsaved names red.
 // A sliding window keeps the active tab visible when the strip overflows.
 func (m Model) renderTabStrip(width int) string {
-	start, widths := m.tabStripWindow(width)
+	start, widths, labels := m.tabStripWindowLabels(width)
 	var b strings.Builder
+	b.Grow(width + len(m.tabs)*32)
 	used := 0
 	for i := start; i < len(m.tabs); i++ {
 		if used+widths[i] > width {
 			break
 		}
-		style := tabInactiveStyle
+		style, ends := tabInactiveStyle, cachedRunEnds.tabInactive
 		switch {
 		case i == m.tabActive && m.tabDirty(i):
-			style = tabDirtyActiveStyle
+			style, ends = tabDirtyActiveStyle, cachedRunEnds.tabDirtyActive
 		case i == m.tabActive:
-			style = tabActiveStyle
+			style, ends = tabActiveStyle, cachedRunEnds.tabActive
 		case m.tabDirty(i):
-			style = tabDirtyInactiveStyle
+			style, ends = tabDirtyInactiveStyle, cachedRunEnds.tabDirtyInactive
 		}
-		b.WriteString(style.Render(tabLabel(m.tabs[i], width)))
+		writeRunEnds(&b, ends, style, labels[i])
 		used += widths[i]
 	}
 	if pad := width - used; pad > 0 {
-		b.WriteString(tabFillStyle.Render(strings.Repeat(" ", pad)))
+		writeRunEndsSpaces(&b, cachedRunEnds.tabFill, tabFillStyle, pad)
 	}
 	return b.String()
 }
@@ -483,9 +499,17 @@ func tabLabel(rel string, width int) string {
 // visible tab index (slid right until [start..active] fits) — the single
 // source of truth shared by renderTabStrip and the click hit-testing.
 func (m Model) tabStripWindow(width int) (int, []int) {
+	start, widths, _ := m.tabStripWindowLabels(width)
+	return start, widths
+}
+
+func (m Model) tabStripWindowLabels(width int) (int, []int, []string) {
 	widths := make([]int, len(m.tabs))
+	labels := make([]string, len(m.tabs))
 	for i, rel := range m.tabs {
-		widths[i] = lipgloss.Width(tabLabel(rel, width))
+		label := tabLabel(rel, width)
+		labels[i] = label
+		widths[i] = ansiStringWidth(label)
 	}
 	start := 0
 	for {
@@ -498,7 +522,7 @@ func (m Model) tabStripWindow(width int) (int, []int) {
 		}
 		start++
 	}
-	return start, widths
+	return start, widths, labels
 }
 
 // fileViewportTop is the first line drawn in the file pane: fileScrollY nudged to
@@ -516,6 +540,10 @@ func fileViewportTop(cy, scrollY, height, total int) int {
 }
 
 func (m Model) renderFile(width, height int) string {
+	return strings.Join(m.renderFileRows(width, height), "\n")
+}
+
+func (m Model) renderFileRows(width, height int) []string {
 	// modeExec pauses the editor over the live buffer, so it renders like edit
 	// mode (cursor + selection stay visible behind the @exec bar).
 	editing := m.mode == modeEdit || m.mode == modeExec
@@ -529,7 +557,7 @@ func (m Model) renderFile(width, height int) string {
 		}
 	}
 	if len(lines) == 0 {
-		return ""
+		return nil
 	}
 
 	gutterWidth := len(strconv.Itoa(max(len(lines), height)))
@@ -554,30 +582,21 @@ func (m Model) renderFile(width, height int) string {
 			rows = append(rows, "")
 			continue
 		}
-		numText := pad(strconv.Itoa(i+1), gutterWidth)
-		var number string
-		switch lineSev[i] {
-		case 1:
-			number = renderStyledRun(gutterErrStyle, numText+"●") + renderStyledRun(gutterStyle, "│ ")
-		case 2, 3, 4:
-			number = renderStyledRun(gutterWarnStyle, numText+"●") + renderStyledRun(gutterStyle, "│ ")
-		default:
-			number = renderStyledRun(gutterStyle, numText+" │ ")
-		}
 		var content string
 		if editing {
 			if selected, covered := renderSelectionRow(lines[i], m.lineSegments(i), i, m.edit.cursorPosition(), m.edit.selection, plainRowBackground, contentWidth, tabWidth); covered {
-				rows = append(rows, number+selected)
-				continue
+				content = selected
 			}
 		}
-		switch {
-		case editing && i == m.edit.cy:
-			content = renderEditLine(lines[i], m.lineSegments(i), m.edit.cx, contentWidth, nil, tabWidth)
-		default:
-			content = m.renderContentLine(i, lines[i], scrollX, contentWidth, tabWidth)
+		if content == "" {
+			switch {
+			case editing && i == m.edit.cy:
+				content = renderEditLine(lines[i], m.lineSegments(i), m.edit.cx, contentWidth, nil, tabWidth)
+			default:
+				content = m.renderContentLine(i, lines[i], scrollX, contentWidth, tabWidth)
+			}
 		}
-		rows = append(rows, number+content)
+		rows = append(rows, formatFileGutterAndContent(i+1, gutterWidth, lineSev[i], content))
 	}
 	if editing && m.completionOpen {
 		rows = m.overlayCompletion(rows, start, gutterWidth, contentWidth, height)
@@ -589,7 +608,54 @@ func (m Model) renderFile(width, height int) string {
 	if editing && m.lineNoteVisible() && !m.completionOpen {
 		rows = m.overlayLineNote(rows, m.lineNote.line-start, m.edit.cy-start, gutterWidth, contentWidth, height)
 	}
-	return strings.Join(rows, "\n")
+	return rows
+}
+
+func formatFileGutterAndContent(lineNum, gutterWidth, severity int, content string) string {
+	var builder strings.Builder
+	builder.Grow(gutterWidth + 48 + len(content))
+	switch severity {
+	case 1:
+		if cachedRunEnds.gutterErr.ok && cachedRunEnds.gutter.ok {
+			builder.WriteString(cachedRunEnds.gutterErr.open)
+			writeLineNumber(&builder, lineNum, gutterWidth)
+			builder.WriteString("●")
+			builder.WriteString(cachedRunEnds.gutterErr.close)
+			builder.WriteString(cachedRunEnds.gutter.open)
+			builder.WriteString("│ ")
+			builder.WriteString(cachedRunEnds.gutter.close)
+		} else {
+			numText := pad(strconv.Itoa(lineNum), gutterWidth)
+			builder.WriteString(renderStyledRun(gutterErrStyle, numText+"●"))
+			builder.WriteString(renderStyledRun(gutterStyle, "│ "))
+		}
+	case 2, 3, 4:
+		if cachedRunEnds.gutterWarn.ok && cachedRunEnds.gutter.ok {
+			builder.WriteString(cachedRunEnds.gutterWarn.open)
+			writeLineNumber(&builder, lineNum, gutterWidth)
+			builder.WriteString("●")
+			builder.WriteString(cachedRunEnds.gutterWarn.close)
+			builder.WriteString(cachedRunEnds.gutter.open)
+			builder.WriteString("│ ")
+			builder.WriteString(cachedRunEnds.gutter.close)
+		} else {
+			numText := pad(strconv.Itoa(lineNum), gutterWidth)
+			builder.WriteString(renderStyledRun(gutterWarnStyle, numText+"●"))
+			builder.WriteString(renderStyledRun(gutterStyle, "│ "))
+		}
+	default:
+		if cachedRunEnds.gutter.ok {
+			builder.WriteString(cachedRunEnds.gutter.open)
+			writeLineNumber(&builder, lineNum, gutterWidth)
+			builder.WriteString(" │ ")
+			builder.WriteString(cachedRunEnds.gutter.close)
+		} else {
+			numText := pad(strconv.Itoa(lineNum), gutterWidth)
+			builder.WriteString(renderStyledRun(gutterStyle, numText+" │ "))
+		}
+	}
+	builder.WriteString(content)
+	return builder.String()
 }
 
 // overlayCompletion splices the autocomplete dropdown onto the rendered file
@@ -947,8 +1013,7 @@ func renderSelectableLine(line string, segments []view.HighlightSegment, cursorC
 	if width < 1 {
 		width = 1
 	}
-	runes := []rune(line)
-	n := len(runes)
+	n := utf8.RuneCountInString(line)
 
 	off, curCol := 0, -1
 	if cursorColumn >= 0 {
@@ -970,15 +1035,29 @@ func renderSelectableLine(line string, segments []view.HighlightSegment, cursorC
 		selE = input.Clamp(e, off, end) - off
 	}
 
-	window := make([]rune, width)
-	for col := 0; col < width; col++ {
-		if idx := off + col; idx < end {
-			window[col] = runes[idx]
-		} else {
-			window[col] = ' '
+	chunk, _, taken := sliceRuneWindow(line, off, width)
+	var byteOffsets []int
+	if len(chunk) != taken {
+		byteOffsets = make([]int, taken+1)
+		bytePos := 0
+		for col := 0; col < taken; col++ {
+			byteOffsets[col] = bytePos
+			_, size := utf8.DecodeRuneInString(chunk[bytePos:])
+			bytePos += size
 		}
+		byteOffsets[taken] = bytePos
 	}
-	segmentAt := editLineSegmentColumns(segments, n, off, end, width)
+
+	var segmentAt []int
+	if len(segments) > 0 {
+		segmentAt = editLineSegmentColumns(segments, n, off, end, width)
+	}
+	segIdxAt := func(col int) int {
+		if segmentAt == nil {
+			return -1
+		}
+		return segmentAt[col]
+	}
 	regionAt := func(col int) editLineRegion {
 		switch {
 		case col == curCol:
@@ -988,20 +1067,54 @@ func renderSelectableLine(line string, segments []view.HighlightSegment, cursorC
 		}
 		return editRegionLine
 	}
+	bgEnds := styledRunEnds(background.style)
 
-	// Emit one Render per run of equal (region, segment) rather than per
-	// column — the batching renderSearchLine documents.
-	var b strings.Builder
+	// Emit one styled run per maximal span of equal (region, segment) directly
+	// into builder without allocating []rune(line) or string(window[...]).
+	var builder strings.Builder
+	builder.Grow(len(chunk) + width + len(segments)*24 + 64)
 	runStart := 0
 	for col := 1; col <= width; col++ {
 		region := regionAt(runStart)
-		if col < width && regionAt(col) == region && segmentAt[col] == segmentAt[runStart] {
+		segIdx := segIdxAt(runStart)
+		if col < width && regionAt(col) == region && segIdxAt(col) == segIdx {
 			continue
 		}
-		b.WriteString(renderRun(editRunStyle(region, segments, segmentAt[runStart], background), string(window[runStart:col]), tabWidth))
+		var text string
+		if runStart < taken {
+			textEnd := min(col, taken)
+			if byteOffsets == nil {
+				text = chunk[runStart:textEnd]
+			} else {
+				text = chunk[byteOffsets[runStart]:byteOffsets[textEnd]]
+			}
+		}
+		spaces := col - max(runStart, taken)
+		writeEditRun(&builder, region, segments, segIdx, background, bgEnds, text, spaces, tabWidth)
 		runStart = col
 	}
-	return b.String()
+	return builder.String()
+}
+
+func writeEditRun(builder *strings.Builder, region editLineRegion, segments []view.HighlightSegment, segmentIndex int, background rowBackground, bgEnds runEnds, text string, spaces, tabWidth int) {
+	switch {
+	case region == editRegionCursor:
+		writeRunEndsTextAndSpaces(builder, cachedRunEnds.cursor, cursorStyle, text, spaces, tabWidth)
+	case segmentIndex < 0 && region == editRegionSelection:
+		writeRunEndsTextAndSpaces(builder, cachedRunEnds.selection, selectionStyle, text, spaces, tabWidth)
+	case segmentIndex < 0:
+		writeRunEndsTextAndSpaces(builder, bgEnds, background.style, text, spaces, tabWidth)
+	case region == editRegionSelection:
+		seg := segments[segmentIndex]
+		key := segmentStyleKey(seg, hexSelection)
+		ends := segmentRunEnds(seg, key)
+		writeRunEndsTextAndSpaces(builder, ends, segStyleWithBg(seg, hexSelection), text, spaces, tabWidth)
+	default:
+		seg := segments[segmentIndex]
+		key := segmentStyleKey(seg, background.hex)
+		ends := segmentRunEnds(seg, key)
+		writeRunEndsTextAndSpaces(builder, ends, segStyleWithBg(seg, background.hex), text, spaces, tabWidth)
+	}
 }
 
 type editLineRegion uint8
@@ -1037,20 +1150,6 @@ func editLineSegmentColumns(segments []view.HighlightSegment, lineRunes, off, en
 		}
 	}
 	return segmentAt
-}
-
-func editRunStyle(region editLineRegion, segments []view.HighlightSegment, segmentIndex int, background rowBackground) lipgloss.Style {
-	switch {
-	case region == editRegionCursor:
-		return cursorStyle
-	case segmentIndex < 0 && region == editRegionSelection:
-		return selectionStyle
-	case segmentIndex < 0:
-		return background.style
-	case region == editRegionSelection:
-		return segStyleWithBg(segments[segmentIndex], hexSelection)
-	}
-	return segStyleWithBg(segments[segmentIndex], background.hex)
 }
 
 // renderSelectedLine draws a whole line covered by a line-wise selection: its
@@ -1137,35 +1236,72 @@ func renderSearchLine(line string, segs []view.HighlightSegment, matches []view.
 			return renderSegments(segs, off, width, tabWidth)
 		}
 	}
-	runes := []rune(line)
-	n := len(runes)
-	end := min(off+width, n)
+	lineRunes := utf8.RuneCountInString(line)
+	end := min(off+width, lineRunes)
+	isASCII := lineRunes == len(line)
 
 	type mrange struct {
 		start, end int
 		focused    bool
 	}
+	runeCol := func(byteOffset int) int {
+		clamped := clampByte(byteOffset, len(line))
+		if isASCII {
+			return clamped
+		}
+		return utf8.RuneCountInString(line[:clamped])
+	}
 	mr := make([]mrange, 0, len(matches))
 	for _, lm := range matches {
-		s := utf8.RuneCountInString(line[:clampByte(lm.Start, len(line))])
-		e := utf8.RuneCountInString(line[:clampByte(lm.End, len(line))])
+		s := runeCol(lm.Start)
+		e := runeCol(lm.End)
+		if e <= off || s >= end {
+			continue
+		}
 		mr = append(mr, mrange{s, e, lm.MatchIndex == focused})
 	}
 	pr := make([]mrange, 0, len(previews))
 	for _, p := range previews {
-		s := utf8.RuneCountInString(line[:clampByte(p[0], len(line))])
-		e := utf8.RuneCountInString(line[:clampByte(p[1], len(line))])
+		s := runeCol(p[0])
+		e := runeCol(p[1])
+		if e <= off || s >= end {
+			continue
+		}
 		pr = append(pr, mrange{start: s, end: e})
 	}
 
-	// Flatten segments into a per-rune segment index so syntax colors survive
-	// the rune-window slicing.
-	var segIdx []int
-	if segs != nil {
-		segIdx = make([]int, 0, n)
+	chunk, _, taken := sliceRuneWindow(line, off, width)
+	var byteOffsets []int
+	if len(chunk) != taken {
+		byteOffsets = make([]int, taken+1)
+		bytePos := 0
+		for col := 0; col < taken; col++ {
+			byteOffsets[col] = bytePos
+			_, size := utf8.DecodeRuneInString(chunk[bytePos:])
+			bytePos += size
+		}
+		byteOffsets[taken] = bytePos
+	}
+
+	// Map only the visible window [off, off+taken) to segment indices instead
+	// of flattening the entire line.
+	var windowSeg []int
+	if segs != nil && taken > 0 {
+		windowSeg = make([]int, taken)
+		for col := range windowSeg {
+			windowSeg[col] = -1
+		}
+		position := 0
 		for si, seg := range segs {
-			for range seg.Text {
-				segIdx = append(segIdx, si)
+			next := position + utf8.RuneCountInString(seg.Text)
+			if position < end && next > off {
+				for idx := max(position, off); idx < min(next, end); idx++ {
+					windowSeg[idx-off] = si
+				}
+			}
+			position = next
+			if position >= end {
+				break
 			}
 		}
 	}
@@ -1173,8 +1309,9 @@ func renderSearchLine(line string, segs []view.HighlightSegment, matches []view.
 	// Style key per visible column: -4 replace preview, -3 focused match,
 	// -2 match, -1 plain, >=0 index into segs. Preview wins over matches,
 	// matches win over syntax.
-	keyAt := func(idx int) int {
-		if idx < end {
+	keyAt := func(col int) int {
+		if col < taken {
+			idx := off + col
 			for _, r := range pr {
 				if idx >= r.start && idx < r.end {
 					return -4
@@ -1188,53 +1325,49 @@ func renderSearchLine(line string, segs []view.HighlightSegment, matches []view.
 					return -2
 				}
 			}
-			if idx < len(segIdx) {
-				return segIdx[idx]
+			if col < len(windowSeg) {
+				return windowSeg[col]
 			}
 		}
 		return -1
 	}
-	styleFor := func(key int) lipgloss.Style {
-		switch {
-		case key == -4:
-			return searchPreviewStyle
-		case key == -3:
-			return searchFocusedStyle
-		case key == -2:
-			return searchMatchStyle
-		case key >= 0:
-			return segStyleFor(segs[key])
-		default:
-			return baseStyle
-		}
-	}
 
-	// Batch consecutive same-style columns into runs — with a background on
-	// every cell, per-char Render would be ~width×height calls per frame.
-	var b strings.Builder
-	var run []rune
-	runKey := 0
-	flush := func() {
-		if len(run) > 0 {
-			b.WriteString(renderRun(styleFor(runKey), string(run), tabWidth))
-			run = run[:0]
+	var builder strings.Builder
+	builder.Grow(len(chunk) + width + len(segs)*24 + 64)
+	runStart := 0
+	for col := 1; col <= width; col++ {
+		runKey := keyAt(runStart)
+		if col < width && keyAt(col) == runKey {
+			continue
 		}
+		var text string
+		if runStart < taken {
+			textEnd := min(col, taken)
+			if byteOffsets == nil {
+				text = chunk[runStart:textEnd]
+			} else {
+				text = chunk[byteOffsets[runStart]:byteOffsets[textEnd]]
+			}
+		}
+		spaces := col - max(runStart, taken)
+		switch {
+		case runKey == -4:
+			writeRunEndsTextAndSpaces(&builder, cachedRunEnds.searchPreview, searchPreviewStyle, text, spaces, tabWidth)
+		case runKey == -3:
+			writeRunEndsTextAndSpaces(&builder, cachedRunEnds.searchFocused, searchFocusedStyle, text, spaces, tabWidth)
+		case runKey == -2:
+			writeRunEndsTextAndSpaces(&builder, cachedRunEnds.searchMatch, searchMatchStyle, text, spaces, tabWidth)
+		case runKey >= 0:
+			seg := segs[runKey]
+			key := segmentStyleKey(seg, hexBg)
+			ends := segmentRunEnds(seg, key)
+			writeRunEndsTextAndSpaces(&builder, ends, segStyleFor(seg), text, spaces, tabWidth)
+		default:
+			writeRunEndsTextAndSpaces(&builder, cachedRunEnds.base, baseStyle, text, spaces, tabWidth)
+		}
+		runStart = col
 	}
-	for col := 0; col < width; col++ {
-		idx := off + col
-		ch := ' '
-		if idx < end {
-			ch = runes[idx]
-		}
-		key := keyAt(idx)
-		if len(run) > 0 && key != runKey {
-			flush()
-		}
-		runKey = key
-		run = append(run, ch)
-	}
-	flush()
-	return b.String()
+	return builder.String()
 }
 
 // renderRun renders a run of file text with its tabs drawn tabWidth columns

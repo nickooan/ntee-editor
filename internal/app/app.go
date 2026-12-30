@@ -357,12 +357,13 @@ type Model struct {
 
 	// Fuzzy file finder overlay: Ctrl+P (whole project) and Ctrl+U (uncommitted
 	// files only) share it; fuzzyPrompt labels which source is showing.
-	fuzzyOpen    bool
-	fuzzyQuery   string
-	fuzzyIndex   int
-	fuzzyPrompt  string           // overlay title: "goto " (Ctrl+P), "uncommitted " (Ctrl+U), or "Repo: " (Ctrl+W)
-	fuzzyCorpus  []fuzzy.Prepared // candidates with matching data precomputed once per open
-	fuzzyMatches []fuzzy.Match
+	fuzzyOpen      bool
+	fuzzyQuery     string
+	fuzzyLastQuery string // search text behind fuzzyMatches, for incremental narrowing
+	fuzzyIndex     int
+	fuzzyPrompt    string           // overlay title: "goto " (Ctrl+P), "uncommitted " (Ctrl+U), or "Repo: " (Ctrl+W)
+	fuzzyCorpus    []fuzzy.Prepared // candidates with matching data precomputed once per open
+	fuzzyMatches   []fuzzy.Match
 	// repoRels aligns with the Ctrl+W corpus: "" is the workspace itself,
 	// otherwise the workspace-relative git repo the row selects.
 	repoRels []string
@@ -1997,7 +1998,7 @@ type jumpLanding struct {
 // (landing nil) starts a fresh jump trail and restores the remembered
 // cursor; a jump keeps the trail and lands where it says.
 func (m Model) showFile(rel string, f filetree.OpenViewFile, landing *jumpLanding) Model {
-	m = m.recordCursor()      // remember where we were in the file being left
+	m = m.rememberCursor()    // remember where we were; addTab below persists tabs once
 	m = m.stashDraftIfDirty() // the old buffer's unsaved edits become a draft
 	if m.openFile != nil && m.openFile.Path != f.Path {
 		if client, ok := m.lsp.ClientFor(m.openFile.Path); ok {

@@ -61,6 +61,51 @@ func ReadViewFile(root, relativePath string) (OpenViewFile, bool) {
 	return OpenViewFile{FileName: name, Path: lexical, Content: string(data)}, true
 }
 
+// JailedReader resolves a root's symlinked path once so bulk reads (like repo
+// grep indexing) avoid re-evaluating root symlinks per file and can reject
+// oversized files before reading them into memory.
+type JailedReader struct {
+	resolvedRoot string
+	realRoot     string
+}
+
+// NewJailedReader prepares a JailedReader for root. ok is false when root is
+// empty or cannot be resolved.
+func NewJailedReader(root string) (*JailedReader, bool) {
+	resolvedRoot, realRoot, ok := resolveJailRoot(root)
+	if !ok {
+		return nil, false
+	}
+	return &JailedReader{resolvedRoot: resolvedRoot, realRoot: realRoot}, true
+}
+
+// ReadTextMax reads root/relativePath under the same symlink jail as
+// ReadViewFile, rejecting binaries, non-regular files, and files larger than
+// maxBytes (when maxBytes > 0) before reading their contents.
+func (reader *JailedReader) ReadTextMax(relativePath string, maxBytes int) (string, bool) {
+	if reader == nil || relativePath == "" {
+		return "", false
+	}
+	_, realPath, ok := containedPathResolved(reader.resolvedRoot, reader.realRoot, relativePath)
+	if !ok {
+		return "", false
+	}
+	if maxBytes > 0 {
+		info, err := os.Stat(realPath)
+		if err != nil || !info.Mode().IsRegular() || info.Size() > int64(maxBytes) {
+			return "", false
+		}
+	}
+	data, err := os.ReadFile(realPath)
+	if err != nil || looksBinary(data) {
+		return "", false
+	}
+	if maxBytes > 0 && len(data) > maxBytes {
+		return "", false
+	}
+	return string(data), true
+}
+
 // ReadContainedFile reads root/rel under the same jail as ReadViewFile but
 // keeps the error: a missing file reports fs.ErrNotExist (review mode tells
 // a deleted file from a read failure) and a jail escape reports

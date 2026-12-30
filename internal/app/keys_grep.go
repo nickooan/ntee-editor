@@ -3,6 +3,7 @@ package app
 import (
 	"fmt"
 	"path"
+	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
@@ -17,6 +18,7 @@ import (
 	"github.com/nickooan/ntee-editor/internal/filetree"
 	"github.com/nickooan/ntee-editor/internal/input"
 	"github.com/nickooan/ntee-editor/internal/keymap"
+	"github.com/nickooan/ntee-editor/internal/store"
 	"github.com/nickooan/ntee-editor/internal/syntax"
 	"github.com/nickooan/ntee-editor/internal/view"
 )
@@ -188,16 +190,17 @@ func (m Model) grepLoadBatchCmd(gen, start int) tea.Cmd {
 	return func() tea.Msg {
 		end := min(start+grepLoadBatch, len(corpus))
 		batch := corpus[start:end]
+		reader, ok := filetree.NewJailedReader(root)
+		if !ok {
+			return grepBatchMsg{gen: gen, nextStart: end}
+		}
 		slots := make([]*grepFile, len(batch))
 		forEachParallel(len(batch), func(i int) {
-			f, ok := filetree.ReadViewFile(root, batch[i])
-			if !ok || f.Binary {
+			content, ok := reader.ReadTextMax(batch[i], sizeCap)
+			if !ok {
 				return
 			}
-			if sizeCap > 0 && len(f.Content) > sizeCap {
-				return
-			}
-			file := newGrepFile(batch[i], f.Content)
+			file := newGrepFile(batch[i], content)
 			slots[i] = &file
 		})
 		files := make([]grepFile, 0, len(batch))
@@ -384,7 +387,7 @@ func (m Model) grepSearchCmdFrom(from int, base []grepHit) tea.Cmd {
 
 // buildLineStarts returns the byte offset of every line start in content.
 func buildLineStarts(content string) []int32 {
-	starts := []int32{0}
+	starts := make([]int32, 1, strings.Count(content, "\n")+1)
 	for i := 0; i < len(content); i++ {
 		if content[i] == '\n' {
 			starts = append(starts, int32(i+1))
@@ -506,15 +509,17 @@ func (m Model) grepPaste(text string) (Model, tea.Cmd) {
 // the UI goroutine — a per-arrow-key synchronous tokenize stalls key handling
 // on large files. rel guards against the selection moving on mid-flight.
 type grepPreviewMsg struct {
-	gen int
-	rel string
-	hl  [][]view.HighlightSegment
+	gen          int
+	rel          string
+	key          highlightKey
+	contentBytes int
+	hl           [][]view.HighlightSegment
 }
 
 // refreshGrepPreview keeps the selected hit's preview lines current and fires
 // the async highlight when the selection changed file: the split lands
-// immediately (the preview text must render this frame), the tokenize arrives
-// as grepPreviewMsg and the rows show plain until then.
+// immediately (the preview text must render this frame), a cached highlight
+// lands synchronously, and otherwise the tokenize arrives as grepPreviewMsg.
 func (m Model) refreshGrepPreview() (Model, tea.Cmd) {
 	f, _, ok := m.grepSelectedFile()
 	if !ok {
@@ -526,15 +531,31 @@ func (m Model) refreshGrepPreview() (Model, tea.Cmd) {
 	}
 	m.grep.hlRel = f.rel
 	m.grep.prevLines = strings.Split(f.content, "\n") // pre-normalized ⇒ same as NormalizeLines
+	absPath := filepath.Join(m.root, filepath.FromSlash(f.rel))
+	key := highlightKey{path: absPath, hash: store.ContentHash(f.content), styleEpoch: m.highlightStyleEpoch}
+	if rows, cached := m.highlightResults.get(key); cached {
+		m.grep.hl = rows
+		return m, nil
+	}
 	m.grep.hl = nil
 	gen, rel, content := m.grep.gen, f.rel, f.content
 	return m, func() tea.Msg {
-		return grepPreviewMsg{gen: gen, rel: rel, hl: syntax.HighlightLines(path.Base(rel), content)}
+		return grepPreviewMsg{
+			gen:          gen,
+			rel:          rel,
+			key:          key,
+			contentBytes: len(content),
+			hl:           syntax.HighlightLines(path.Base(rel), content),
+		}
 	}
 }
 
-// handleGrepPreview lands the async tokenize for the still-selected file.
+// handleGrepPreview lands the async tokenize for the still-selected file and
+// stores it in the shared highlight cache so revisiting or opening it hits.
 func (m Model) handleGrepPreview(msg grepPreviewMsg) (tea.Model, tea.Cmd) {
+	if msg.key.styleEpoch == m.highlightStyleEpoch && msg.hl != nil {
+		m.highlightResults.put(msg.key, msg.hl, msg.contentBytes)
+	}
 	if !m.grep.open || msg.gen != m.grep.gen || msg.rel != m.grep.hlRel {
 		return m, nil
 	}

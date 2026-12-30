@@ -415,6 +415,122 @@ func TestHighlightLinesCoalescesEqualAdjacentStyles(t *testing.T) {
 	}
 }
 
+func TestFastLexersPreserveTextAndHighlightConstructs(t *testing.T) {
+	SetStyle("gruvbox")
+	t.Cleanup(func() { SetStyle("gruvbox") })
+
+	cases := []struct {
+		name    string
+		content string
+		checks  []struct {
+			text  string
+			color string
+		}
+	}{
+		{
+			name:    "sample.go",
+			content: "package main\n\n/* block\ncomment */\nfunc greet(name string) bool {\n\traw := `line1\nline2`\n\treturn len(name) > 0 && true\n}\n// unterminated \"quote\n",
+			checks: []struct{ text, color string }{
+				{"func", "#fb4934"},
+				{"string", "#fabd2f"},
+				{"true", segmentFor(chroma.KeywordConstant).Color},
+			},
+		},
+		{
+			name:    "config.json",
+			content: "{\n  \"name\": \"ntee\",\n  \"count\": -42.5e2,\n  \"enabled\": true,\n  \"empty\": null,\n  \"nested\": [1, 2, \"a\\\"b\"]\n}\n",
+			checks: []struct{ text, color string }{
+				{"\"name\"", segmentFor(chroma.NameTag).Color},
+				{"\"ntee\"", segmentFor(chroma.LiteralStringDouble).Color},
+				{"true", segmentFor(chroma.KeywordConstant).Color},
+			},
+		},
+		{
+			name:    "app.tsx",
+			content: "import { ref } from 'vue';\n/* multi\nline */\nexport async function load(id: number): Promise<string> {\n  const msg = `hello ${id + 1} world\nnext`;\n  return msg ?? 'fallback';\n}\n",
+			checks: []struct{ text, color string }{
+				{"export", "#fb4934"},
+				{"number", "#fabd2f"},
+				{"'vue'", segmentFor(chroma.LiteralString).Color},
+			},
+		},
+		{
+			name:    "deploy.yaml",
+			content: "---\n# top comment\nservice:\n  image: \"repo/app:1.0\"\n  replicas: 3\n  enabled: true\n  script: |\n    echo \"hello\"\n    exit 0\n  items:\n    - name: first # inline\n      tags: [a, b]\n",
+			checks: []struct{ text, color string }{
+				{"service", segmentFor(chroma.NameTag).Color},
+				{"true", segmentFor(chroma.KeywordConstant).Color},
+				{"# top comment", segmentFor(chroma.CommentSingle).Color},
+			},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			lines := HighlightLines(tc.name, tc.content)
+			src := view.NormalizeLines(tc.content)
+			if len(lines) != len(src) {
+				t.Fatalf("row count %d != %d", len(lines), len(src))
+			}
+			for rowIndex, row := range lines {
+				var rebuilt strings.Builder
+				for segIndex, seg := range row {
+					if seg.Text == "" {
+						t.Fatalf("line %d seg %d empty", rowIndex, segIndex)
+					}
+					rebuilt.WriteString(seg.Text)
+					if segIndex > 0 && sameSegmentStyle(row[segIndex-1], seg) {
+						t.Fatalf("line %d adjacent segments share style: %q + %q", rowIndex, row[segIndex-1].Text, seg.Text)
+					}
+				}
+				if rebuilt.String() != src[rowIndex] {
+					t.Fatalf("line %d text mismatch: got %q want %q", rowIndex, rebuilt.String(), src[rowIndex])
+				}
+			}
+			for _, check := range tc.checks {
+				found := false
+				for _, row := range lines {
+					for _, seg := range row {
+						if strings.Contains(seg.Text, check.text) && seg.Color == check.color {
+							found = true
+							break
+						}
+					}
+				}
+				if !found {
+					t.Errorf("expected segment containing %q with color %q", check.text, check.color)
+				}
+			}
+		})
+	}
+}
+
+func TestFastLexersHandleIncompleteInputSafely(t *testing.T) {
+	// Typing mid-token must never panic, loop infinitely, or drop characters.
+	inputs := []struct{ file, content string }{
+		{"a.go", "package main\nfunc f() { s := \"unterminated\nr := `raw\n/* block"},
+		{"a.json", "{\"key\": \"unterminated\n\"k2\": -"},
+		{"a.ts", "const s = `hello ${foo + `nested ${bar\n/* comment\n'str"},
+		{"a.yaml", "key: |\n  line1\n  \"unterminated\n- : \n"},
+	}
+	for _, tc := range inputs {
+		lines := HighlightLines(tc.file, tc.content)
+		src := view.NormalizeLines(tc.content)
+		if len(lines) != len(src) {
+			t.Fatalf("%s: row count %d != %d", tc.file, len(lines), len(src))
+		}
+		for i, row := range lines {
+			var b strings.Builder
+			for _, seg := range row {
+				b.WriteString(seg.Text)
+			}
+			if b.String() != src[i] {
+				t.Fatalf("%s line %d: got %q want %q", tc.file, i, b.String(), src[i])
+			}
+		}
+	}
+}
+
 // BenchmarkHighlightLines measures a whole-file tokenize at the sizes that
 // decide whether the editor highlights synchronously or off the UI goroutine.
 func BenchmarkHighlightLines(b *testing.B) {

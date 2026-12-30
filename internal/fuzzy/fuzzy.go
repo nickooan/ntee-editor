@@ -19,13 +19,44 @@ type Match struct {
 }
 
 // Prepared is a candidate ready for repeated matching. It intentionally holds no
-// decoded rune data: matching ranges over Text and case-folds each rune on the
-// fly, so a prepared corpus adds only a string header plus an int per candidate
-// (Text shares its bytes with the caller's slice). That keeps a finder open over
-// a large workspace at a few MB rather than tens of MB of []rune copies.
+// decoded rune data: matching ranges over Text and case-folds on the fly, with
+// a 64-bit ASCII presence bitmask so Filter rejects non-matching paths in one
+// bitwise test without dereferencing Text.
 type Prepared struct {
 	Text      string // the path — matched, rendered, and selected from directly
 	baseStart int    // rune index where the basename begins (after the last '/')
+	mask      uint64 // case-folded ASCII character presence bitmask
+	ascii     bool   // true when Text contains only ASCII bytes
+}
+
+func asciiCharBit(b byte) uint64 {
+	switch {
+	case 'a' <= b && b <= 'z':
+		return uint64(1) << (b - 'a')
+	case 'A' <= b && b <= 'Z':
+		return uint64(1) << (b - 'A')
+	case '0' <= b && b <= '9':
+		return uint64(1) << (26 + b - '0')
+	case b == '/':
+		return uint64(1) << 36
+	case b == '.':
+		return uint64(1) << 37
+	case b == '_':
+		return uint64(1) << 38
+	case b == '-':
+		return uint64(1) << 39
+	case b == ' ':
+		return uint64(1) << 40
+	default:
+		return uint64(1) << (41 + uint64(b)%22)
+	}
+}
+
+func foldASCII(b byte) byte {
+	if 'A' <= b && b <= 'Z' {
+		return b + ('a' - 'A')
+	}
+	return b
 }
 
 // Prepare wraps candidates for matching, preserving their order so a Match.Index
@@ -35,29 +66,68 @@ func Prepare(candidates []string) []Prepared {
 	for i, c := range candidates {
 		// Directory candidates carry a trailing "/"; anchor their basename on
 		// the last real segment so the basename bonuses can still apply.
-		base, ci := 0, 0
-		for _, r := range strings.TrimSuffix(c, "/") {
-			if r == '/' {
-				base = ci + 1
+		trimmed := strings.TrimSuffix(c, "/")
+		ascii := true
+		var mask uint64
+		for j := 0; j < len(c); j++ {
+			b := c[j]
+			if b >= utf8.RuneSelf {
+				ascii = false
+				break
 			}
-			ci++
+			mask |= asciiCharBit(b)
 		}
-		out[i] = Prepared{Text: c, baseStart: base}
+		base := 0
+		if ascii {
+			if slash := strings.LastIndexByte(trimmed, '/'); slash >= 0 {
+				base = slash + 1
+			}
+		} else {
+			ci := 0
+			for _, r := range trimmed {
+				if r == '/' {
+					base = ci + 1
+				}
+				ci++
+			}
+		}
+		out[i] = Prepared{Text: c, baseStart: base, mask: mask, ascii: ascii}
 	}
 	return out
+}
+
+func prepareASCIIQuery(query string) (lowered []byte, mask uint64, ok bool) {
+	if len(query) == 0 {
+		return nil, 0, true
+	}
+	buf := make([]byte, len(query))
+	for i := 0; i < len(query); i++ {
+		b := query[i]
+		if b >= utf8.RuneSelf {
+			return nil, 0, false
+		}
+		lb := foldASCII(b)
+		buf[i] = lb
+		mask |= asciiCharBit(lb)
+	}
+	return buf, mask, true
 }
 
 // Filter returns the candidates matching query as a case-insensitive rune
 // subsequence, best score first. An empty query matches everything with score 0
 // in the original order.
 func Filter(query string, candidates []Prepared) []Match {
-	q := []rune(strings.ToLower(query))
-	if len(q) == 0 {
+	if query == "" {
 		out := make([]Match, len(candidates))
 		for i := range candidates {
 			out[i] = Match{Index: i}
 		}
 		return out
+	}
+	qBytes, qMask, qASCII := prepareASCIIQuery(query)
+	var qRunes []rune
+	if !qASCII {
+		qRunes = []rune(strings.ToLower(query))
 	}
 	// Start small: a corpus-sized capacity here is ~800KB of garbage per
 	// keystroke at the 50k-file cap, while a typed query usually keeps only a
@@ -65,13 +135,7 @@ func Filter(query string, candidates []Prepared) []Match {
 	out := make([]Match, 0, min(len(candidates), 1024))
 	for i := range candidates {
 		c := &candidates[i]
-		// Cheap, allocation-free reject: most candidates don't contain the query
-		// at all, and skipping the multi-start scorer for them is the win on a
-		// large corpus.
-		if !isSubsequence(q, c.Text) {
-			continue
-		}
-		if score, _, ok := align(q, c.Text, c.baseStart, false); ok {
+		if score, ok := scoreCandidate(c, qBytes, qMask, qASCII, &qRunes, query); ok {
 			out = append(out, Match{Index: i, Score: score})
 		}
 	}
@@ -83,6 +147,250 @@ func Filter(query string, candidates []Prepared) []Match {
 	})
 	orderDirPrefix(query, candidates, out)
 	return out
+}
+
+// FilterSubset filters only the candidate indices present in subset (preserving
+// their candidate indices into candidates), for incremental narrowing when the
+// user extends an existing query.
+func FilterSubset(query string, candidates []Prepared, subset []Match) []Match {
+	if query == "" {
+		return Filter("", candidates)
+	}
+	qBytes, qMask, qASCII := prepareASCIIQuery(query)
+	var qRunes []rune
+	if !qASCII {
+		qRunes = []rune(strings.ToLower(query))
+	}
+	out := make([]Match, 0, min(len(subset), 1024))
+	for _, prev := range subset {
+		c := &candidates[prev.Index]
+		if score, ok := scoreCandidate(c, qBytes, qMask, qASCII, &qRunes, query); ok {
+			out = append(out, Match{Index: prev.Index, Score: score})
+		}
+	}
+	slices.SortStableFunc(out, func(a, b Match) int {
+		if a.Score != b.Score {
+			return cmp.Compare(b.Score, a.Score)
+		}
+		if c := cmp.Compare(len(candidates[a.Index].Text), len(candidates[b.Index].Text)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Index, b.Index)
+	})
+	orderDirPrefix(query, candidates, out)
+	return out
+}
+
+// FilterTop returns at most limit top-ranked matches for query, matching the
+// exact ordering of Filter(query, candidates)[:limit] without sorting every
+// match on broad queries.
+func FilterTop(query string, candidates []Prepared, limit int) []Match {
+	if limit <= 0 || strings.IndexByte(query, '/') >= 0 {
+		matches := Filter(query, candidates)
+		if limit > 0 && len(matches) > limit {
+			return matches[:limit]
+		}
+		return matches
+	}
+	if query == "" {
+		count := min(limit, len(candidates))
+		out := make([]Match, count)
+		for i := range count {
+			out[i] = Match{Index: i}
+		}
+		return out
+	}
+	qBytes, qMask, qASCII := prepareASCIIQuery(query)
+	var qRunes []rune
+	if !qASCII {
+		qRunes = []rune(strings.ToLower(query))
+	}
+	// Maintain a max-heap ordered by "worst match at root" so any candidate
+	// better than heap[0] replaces it in O(log limit).
+	heap := make([]Match, 0, min(limit, len(candidates)))
+	for i := range candidates {
+		c := &candidates[i]
+		score, ok := scoreCandidate(c, qBytes, qMask, qASCII, &qRunes, query)
+		if !ok {
+			continue
+		}
+		m := Match{Index: i, Score: score}
+		if len(heap) < limit {
+			heap = append(heap, m)
+			siftUpWorst(heap, len(heap)-1, candidates)
+		} else if matchBetter(m, heap[0], candidates) {
+			heap[0] = m
+			siftDownWorst(heap, 0, candidates)
+		}
+	}
+	slices.SortFunc(heap, func(a, b Match) int {
+		if a.Score != b.Score {
+			return cmp.Compare(b.Score, a.Score)
+		}
+		if c := cmp.Compare(len(candidates[a.Index].Text), len(candidates[b.Index].Text)); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Index, b.Index)
+	})
+	return heap
+}
+
+func matchBetter(a, b Match, candidates []Prepared) bool {
+	if a.Score != b.Score {
+		return a.Score > b.Score
+	}
+	la, lb := len(candidates[a.Index].Text), len(candidates[b.Index].Text)
+	if la != lb {
+		return la < lb
+	}
+	return a.Index < b.Index
+}
+
+func siftUpWorst(heap []Match, i int, candidates []Prepared) {
+	for i > 0 {
+		parent := (i - 1) / 2
+		if !matchBetter(heap[parent], heap[i], candidates) {
+			break
+		}
+		heap[parent], heap[i] = heap[i], heap[parent]
+		i = parent
+	}
+}
+
+func siftDownWorst(heap []Match, i int, candidates []Prepared) {
+	n := len(heap)
+	for {
+		left := 2*i + 1
+		if left >= n {
+			break
+		}
+		worst := left
+		if right := left + 1; right < n && matchBetter(heap[worst], heap[right], candidates) {
+			worst = right
+		}
+		if !matchBetter(heap[i], heap[worst], candidates) {
+			break
+		}
+		heap[i], heap[worst] = heap[worst], heap[i]
+		i = worst
+	}
+}
+
+func scoreCandidate(c *Prepared, qBytes []byte, qMask uint64, qASCII bool, qRunes *[]rune, query string) (int, bool) {
+	if qASCII && c.ascii {
+		if (c.mask & qMask) != qMask {
+			return 0, false
+		}
+		if len(qBytes) > 1 && !isSubsequenceASCII(qBytes, c.Text) {
+			return 0, false
+		}
+		return alignASCII(qBytes, c.Text, c.baseStart)
+	}
+	if *qRunes == nil {
+		*qRunes = []rune(strings.ToLower(query))
+	}
+	if !isSubsequence(*qRunes, c.Text) {
+		return 0, false
+	}
+	score, _, ok := align(*qRunes, c.Text, c.baseStart, false)
+	return score, ok
+}
+
+func isSubsequenceASCII(q []byte, text string) bool {
+	qi := 0
+	target := q[0]
+	for i := 0; i < len(text); i++ {
+		if foldASCII(text[i]) == target {
+			qi++
+			if qi == len(q) {
+				return true
+			}
+			target = q[qi]
+		}
+	}
+	return false
+}
+
+func alignASCII(q []byte, text string, baseStart int) (int, bool) {
+	best := minScore
+	ok := false
+	starts := 0
+	first := q[0]
+	n := len(text)
+	for i := 0; i < n; i++ {
+		if starts >= maxStarts {
+			break
+		}
+		if foldASCII(text[i]) == first {
+			starts++
+			var prev byte
+			if i > 0 {
+				prev = text[i-1]
+			}
+			s, matched := scoreFromASCII(q, text, i, prev)
+			if !matched {
+				break
+			}
+			if i >= baseStart {
+				s += 4
+			}
+			if s > best {
+				best = s
+			}
+			ok = true
+		}
+	}
+	if !ok {
+		return 0, false
+	}
+	return best - n/8, true
+}
+
+func scoreFromASCII(q []byte, text string, start int, prev byte) (int, bool) {
+	qi := 0
+	qLen := len(q)
+	target := q[0]
+	lastHit := -2
+	score := 0
+	for i := start; i < len(text); i++ {
+		cur := text[i]
+		if foldASCII(cur) == target {
+			hit := 2
+			if isBoundaryASCII(i, prev, cur) {
+				hit += 3
+			}
+			if i == lastHit+1 {
+				hit += 2
+			}
+			if lastHit >= 0 {
+				gap := i - lastHit - 1
+				if gap > 3 {
+					gap = 3
+				}
+				hit -= gap
+			}
+			score += hit
+			lastHit = i
+			qi++
+			if qi == qLen {
+				return score, true
+			}
+			target = q[qi]
+		}
+		prev = cur
+	}
+	return 0, false
+}
+
+func isBoundaryASCII(i int, prev, cur byte) bool {
+	if i == 0 {
+		return true
+	}
+	switch prev {
+	case '/', '_', '-', '.', ' ':
+		return true
+	}
+	return 'A' <= cur && cur <= 'Z' && 'a' <= prev && prev <= 'z'
 }
 
 // orderDirPrefix applies directory-browse ordering when the query names a

@@ -38,8 +38,19 @@ func (m Model) recordCursor() Model {
 	if m.openFile == nil {
 		return m
 	}
-	m.cursorMem[m.openRel] = store.TabCursor{Cy: m.edit.cy, Cx: m.edit.cx}
+	m = m.rememberCursor()
 	m.persistTabs()
+	return m
+}
+
+// rememberCursor updates the in-memory cursor map without persisting tabs,
+// for callers (showFile) that persist tabs right after adding/activating the
+// incoming tab.
+func (m Model) rememberCursor() Model {
+	if m.openFile == nil {
+		return m
+	}
+	m.cursorMem[m.openRel] = store.TabCursor{Cy: m.edit.cy, Cx: m.edit.cx}
 	return m
 }
 

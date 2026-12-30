@@ -73,7 +73,7 @@ func BuildInputSuggestions(visible []FileTreeEntry, allFiles, allDirs []string, 
 		prepared = PrepareCorpus(allFiles, allDirs)
 	}
 	fz := make([]InputSuggestion, 0, limit)
-	for _, m := range fuzzy.Filter(normalized, prepared) {
+	for _, m := range fuzzy.FilterTop(normalized, prepared, limit) {
 		cv, typ := "", "file"
 		if m.Index < len(allFiles) {
 			cv = allFiles[m.Index]

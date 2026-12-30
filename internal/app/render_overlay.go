@@ -415,43 +415,64 @@ func (m Model) renderGrepOverlay(width, height int) string {
 // positions; the selected row is reversed whole. Directory candidates (trailing
 // "/") render in the tree's directory color.
 func renderFuzzyRow(path string, positions []int, width int, selected bool) string {
-	if selected {
-		return selectedEntryStyle.Render(padTo(truncateRunes(" "+path, width), width))
-	}
-	textStyle := baseStyle
-	if strings.HasSuffix(path, "/") {
-		textStyle = dirStyle
-	}
-	matched := make(map[int]bool, len(positions))
-	for _, p := range positions {
-		matched[p] = true
-	}
 	if width < 1 {
 		width = 1
 	}
-	runes := []rune(path)
-	if maxRunes := width - 1; len(runes) > maxRunes {
-		runes = runes[:maxRunes]
-	}
-	var b strings.Builder
-	b.WriteString(baseStyle.Render(" "))
-	// Contiguous matched/unmatched runs render in one call each — a call per
-	// rune is width×rows lipgloss ANSI emissions per frame (renderEditLine
-	// documents the same batching).
-	for start := 0; start < len(runes); {
-		end := start + 1
-		for end < len(runes) && matched[end] == matched[start] {
-			end++
+	if selected {
+		chunk, _, taken := sliceRuneWindow(path, 0, width-1)
+		var builder strings.Builder
+		builder.Grow(len(chunk) + width + 32)
+		if cachedRunEnds.selectedEntry.ok && !strings.ContainsAny(chunk, "\t\n\r") {
+			builder.WriteString(cachedRunEnds.selectedEntry.open)
+			builder.WriteByte(' ')
+			builder.WriteString(chunk)
+			writeSpaces(&builder, max(0, width-1-taken))
+			builder.WriteString(cachedRunEnds.selectedEntry.close)
+			return builder.String()
 		}
-		style := textStyle
-		if matched[start] {
-			style = fuzzyBoldStyle
+		return selectedEntryStyle.Render(padTo(truncateRunes(" "+path, width), width))
+	}
+	textStyle, textEnds := baseStyle, cachedRunEnds.base
+	if strings.HasSuffix(path, "/") {
+		textStyle, textEnds = dirStyle, cachedRunEnds.dir
+	}
+	chunk, _, taken := sliceRuneWindow(path, 0, width-1)
+
+	var builder strings.Builder
+	builder.Grow(len(chunk) + width + len(positions)*24 + 32)
+	writeRunEndsSpaces(&builder, cachedRunEnds.base, baseStyle, 1)
+
+	// positions is strictly ascending: walk chunk once with a cursor over
+	// positions instead of allocating a map[int]bool and []rune(path).
+	posIndex := 0
+	runeIndex := 0
+	byteOffset := 0
+	for byteOffset < len(chunk) {
+		for posIndex < len(positions) && positions[posIndex] < runeIndex {
+			posIndex++
 		}
-		b.WriteString(style.Render(string(runes[start:end])))
-		start = end
+		isMatch := posIndex < len(positions) && positions[posIndex] == runeIndex
+		runStartByte := byteOffset
+		for byteOffset < len(chunk) {
+			for posIndex < len(positions) && positions[posIndex] < runeIndex {
+				posIndex++
+			}
+			curMatch := posIndex < len(positions) && positions[posIndex] == runeIndex
+			if curMatch != isMatch {
+				break
+			}
+			_, size := utf8.DecodeRuneInString(chunk[byteOffset:])
+			byteOffset += size
+			runeIndex++
+		}
+		if isMatch {
+			writeRunEnds(&builder, cachedRunEnds.fuzzyBold, fuzzyBoldStyle, chunk[runStartByte:byteOffset])
+		} else {
+			writeRunEnds(&builder, textEnds, textStyle, chunk[runStartByte:byteOffset])
+		}
 	}
-	if pad := width - 1 - len(runes); pad > 0 {
-		b.WriteString(baseStyle.Render(strings.Repeat(" ", pad)))
+	if pad := width - 1 - taken; pad > 0 {
+		writeRunEndsSpaces(&builder, cachedRunEnds.base, baseStyle, pad)
 	}
-	return b.String()
+	return builder.String()
 }

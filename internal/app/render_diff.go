@@ -5,6 +5,7 @@ import (
 	"math"
 	"strconv"
 	"strings"
+	"unicode/utf8"
 
 	"charm.land/lipgloss/v2"
 
@@ -326,36 +327,56 @@ func renderDiffCursorLine(line string, cx, width int, lineStyle lipgloss.Style, 
 	if width < 1 {
 		width = 1
 	}
-	runes := []rune(line)
-	n := len(runes)
-	at := input.Clamp(cx, 0, n)
+	lineRunes := utf8.RuneCountInString(line)
+	at := input.Clamp(cx, 0, lineRunes)
 
 	off := 0
 	if at >= width {
 		off = at - width + 1 // keep the cursor at the right edge once past it
 	}
-	end := min(off+width, n)
 	curCol := at - off
+	chunk, _, taken := sliceRuneWindow(line, off, width)
+	lineEnds := styledRunEnds(lineStyle)
 
-	// Three maximal runs — lineStyle prefix, the cursor cell, lineStyle
-	// suffix+padding — instead of a Render per column.
-	window := make([]rune, width)
-	for col := 0; col < width; col++ {
-		if idx := off + col; idx < end {
-			window[col] = runes[idx]
+	var builder strings.Builder
+	builder.Grow(len(chunk) + width + 96)
+
+	// Locate the byte range of curCol within chunk without decoding the whole line.
+	curStartByte, curEndByte := len(chunk), len(chunk)
+	if curCol < taken {
+		if len(chunk) == taken {
+			curStartByte, curEndByte = curCol, curCol+1
 		} else {
-			window[col] = ' '
+			bytePos := 0
+			for col := 0; col < curCol; col++ {
+				_, size := utf8.DecodeRuneInString(chunk[bytePos:])
+				bytePos += size
+			}
+			curStartByte = bytePos
+			_, size := utf8.DecodeRuneInString(chunk[bytePos:])
+			curEndByte = bytePos + size
 		}
 	}
-	var b strings.Builder
+
 	if curCol > 0 {
-		b.WriteString(renderRun(lineStyle, string(window[:curCol]), tabWidth))
+		prefixText := chunk[:curStartByte]
+		prefixSpaces := max(0, curCol-taken)
+		writeRunEndsTextAndSpaces(&builder, lineEnds, lineStyle, prefixText, prefixSpaces, tabWidth)
 	}
-	b.WriteString(renderRun(cursorStyle, string(window[curCol:curCol+1]), tabWidth))
+	if curCol < taken {
+		writeRunEndsTextAndSpaces(&builder, cachedRunEnds.cursor, cursorStyle, chunk[curStartByte:curEndByte], 0, tabWidth)
+	} else {
+		writeRunEndsSpaces(&builder, cachedRunEnds.cursor, cursorStyle, 1)
+	}
 	if curCol+1 < width {
-		b.WriteString(renderRun(lineStyle, string(window[curCol+1:]), tabWidth))
+		suffixText := ""
+		if curEndByte < len(chunk) {
+			suffixText = chunk[curEndByte:]
+		}
+		suffixSpaces := width - max(taken, curCol+1)
+		writeRunEndsTextAndSpaces(&builder, lineEnds, lineStyle, suffixText, suffixSpaces, tabWidth)
 	}
-	return b.String()
+	return builder.String()
 }
 
 // renderDiffStatus is the single-line status row for diff review mode:

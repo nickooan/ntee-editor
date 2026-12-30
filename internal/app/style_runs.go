@@ -3,11 +3,120 @@ package app
 import (
 	"image/color"
 	"reflect"
+	"strconv"
 	"strings"
 	"sync"
 
 	"charm.land/lipgloss/v2"
 )
+
+// coreRunEnds precomputes ANSI open/close sequences for the hot palette styles
+// once per theme change (rebuildCoreRunEnds), avoiding per-row lipgloss.Style
+// introspection and styleRunMu locking on every visible cell of every frame.
+type coreRunEnds struct {
+	base             runEnds
+	gutter           runEnds
+	gutterErr        runEnds
+	gutterWarn       runEnds
+	cursor           runEnds
+	cursorLine       runEnds
+	selection        runEnds
+	statusText       runEnds
+	selectedEntry    runEnds
+	fuzzyBold        runEnds
+	dir              runEnds
+	tabActive        runEnds
+	tabInactive      runEnds
+	tabDirtyActive   runEnds
+	tabDirtyInactive runEnds
+	tabFill          runEnds
+	tabDivider       runEnds
+	searchMatch      runEnds
+	searchFocused    runEnds
+	searchPreview    runEnds
+}
+
+var cachedRunEnds coreRunEnds
+
+func rebuildCoreRunEnds() {
+	cachedRunEnds = coreRunEnds{
+		base:             runEndsOfStyle(baseStyle),
+		gutter:           runEndsOfStyle(gutterStyle),
+		gutterErr:        runEndsOfStyle(gutterErrStyle),
+		gutterWarn:       runEndsOfStyle(gutterWarnStyle),
+		cursor:           runEndsOfStyle(cursorStyle),
+		cursorLine:       runEndsOfStyle(cursorLineStyle),
+		selection:        runEndsOfStyle(selectionStyle),
+		statusText:       runEndsOfStyle(statusTextStyle),
+		selectedEntry:    runEndsOfStyle(selectedEntryStyle),
+		fuzzyBold:        runEndsOfStyle(fuzzyBoldStyle),
+		dir:              runEndsOfStyle(dirStyle),
+		tabActive:        runEndsOfStyle(tabActiveStyle),
+		tabInactive:      runEndsOfStyle(tabInactiveStyle),
+		tabDirtyActive:   runEndsOfStyle(tabDirtyActiveStyle),
+		tabDirtyInactive: runEndsOfStyle(tabDirtyInactiveStyle),
+		tabFill:          runEndsOfStyle(tabFillStyle),
+		tabDivider:       runEndsOfStyle(tabDividerStyle),
+		searchMatch:      runEndsOfStyle(searchMatchStyle),
+		searchFocused:    runEndsOfStyle(searchFocusedStyle),
+		searchPreview:    runEndsOfStyle(searchPreviewStyle),
+	}
+}
+
+func writeRunEnds(builder *strings.Builder, ends runEnds, fallback lipgloss.Style, text string) {
+	if !ends.ok || strings.ContainsAny(text, "\t\n\r") {
+		builder.WriteString(fallback.Render(text))
+		return
+	}
+	builder.WriteString(ends.open)
+	builder.WriteString(text)
+	builder.WriteString(ends.close)
+}
+
+func writeRunEndsSpaces(builder *strings.Builder, ends runEnds, fallback lipgloss.Style, count int) {
+	if count <= 0 {
+		return
+	}
+	if !ends.ok {
+		builder.WriteString(fallback.Render(strings.Repeat(" ", count)))
+		return
+	}
+	builder.WriteString(ends.open)
+	writeSpaces(builder, count)
+	builder.WriteString(ends.close)
+}
+
+func writeRunEndsTextAndSpaces(builder *strings.Builder, ends runEnds, fallback lipgloss.Style, text string, trailingSpaces, tabWidth int) {
+	if len(text) == 0 && trailingSpaces <= 0 {
+		return
+	}
+	if ends.ok && tabWidth >= 1 && !strings.ContainsAny(text, "\n\r") {
+		builder.WriteString(ends.open)
+		if len(text) > 0 {
+			writeTabExpanded(builder, text, tabWidth)
+		}
+		if trailingSpaces > 0 {
+			writeSpaces(builder, trailingSpaces)
+		}
+		builder.WriteString(ends.close)
+		return
+	}
+	if trailingSpaces > 0 {
+		text += strings.Repeat(" ", trailingSpaces)
+	}
+	builder.WriteString(renderRun(fallback, text, tabWidth))
+}
+
+// writeLineNumber appends a right-aligned 1-based line number into builder
+// without allocating an intermediate string.
+func writeLineNumber(builder *strings.Builder, lineNum, gutterWidth int) {
+	var digits [20]byte
+	formatted := strconv.AppendInt(digits[:0], int64(lineNum), 10)
+	if padCount := gutterWidth - len(formatted); padCount > 0 {
+		writeSpaces(builder, padCount)
+	}
+	builder.Write(formatted)
+}
 
 // styleRunKey fingerprints a plain text style — colours and text attributes,
 // no box (width, padding, border, …): for such a style, all lipgloss writes

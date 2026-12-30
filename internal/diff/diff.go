@@ -30,19 +30,15 @@ const maxD = 1024
 // Within every changed region all Deletes precede all Inserts (GitHub hunk
 // order), so callers can render removed-then-added blocks directly.
 func Lines(a, b []string) []Op {
-	// Intern lines so the inner loop compares ints, not strings.
-	ids := make(map[string]int, len(a)+len(b))
-	ai := internAll(ids, a)
-	bi := internAll(ids, b)
-
-	// Trim the common prefix and suffix; only the middle needs Myers.
-	n, m := len(ai), len(bi)
+	// Trim the common prefix and suffix directly on strings before interning;
+	// typical edits leave most lines unchanged, so the middle is tiny.
+	n, m := len(a), len(b)
 	pre := 0
-	for pre < n && pre < m && ai[pre] == bi[pre] {
+	for pre < n && pre < m && a[pre] == b[pre] {
 		pre++
 	}
 	suf := 0
-	for suf < n-pre && suf < m-pre && ai[n-1-suf] == bi[m-1-suf] {
+	for suf < n-pre && suf < m-pre && a[n-1-suf] == b[m-1-suf] {
 		suf++
 	}
 
@@ -50,7 +46,13 @@ func Lines(a, b []string) []Op {
 	for i := 0; i < pre; i++ {
 		ops = append(ops, Op{Kind: Equal, AIdx: i, BIdx: i})
 	}
-	ops = append(ops, myers(ai[pre:n-suf], bi[pre:m-suf], pre, pre)...)
+	if pre < n-suf || pre < m-suf {
+		midA, midB := a[pre:n-suf], b[pre:m-suf]
+		ids := make(map[string]int, len(midA)+len(midB))
+		ai := internAll(ids, midA)
+		bi := internAll(ids, midB)
+		ops = append(ops, myers(ai, bi, pre, pre)...)
+	}
 	for i := 0; i < suf; i++ {
 		ops = append(ops, Op{Kind: Equal, AIdx: n - suf + i, BIdx: m - suf + i})
 	}
@@ -97,10 +99,11 @@ func myers(a, b []int, aOff, bOff int) []Op {
 	bound := min(n+m, maxD)
 	size := 2*bound + 1
 	v := make([]int, size) // furthest x per diagonal k, index k+bound
-	// trace[d] keeps only diagonals -d..d of v after step d (index k+d): the
-	// backtrack from step d+1 reads no others, and copying all 2*bound+1
-	// every step cost ~16 MB when the bound was hit.
-	var trace [][]int
+	// trace[d] keeps only diagonals -d..d of v after step d (index k+d),
+	// sub-sliced out of chunked slabs so there are neither per-step heap
+	// allocations nor doubling-append copies on large rewrites.
+	trace := make([][]int, 0, min(bound+1, 64))
+	var chunk []int
 	found, dFound := false, 0
 	for d := 0; d <= bound && !found; d++ {
 		for k := -d; k <= d; k += 2 {
@@ -120,7 +123,17 @@ func myers(a, b []int, aOff, bOff int) []Op {
 				found, dFound = true, d
 			}
 		}
-		trace = append(trace, append([]int(nil), v[bound-d:bound+d+1]...))
+		need := 2*d + 1
+		if len(chunk) < need {
+			// Grow slab chunks smoothly: small diffs allocate tiny slices,
+			// large rewrites allocate 8K-int (64 KB) chunks with zero copying.
+			chunkLen := max(need, min((bound+1)*(bound+1), 8192))
+			chunk = make([]int, chunkLen)
+		}
+		row := chunk[:need:need]
+		chunk = chunk[need:]
+		copy(row, v[bound-d:bound+d+1])
+		trace = append(trace, row)
 	}
 	if !found {
 		return anchoredDiff(a, b, aOff, bOff) // bound exceeded: a big rewrite

@@ -11,10 +11,10 @@ import (
 )
 
 // synchronousHighlightLimitBytes is the largest file tokenized on the UI
-// goroutine. Chroma takes about a millisecond per KB, so this is one frame;
-// a larger file is tokenized by a background job and its rows land through
-// highlightReadyMsg.
-const synchronousHighlightLimitBytes = 16 << 10
+// goroutine. Non-native chroma grammars take ~1 ms per KB, so keeping this
+// under a half-frame prevents stutters on open/save/undo; larger files are
+// tokenized by a background job and land through highlightReadyMsg.
+const synchronousHighlightLimitBytes = 8 << 10
 
 // twoStageHighlightThresholdBytes is the smallest file that runs a fast
 // viewport-prefix pass before the full-file pass. Below this, a single full

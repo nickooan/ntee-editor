@@ -13,6 +13,7 @@ import (
 	"github.com/nickooan/ntee-editor/internal/filetree"
 	"github.com/nickooan/ntee-editor/internal/input"
 	"github.com/nickooan/ntee-editor/internal/lsp"
+	"github.com/nickooan/ntee-editor/internal/store"
 	"github.com/nickooan/ntee-editor/internal/syntax"
 	"github.com/nickooan/ntee-editor/internal/view"
 )
@@ -173,10 +174,12 @@ func (m Model) jumpToCandidates(title, token, emptyErr string, cands []defCandid
 // changing the file would otherwise stall key handling). rel guards against
 // the selection moving on mid-flight.
 type defPickPreviewMsg struct {
-	gen   int
-	rel   string
-	lines []string
-	hl    [][]view.HighlightSegment
+	gen          int
+	rel          string
+	key          highlightKey
+	contentBytes int
+	lines        []string
+	hl           [][]view.HighlightSegment
 }
 
 // refreshDefPickPreview fires the async load of the selected candidate's file
@@ -193,7 +196,7 @@ func (m Model) refreshDefPickPreview() (Model, tea.Cmd) {
 	}
 	m.defPickPrevRel = c.rel
 	m.defPickPrevLines, m.defPickPrevHl = nil, nil
-	gen, rel, root, maxKB := m.defPickGen, c.rel, m.root, m.cfg.Editor.MaxHighlightKB
+	gen, rel, root, maxKB, styleEpoch := m.defPickGen, c.rel, m.root, m.cfg.Editor.MaxHighlightKB, m.highlightStyleEpoch
 	return m, func() tea.Msg {
 		msg := defPickPreviewMsg{gen: gen, rel: rel}
 		f, ok := filetree.ReadViewFile(root, rel)
@@ -202,14 +205,20 @@ func (m Model) refreshDefPickPreview() (Model, tea.Cmd) {
 		}
 		msg.lines = view.NormalizeLines(f.Content)
 		if maxKB <= 0 || len(f.Content) <= maxKB*1024 {
+			msg.key = highlightKey{path: f.Path, hash: store.ContentHash(f.Content), styleEpoch: styleEpoch}
+			msg.contentBytes = len(f.Content)
 			msg.hl = syntax.HighlightLines(filepath.Base(rel), f.Content)
 		}
 		return msg
 	}
 }
 
-// handleDefPickPreview lands the async preview for the still-selected file.
+// handleDefPickPreview lands the async preview for the still-selected file and
+// populates the shared highlight cache so jumping into the file colors at once.
 func (m Model) handleDefPickPreview(msg defPickPreviewMsg) (tea.Model, tea.Cmd) {
+	if msg.key.styleEpoch == m.highlightStyleEpoch && msg.hl != nil {
+		m.highlightResults.put(msg.key, msg.hl, msg.contentBytes)
+	}
 	if !m.defPickOpen || msg.gen != m.defPickGen || msg.rel != m.defPickPrevRel {
 		return m, nil
 	}

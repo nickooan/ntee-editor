@@ -68,16 +68,23 @@ func (m Model) restoreDraft(d store.Draft) Model {
 	}
 	// Only the head's meta is read before an undo or redo re-seeds it
 	// (checkpoint dedupes against the cursor's step), so hash that one alone.
-	if headStep != nil && m.snapMeta != nil {
-		m.snapMeta[m.undoSeqs[len(m.undoSeqs)-1]] = snapMetaEntry{hash: store.ContentHash(headStep.Content), kind: headStep.Kind}
+	headHash := ""
+	if headStep != nil {
+		headHash = store.ContentHash(headStep.Content)
+		if m.snapMeta != nil {
+			m.snapMeta[m.undoSeqs[len(m.undoSeqs)-1]] = snapMetaEntry{hash: headHash, kind: headStep.Kind}
+		}
 	}
 	m.undoCursor = len(m.undoSeqs) - 1
 
 	prevRev := m.edit.rev
-	m.edit = newEditor(d.Content)
+	draftHash := ""
+	if headStep != nil && headStep.Content == d.Content {
+		draftHash = headHash
+	}
+	m.edit = newEditorAtRevision(d.Content, prevRev+1, draftHash)
 	m.edit.cx, m.edit.cy = d.Cx, d.Cy
 	m.edit.clampCursor()
-	m.edit.rev = prevRev + 1 // force the highlight cache to rescan
 	m.edit.dirty = d.Content != m.openFile.Content
 	m.fileScrollY = input.Clamp(d.ScrollY, 0, max(0, len(m.edit.lines)-1))
 	m.snapDirty = false

@@ -53,7 +53,26 @@ type editor struct {
 type selRange struct{ start, end int }
 
 func newEditor(content string) editor {
-	return editor{lines: strings.Split(strings.ReplaceAll(content, "\r\n", "\n"), "\n")}
+	return newEditorAtRevision(content, 0, "")
+}
+
+// newEditorAtRevision builds an editor seeded with rev and (when content was
+// already LF-normalized) its precomputed hash, so opening, undoing, or
+// restoring a draft skips re-joining and re-hashing the whole buffer.
+func newEditorAtRevision(content string, rev int, hash string) editor {
+	normalized := strings.ReplaceAll(content, "\r\n", "\n")
+	e := editor{
+		lines:           strings.Split(normalized, "\n"),
+		rev:             rev,
+		contentCacheRev: rev,
+		contentCacheOK:  true,
+		contentCache:    normalized,
+	}
+	if hash != "" && normalized == content {
+		e.contentHash = hash
+		e.contentHashOK = true
+	}
+	return e
 }
 
 func (e editor) content() string { return strings.Join(e.lines, "\n") }

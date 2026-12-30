@@ -168,8 +168,8 @@ func (m Model) loadSnapshot(seq int64) Model {
 		m.errText = "snapshot unavailable"
 		return m
 	}
+	hash := snap.Hash
 	if m.snapMeta != nil {
-		hash := snap.Hash
 		if hash == "" {
 			hash = store.ContentHash(snap.Content) // pre-Hash record
 		}
@@ -177,10 +177,9 @@ func (m Model) loadSnapshot(seq int64) Model {
 	}
 	cx, cy := m.edit.cx, m.edit.cy
 	rev := m.edit.rev
-	m.edit = newEditor(snap.Content)
+	m.edit = newEditorAtRevision(snap.Content, rev+1, hash)
 	m.edit.cx, m.edit.cy = cx, cy
 	m.edit.clampCursor()
-	m.edit.rev = rev + 1 // force the highlight cache to rescan
 	if m.openFile != nil {
 		m.edit.dirty = snap.Content != m.openFile.Content
 	}

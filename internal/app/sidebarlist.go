@@ -69,9 +69,15 @@ func sidebarWindowStart(rowCount, height, selectedIndex int) int {
 
 // renderSidebarList draws the visible window of a sidebar list.
 func renderSidebarList(list sidebarList, width, height int) string {
+	return strings.Join(renderSidebarRows(list, width, height), "\n")
+}
+
+// renderSidebarRows returns the visible rows of a sidebar list as a slice so
+// composeFrame can lay them out without joining and re-splitting per frame.
+func renderSidebarRows(list sidebarList, width, height int) []string {
 	rowCount := list.count()
 	if width < 1 || height < 1 || rowCount == 0 {
-		return ""
+		return nil
 	}
 	start := sidebarWindowStart(rowCount, height, list.selectedIndex)
 	end := min(start+height, rowCount)
@@ -79,13 +85,16 @@ func renderSidebarList(list sidebarList, width, height int) string {
 	for index := start; index < end; index++ {
 		lines = append(lines, renderSidebarRow(list.row(index), width, index == list.selectedIndex))
 	}
-	return strings.Join(lines, "\n")
+	return lines
 }
 
 func renderSidebarRow(row sidebarRow, width int, selected bool) string {
 	if selected || len(row.segments) <= 1 {
 		style := selectedEntryStyle
-		if !selected && len(row.segments) == 1 {
+		var ends runEnds
+		if selected {
+			ends = cachedRunEnds.selectedEntry
+		} else if len(row.segments) == 1 {
 			style = row.segments[0].style
 		}
 		var text string
@@ -97,7 +106,10 @@ func renderSidebarRow(row sidebarRow, width int, selected bool) string {
 		chunk, _, taken := sliceRuneWindow(text, 0, width)
 		pad := max(0, width-taken)
 		if !strings.ContainsAny(chunk, "\t\n\r") {
-			if ends := styledRunEnds(style); ends.ok {
+			if !ends.ok {
+				ends = styledRunEnds(style)
+			}
+			if ends.ok {
 				var builder strings.Builder
 				builder.Grow(len(ends.open) + len(chunk) + pad + len(ends.close))
 				builder.WriteString(ends.open)

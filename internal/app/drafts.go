@@ -51,6 +51,11 @@ func (m Model) stashDraftIfDirty() Model {
 // after beginEditSession, so the timeline is [disk baseline]; the draft's steps
 // stack on top — undo walks back down to the on-disk content.
 func (m Model) restoreDraft(d store.Draft) Model {
+	m = m.restoreDraftState(d)
+	return m.refreshFileHighlights()
+}
+
+func (m Model) restoreDraftState(d store.Draft) Model {
 	head := ""
 	if cur, ok := m.db.SnapshotGet(m.undoSeqs[len(m.undoSeqs)-1]); ok {
 		head = cur.Content
@@ -100,5 +105,5 @@ func (m Model) restoreDraft(d store.Draft) Model {
 	if client, ok := m.lsp.ClientFor(m.openFile.Path); ok {
 		client.DidChange(m.openFile.Path, d.Content, m.edit.rev)
 	}
-	return m.refreshFileHighlights()
+	return m
 }

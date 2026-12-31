@@ -131,3 +131,37 @@ func TestCreateAllowsInRootSymlinks(t *testing.T) {
 		t.Error("link target must survive removing the link:", err)
 	}
 }
+
+func TestDanglingSymlinkJailEscapeRefused(t *testing.T) {
+	root := t.TempDir()
+	outside := t.TempDir()
+	outsideTarget := filepath.Join(outside, "escaped.txt")
+	if err := os.Symlink(outsideTarget, filepath.Join(root, "escape")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(outside, "missing_dir"), filepath.Join(root, "escape_dir")); err != nil {
+		t.Fatal(err)
+	}
+
+	if IsContained(root, "escape") {
+		t.Fatal("dangling symlink pointing outside root must not be contained")
+	}
+	if IsContained(root, "escape_dir/sub.txt") {
+		t.Fatal("path through dangling symlink pointing outside root must not be contained")
+	}
+	if _, err := EnsureFile(root, "escape"); err == nil {
+		t.Fatal("EnsureFile through escaping dangling symlink must be refused")
+	}
+	if _, err := os.Stat(outsideTarget); !os.IsNotExist(err) {
+		t.Fatal("outside file must not have been created")
+	}
+	if err := Remove(root, "escape"); err == nil {
+		t.Fatal("Remove of escaping dangling symlink must be refused")
+	}
+	if _, err := os.Lstat(filepath.Join(root, "escape")); err != nil {
+		t.Fatal("escaping dangling symlink must not have been removed")
+	}
+	if IsContained(root, "/etc/passwd") {
+		t.Fatal("absolute path must not be contained")
+	}
+}

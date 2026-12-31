@@ -1,6 +1,7 @@
 package store
 
 import (
+	"errors"
 	"maps"
 	"slices"
 	"sync"
@@ -22,8 +23,10 @@ const asyncWriteQueueSize = 64
 // drain first. Every other call passes straight through.
 type AsyncWrites struct {
 	Backend
-	queue chan func()
-	done  chan struct{}
+	queue  chan func()
+	done   chan struct{}
+	sendMu sync.RWMutex
+	closed bool
 
 	mu                  sync.Mutex
 	pendingPuts         map[int64]pendingSnapshot
@@ -95,7 +98,16 @@ func (w *AsyncWrites) write() {
 	}
 }
 
-func (w *AsyncWrites) enqueue(run func()) { w.queue <- run }
+func (w *AsyncWrites) enqueue(run func()) bool {
+	w.sendMu.RLock()
+	if w.closed {
+		w.sendMu.RUnlock()
+		return false
+	}
+	w.queue <- run
+	w.sendMu.RUnlock()
+	return true
+}
 
 // Connections reports the wrapped store's connections.
 func (w *AsyncWrites) Connections() []ConnectionStatus {
@@ -106,11 +118,15 @@ func (w *AsyncWrites) Connections() []ConnectionStatus {
 }
 
 // flush waits until every write queued before it is in the db: the writer
-// reaches its marker only after them. Safe from any goroutine.
-func (w *AsyncWrites) flush() {
+// reaches its marker only after them. Safe from any goroutine, including
+// concurrently with Close (returning false once closed).
+func (w *AsyncWrites) flush() bool {
 	reached := make(chan struct{})
-	w.queue <- func() { close(reached) }
+	if !w.enqueue(func() { close(reached) }) {
+		return false
+	}
 	<-reached
+	return true
 }
 
 func cloneDraft(draft Draft) Draft {
@@ -442,19 +458,28 @@ func (w *AsyncWrites) Maintenance() (DBInfo, error) {
 }
 
 func (w *AsyncWrites) Compact() error {
-	w.flush()
+	if !w.flush() {
+		return errors.New("store closed")
+	}
 	return w.Backend.Compact()
 }
 
 func (w *AsyncWrites) RelieveBlobs() error {
-	w.flush()
+	if !w.flush() {
+		return errors.New("store closed")
+	}
 	return w.Backend.RelieveBlobs()
 }
 
 // Close writes what is queued, stops the writer, and closes the inner
-// backend. Nothing may be called after it.
+// backend. Safe to call alongside in-flight background maintenance.
 func (w *AsyncWrites) Close() error {
-	close(w.queue)
+	w.sendMu.Lock()
+	if !w.closed {
+		w.closed = true
+		close(w.queue)
+	}
+	w.sendMu.Unlock()
 	<-w.done
 	return w.Backend.Close()
 }

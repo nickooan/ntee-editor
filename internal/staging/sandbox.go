@@ -95,7 +95,10 @@ func (r *Registry) Sandbox(session string, fresh bool, include []string) (Sandbo
 		// half its change in the copy another agent is testing.
 		return SandboxResult{}, fmt.Errorf("edit session %s is still being edited (by %s) — its sandbox is built once every agent has sent end", session, AgentNames(record.WithAgents().EditingAgents()))
 	}
-	box := r.sandboxPath(session)
+	box, ok := r.sandboxPath(session)
+	if !ok {
+		return SandboxResult{}, fmt.Errorf("bad session id %s", session)
+	}
 	if state.stale.Swap(false) || fresh {
 		r.trashSandbox(box)
 		state.units, state.builtAt = map[string]bool{}, time.Time{}
@@ -120,10 +123,18 @@ func (r *Registry) Sandbox(session string, fresh bool, include []string) (Sandbo
 		if state.units[unit] {
 			continue
 		}
+		covered := false
 		for existing := range state.units {
+			if unitContains(existing, unit) {
+				covered = true
+				break
+			}
 			if unitContains(unit, existing) {
 				return SandboxResult{}, fmt.Errorf("%s holds %s, already in the sandbox — rebuild it with fresh to take the whole of %s", unitName(unit), unitName(existing), unitName(unit))
 			}
+		}
+		if covered {
+			continue
 		}
 		if err := r.copyUnit(box, unit); err != nil {
 			return SandboxResult{}, err
@@ -180,7 +191,10 @@ func (r *Registry) DropSandbox(session string) {
 		delete(r.sandboxes, session) // finished: no build comes after this one
 	}
 	r.sandboxMu.Unlock()
-	box := r.sandboxPath(session)
+	box, ok := r.sandboxPath(session)
+	if !ok {
+		return
+	}
 	if state == nil {
 		r.trashSandbox(box)
 		return
@@ -247,8 +261,16 @@ func (r *Registry) sandboxStateFor(session string) *sandboxState {
 	return state
 }
 
-func (r *Registry) sandboxPath(session string) string {
-	return filepath.Join(r.sandboxDir, session)
+func (r *Registry) sandboxPath(session string) (string, bool) {
+	if session == "" || strings.HasPrefix(session, ".") || strings.ContainsAny(session, `/\`) {
+		return "", false
+	}
+	cleanDir := filepath.Clean(r.sandboxDir)
+	box := filepath.Join(cleanDir, session)
+	if filepath.Dir(box) != cleanDir {
+		return "", false
+	}
+	return box, true
 }
 
 // trashSandbox renames a sandbox out of the way — instant even for a large

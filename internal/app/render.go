@@ -56,6 +56,7 @@ func (m Model) renderFramePieces() framePieces {
 	if showTabs {
 		innerH -= 2 // tab strip + divider row
 	}
+	innerH = max(0, innerH)
 
 	var mainBody string
 	var mainRows []string

@@ -58,8 +58,10 @@ func Complete(value string, cursor int) (start int, candidates []Candidate) {
 			candidates = append(candidates, Candidate{Insert: "{$" + placeholderName + "}", Detail: detail})
 		}
 	}
-	add(strconv.Itoa(highest+1), "new argument")
-	for index := 1; index <= highest; index++ {
+	if highest < MaxArgIndex {
+		add(strconv.Itoa(highest+1), "new argument")
+	}
+	for index := 1; index <= min(highest, MaxArgIndex) && len(candidates) < maxCompleteCandidates; index++ {
 		add(strconv.Itoa(index), "argument "+strconv.Itoa(index))
 	}
 	for _, system := range SystemVars {

@@ -2023,9 +2023,10 @@ func (m Model) showFile(rel string, f filetree.OpenViewFile, landing *jumpLandin
 	if client, ok := m.lsp.ClientFor(f.Path); ok {
 		client.DidOpen(f.Path, f.Content)
 	}
-	m = m.startEditSession(f.Content, false) // DidOpen just sent this content
+	m.mode = modeEdit
+	m = m.initEditSession(f.Content, false) // DidOpen just sent this content
 	if d, ok := m.db.LoadDraft(rel); ok {
-		m = m.restoreDraft(d)
+		m = m.restoreDraftState(d)
 	}
 	m = m.addTab(rel)
 	switch p, remembered := m.cursorMem[rel]; {
@@ -2040,7 +2041,7 @@ func (m Model) showFile(rel string, f filetree.OpenViewFile, landing *jumpLandin
 		m.edit.clampCursor()
 		m = m.anchorCursorLine()
 	}
-	m.mode = modeEdit
+	m = m.refreshFileHighlights()
 	if notice := m.stagedFileNotice(); notice != "" || m.notice == m.agentEdits.openNotice {
 		m.notice, m.agentEdits.openNotice = notice, notice
 	}

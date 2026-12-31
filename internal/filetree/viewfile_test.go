@@ -109,6 +109,12 @@ func TestWriteViewFileJailAndAtomicity(t *testing.T) {
 	if err := WriteViewFile(root, ".", "x"); err == nil {
 		t.Error("writing the root itself should be refused")
 	}
+	if err := os.Symlink(".", filepath.Join(root, "self")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteViewFile(root, "self", "x"); err == nil {
+		t.Error("writing through a symlink to root should be refused")
+	}
 }
 
 func TestWriteViewFileFollowsInRootSymlink(t *testing.T) {

@@ -137,7 +137,7 @@ var sessionKinds = []SessionKind{SessionNote, SessionDiff, SessionReview, Sessio
 // sessionOptionsText lists the session options for error messages.
 const sessionOptionsText = SessionOption + "<id>, " + DiffSessionOption + "<id>, " + ReviewSessionOption + "<id> or " + EditSessionOption + "<id>"
 
-var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9._-]{1,64}$`)
+var sessionIDPattern = regexp.MustCompile(`^[A-Za-z0-9_-][A-Za-z0-9._-]{0,63}$`)
 
 var versionPattern = regexp.MustCompile(`^[0-9a-f]{12}$`)
 

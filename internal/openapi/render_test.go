@@ -297,3 +297,44 @@ paths:
 	}
 	findLine(t, plain, "200  ok")
 }
+
+func TestRenderHandlesNullEntriesAndChainedRefs(t *testing.T) {
+	spec := `openapi: 3.0.0
+info: {title: Nulls, version: "1"}
+paths:
+  /empty:
+  /items:
+    get:
+      operationId: getItems
+      parameters:
+        - null
+        - $ref: '#/components/parameters/NullParam'
+      requestBody:
+        content:
+          application/json:
+      responses:
+        "204":
+        "200":
+          description: ok
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Alias'
+components:
+  parameters:
+    NullParam:
+  schemas:
+    Alias:
+      $ref: '#/components/schemas/Target'
+    Target:
+      type: object
+      properties:
+        id:
+          type: string
+`
+	lines, _ := renderYAML(t, spec, 72)
+	plain := Plain(lines)
+	findLine(t, plain, "204")
+	findLine(t, plain, "Target {")
+	findLine(t, plain, "id: string")
+}

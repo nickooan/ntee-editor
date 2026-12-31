@@ -143,11 +143,12 @@ func WriteViewFile(root, rel, content string) error {
 	if rel == "" {
 		return os.ErrInvalid
 	}
-	lexical, target, ok := containedPath(root, rel)
+	resolvedRoot, realRoot, ok := resolveJailRoot(root)
 	if !ok {
 		return os.ErrInvalid
 	}
-	if absRoot, err := filepath.Abs(root); err != nil || lexical == absRoot {
+	lexical, target, ok := containedPathResolved(resolvedRoot, realRoot, rel)
+	if !ok || lexical == resolvedRoot || target == realRoot {
 		return os.ErrInvalid
 	}
 	return WriteFileAtomic(target, content, 0o644)

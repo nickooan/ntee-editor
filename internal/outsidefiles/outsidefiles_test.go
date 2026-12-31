@@ -210,4 +210,24 @@ func TestOutsideFilePlans(t *testing.T) {
 			t.Fatalf("the linked file holds the content: %q", got)
 		}
 	})
+
+	t.Run("should refuse writes into ~/.ntee-editor through a symlink with missing subdirectories", func(t *testing.T) {
+		home := t.TempDir()
+		t.Setenv("HOME", home)
+		nteeDir := filepath.Join(home, ".ntee-editor")
+		if err := os.MkdirAll(nteeDir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		link := filepath.Join(t.TempDir(), "link")
+		if err := os.Symlink(nteeDir, link); err != nil {
+			t.Fatal(err)
+		}
+		target := filepath.Join(link, "newsub", "pwn.json")
+		if !IsProtected(target) {
+			t.Fatalf("IsProtected(%q) = false, want true", target)
+		}
+		if _, err := PlanWrite(target, "bad\n", ""); !errors.Is(err, ErrProtected) {
+			t.Fatalf("PlanWrite(%q) err = %v, want ErrProtected", target, err)
+		}
+	})
 }

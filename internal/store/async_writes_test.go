@@ -313,6 +313,17 @@ func must(t *testing.T, err error) {
 	}
 }
 
+func TestAsyncWritesMaintenanceAfterCloseDoesNotPanic(t *testing.T) {
+	writes := NewAsyncWrites(NewMemory())
+	must(t, writes.Close())
+	if err := writes.Compact(); err == nil {
+		t.Fatal("Compact after Close should return an error")
+	}
+	if err := writes.RelieveBlobs(); err == nil {
+		t.Fatal("RelieveBlobs after Close should return an error")
+	}
+}
+
 // BenchmarkDraftStashOnCaller is what switching away from a 1 MB buffer with
 // 15 undo steps costs the UI goroutine: reading and saving the draft there,
 // against queueing it on AsyncWrites.

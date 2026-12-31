@@ -79,6 +79,9 @@ func CatFileBatch(root string, names []string, maxContentBytes int64) ([]CatFile
 		return nil, fmt.Errorf("git cat-file: timed out after %s", Timeout)
 	}
 	if readErr != nil {
+		if message := strings.TrimSpace(stderr.String()); message != "" {
+			return nil, fmt.Errorf("git cat-file: %s", message)
+		}
 		return nil, readErr
 	}
 	if waitErr != nil {

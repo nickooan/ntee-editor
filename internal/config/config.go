@@ -227,36 +227,62 @@ func readUserConfig() (file Config, existing []byte, path string, err error) {
 		file.Languages = map[string]LanguageConfig{}
 	}
 	if readErr == nil {
-		seedMissingEditorFields(&file, existing)
+		seedMissingConfigFields(&file, existing)
 	}
 	return file, existing, path, nil
 }
 
-// seedMissingEditorFields gives editor fields the file leaves out their
-// defaults, so a rewrite never turns an absent field into a zero —
-// max_highlight_kb: 0 means unlimited, not the default cap. A zero the user
-// wrote stays.
-func seedMissingEditorFields(file *Config, existing []byte) {
+// seedMissingConfigFields gives non-language fields the file leaves out their
+// defaults, so a rewrite never turns an absent field into a zero (such as
+// lsp.enabled: false, tree.ignore: [], or max_highlight_kb: 0). Any explicit
+// value the user wrote stays.
+func seedMissingConfigFields(file *Config, existing []byte) {
 	var present struct {
-		Editor struct {
+		Version *int `yaml:"version"`
+		Editor  struct {
 			TabWidth       *int `yaml:"tab_width"`
 			MaxSnapshots   *int `yaml:"max_snapshots"`
 			MaxHighlightKB *int `yaml:"max_highlight_kb"`
 		} `yaml:"editor"`
+		Tree struct {
+			Ignore        *[]string `yaml:"ignore"`
+			MaxIndexFiles *int      `yaml:"max_index_files"`
+		} `yaml:"tree"`
+		Theme struct {
+			Syntax *string `yaml:"syntax"`
+		} `yaml:"theme"`
+		LSP struct {
+			Enabled *bool `yaml:"enabled"`
+		} `yaml:"lsp"`
 	}
 	_ = yaml.Unmarshal(existing, &present) // the same bytes just decoded
-	defaults := Default().Editor
+	defaults := Default()
+	if present.Version == nil {
+		file.Version = defaults.Version
+	}
 	if present.Editor.TabWidth == nil {
-		file.Editor.TabWidth = defaults.TabWidth
+		file.Editor.TabWidth = defaults.Editor.TabWidth
 	}
 	if present.Editor.MaxSnapshots == nil {
-		file.Editor.MaxSnapshots = defaults.MaxSnapshots
+		file.Editor.MaxSnapshots = defaults.Editor.MaxSnapshots
 	}
 	if present.Editor.MaxHighlightKB == nil {
-		file.Editor.MaxHighlightKB = defaults.MaxHighlightKB
+		file.Editor.MaxHighlightKB = defaults.Editor.MaxHighlightKB
 	}
 	if file.Editor.LanguageTabWidths == nil {
 		file.Editor.LanguageTabWidths = map[string]int{}
+	}
+	if present.Tree.Ignore == nil {
+		file.Tree.Ignore = defaults.Tree.Ignore
+	}
+	if present.Tree.MaxIndexFiles == nil {
+		file.Tree.MaxIndexFiles = defaults.Tree.MaxIndexFiles
+	}
+	if present.Theme.Syntax == nil {
+		file.Theme.Syntax = defaults.Theme.Syntax
+	}
+	if present.LSP.Enabled == nil {
+		file.LSP.Enabled = defaults.LSP.Enabled
 	}
 }
 
@@ -305,6 +331,53 @@ func MergeUserLanguages(langs map[string]LanguageConfig) (added []string, err er
 		return nil, err
 	}
 	return added, nil
+}
+
+// EnsureUserLanguageHybridPlugin updates an existing language entry's
+// initializationOptions (for example adding @vue/typescript-plugin and classic
+// tsserver.path to an already-configured typescript server) without touching
+// the user's other fields. Returns true when the file was updated.
+func EnsureUserLanguageHybridPlugin(lang, tsdk string, plugin map[string]any) (bool, error) {
+	file, existing, path, err := readUserConfig()
+	if err != nil {
+		return false, err
+	}
+	entry, present := file.Languages[lang]
+	if !present || entry.LSP == nil {
+		return false, nil
+	}
+	if entry.LSP.Init == nil {
+		entry.LSP.Init = map[string]any{}
+	}
+	changed := false
+	if tsdk != "" {
+		if _, hasTSServer := entry.LSP.Init["tsserver"]; !hasTSServer {
+			entry.LSP.Init["tsserver"] = map[string]any{"path": tsdk}
+			changed = true
+		}
+	}
+	if pluginName, _ := plugin["name"].(string); pluginName != "" {
+		plugins, _ := entry.LSP.Init["plugins"].([]any)
+		found := false
+		for _, item := range plugins {
+			if m, ok := item.(map[string]any); ok && m["name"] == pluginName {
+				found = true
+				break
+			}
+		}
+		if !found {
+			entry.LSP.Init["plugins"] = append(plugins, plugin)
+			changed = true
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	file.Languages[lang] = entry
+	if err := writeUserConfig(path, &file, existing); err != nil {
+		return false, err
+	}
+	return true, nil
 }
 
 // SetLanguagesEnabled writes enable: <enabled> for the named languages into

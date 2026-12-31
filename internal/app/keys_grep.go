@@ -105,6 +105,7 @@ func (m Model) openGrep() (Model, tea.Cmd) {
 	}
 	m, corpusCmd := m.ensureCorpus()
 	m = m.beginGrep(grepTargetOpenFile)
+	m.grep.corpus = slices.Clone(m.corpus)
 	return m, tea.Batch(corpusCmd, m.grepLoadBatchCmd(m.grep.gen, 0))
 }
 
@@ -126,6 +127,7 @@ func (m Model) beginGrep(target grepTarget) Model {
 	m.grep.cursor = 0
 	m.grep.index = 0
 	m.grep.results = nil
+	m.grep.corpus = nil
 	m.grep.files = nil
 	m.grep.fileIndex = nil
 	m.grep.hlRel = ""
@@ -169,6 +171,7 @@ func (m Model) closeGrep() Model {
 	m.grep.open = false
 	m.grep.loading = false
 	m.grep.loadBytes = 0
+	m.grep.corpus = nil
 	m.grep.files = nil
 	m.grep.fileIndex = nil
 	m.grep.hlRel = ""
@@ -185,7 +188,7 @@ func (m Model) closeGrep() Model {
 // replaces m.corpus wholesale), so reading them from the workers is safe.
 func (m Model) grepLoadBatchCmd(gen, start int) tea.Cmd {
 	root := m.root
-	corpus := m.corpus
+	corpus := m.grep.corpus
 	sizeCap := m.cfg.Editor.MaxHighlightKB * 1024
 	return func() tea.Msg {
 		end := min(start+grepLoadBatch, len(corpus))
@@ -236,7 +239,7 @@ func (m Model) handleGrepBatch(msg grepBatchMsg) (tea.Model, tea.Cmd) {
 		m.grep.files = append(m.grep.files, gf)
 		m.grep.loadBytes += len(gf.content)
 	}
-	done := truncated || msg.nextStart >= len(m.corpus)
+	done := truncated || msg.nextStart >= len(m.grep.corpus)
 	var cmds []tea.Cmd
 	if done {
 		m.grep.loading = false

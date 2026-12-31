@@ -154,24 +154,40 @@ func matchGlob(pattern, rel string) bool {
 }
 
 func matchSegs(ps, ss []string) bool {
-	if len(ps) == 0 {
-		return len(ss) == 0
+	// Collapse adjacent "**" segments and match with a small bottom-up DP so
+	// patterns containing multiple "**" globs run in O(len(ps) * len(ss)).
+	collapsed := make([]string, 0, len(ps))
+	for _, seg := range ps {
+		if seg == "**" && len(collapsed) > 0 && collapsed[len(collapsed)-1] == "**" {
+			continue
+		}
+		collapsed = append(collapsed, seg)
 	}
-	if ps[0] == "**" {
-		for i := 0; i <= len(ss); i++ {
-			if matchSegs(ps[1:], ss[i:]) {
-				return true
+	ps = collapsed
+	m, n := len(ps), len(ss)
+	prev := make([]bool, n+1)
+	curr := make([]bool, n+1)
+	prev[0] = true
+	for i := 1; i <= m; i++ {
+		if ps[i-1] == "**" {
+			curr[0] = prev[0]
+			for j := 1; j <= n; j++ {
+				curr[j] = prev[j] || curr[j-1]
+			}
+		} else {
+			curr[0] = false
+			for j := 1; j <= n; j++ {
+				if prev[j-1] {
+					ok, err := path.Match(ps[i-1], ss[j-1])
+					curr[j] = err == nil && ok
+				} else {
+					curr[j] = false
+				}
 			}
 		}
-		return false
+		prev, curr = curr, prev
 	}
-	if len(ss) == 0 {
-		return false
-	}
-	if ok, err := path.Match(ps[0], ss[0]); err != nil || !ok {
-		return false
-	}
-	return matchSegs(ps[1:], ss[1:])
+	return prev[n]
 }
 
 // dirOf is path.Dir with "" (not ".") for the workspace root, matching the

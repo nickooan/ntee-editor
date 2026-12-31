@@ -5,6 +5,7 @@ import (
 	"strings"
 	"testing"
 
+	tea "charm.land/bubbletea/v2"
 	"github.com/charmbracelet/x/ansi"
 
 	"github.com/nickooan/ntee-editor/internal/config"
@@ -101,6 +102,64 @@ func TestComposeFrameRowsMatchesJoinedBodies(t *testing.T) {
 	})
 	if fromRows != fromStrings {
 		t.Fatalf("composeFrame row slice path diverged from string body path")
+	}
+}
+
+func TestRenderShortTerminalWithTabsDoesNotPanic(t *testing.T) {
+	root := t.TempDir()
+	m := New(config.Default(), store.NewMemory(), root, "", nil)
+	m.width, m.height, m.ready = 80, 4, true
+	m.splash = false
+	m = m.showOpenedFile("main.go", filetree.OpenViewFile{
+		FileName: "main.go",
+		Path:     root + "/main.go",
+		Content:  "package main\n",
+	})
+	_ = m.render()
+}
+
+func TestShowFileDraftHighlightsAndQueryTabPreservesDraft(t *testing.T) {
+	root := t.TempDir()
+	db := store.NewMemory()
+	if err := db.SaveDraft(store.Draft{
+		Path:    "a.go",
+		Content: "package main\n// draft line\n",
+		Steps:   []store.DraftStep{{Kind: "edit", Content: "package main\n// draft line\n"}},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	m := New(config.Default(), db, root, "", nil)
+	m.width, m.height, m.ready = 80, 24, true
+	m.splash = false
+	m.mode = modeQuery
+	m = m.showOpenedFile("a.go", filetree.OpenViewFile{
+		FileName: "a.go",
+		Path:     root + "/a.go",
+		Content:  "package main\n// disk line\n",
+	})
+	if got := m.edit.contentJoined(); got != "package main\n// draft line\n" {
+		t.Fatalf("restored buffer = %q", got)
+	}
+	if len(m.hlLines) < 2 {
+		t.Fatalf("expected highlights for restored draft, got %d lines", len(m.hlLines))
+	}
+	var line1 strings.Builder
+	for _, seg := range m.hlLines[1] {
+		line1.WriteString(seg.Text)
+	}
+	if line1.String() != "// draft line" {
+		t.Fatalf("highlighted line 1 = %q, want draft line", line1.String())
+	}
+
+	// Switching to query mode (like relaunching with a draft) and pressing Tab
+	// must keep the draft and undo history intact.
+	m.mode = modeQuery
+	m = key(m, keyPress(tea.KeyTab))
+	if m.mode != modeEdit {
+		t.Fatalf("mode = %v, want modeEdit", m.mode)
+	}
+	if !m.edit.dirty || m.edit.contentJoined() != "package main\n// draft line\n" {
+		t.Fatalf("Tab in query mode wiped draft: dirty=%v content=%q", m.edit.dirty, m.edit.contentJoined())
 	}
 }
 

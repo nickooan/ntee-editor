@@ -4,6 +4,7 @@ import (
 	"os"
 	"sync"
 	"syscall"
+	"time"
 
 	tea "charm.land/bubbletea/v2"
 
@@ -27,9 +28,13 @@ type programControl interface {
 // app.TerminationSignalMsg, so it quits saving drafts and the session. A
 // second signal quits at once: the user asked twice, or the save is stuck.
 type signalForwarder struct {
-	mutex sync.Mutex
-	first os.Signal
+	mutex          sync.Mutex
+	first          os.Signal
+	forceExit      func(code int)
+	forceExitDelay time.Duration
 }
+
+const defaultForceExitDelay = 250 * time.Millisecond
 
 // run forwards signals until done is closed.
 func (forwarder *signalForwarder) run(signals <-chan os.Signal, program programControl, done <-chan struct{}) {
@@ -43,11 +48,28 @@ func (forwarder *signalForwarder) run(signals <-chan os.Signal, program programC
 			if isFirst {
 				forwarder.first = received
 			}
+			first := forwarder.first
+			forceExit := forwarder.forceExit
+			delay := forwarder.forceExitDelay
 			forwarder.mutex.Unlock()
 			if isFirst {
-				program.Send(app.TerminationSignalMsg{Signal: received})
+				// Non-blocking dispatch so a wedged Update never prevents the
+				// second signal from arriving here.
+				go program.Send(app.TerminationSignalMsg{Signal: received})
 			} else {
-				program.Quit()
+				go program.Quit()
+				if forceExit != nil {
+					if delay <= 0 {
+						delay = defaultForceExitDelay
+					}
+					select {
+					case <-done:
+						return
+					case <-time.After(delay):
+						forceExit(exitCodeForSignal(first))
+						return
+					}
+				}
 			}
 		}
 	}

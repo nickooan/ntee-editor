@@ -1,8 +1,11 @@
 package store
 
 import (
+	"cmp"
+	"errors"
 	"maps"
 	"slices"
+	"strings"
 	"sync"
 )
 
@@ -22,8 +25,10 @@ const asyncWriteQueueSize = 64
 // drain first. Every other call passes straight through.
 type AsyncWrites struct {
 	Backend
-	queue chan func()
-	done  chan struct{}
+	queue  chan func()
+	done   chan struct{}
+	sendMu sync.RWMutex
+	closed bool
 
 	mu                  sync.Mutex
 	pendingPuts         map[int64]pendingSnapshot
@@ -35,8 +40,15 @@ type AsyncWrites struct {
 	tabsVersion         int64
 	pendingSession      *pendingSessionEntry
 	sessionVersion      int64
-	pendingOpenedWrites int
+	openedVersion       int64
+	pendingOpened       map[string]pendingOpenedEntry
+	pendingOpenedDelete map[string]int64
 	corpusVersions      map[string]int64
+}
+
+type pendingOpenedEntry struct {
+	file    OpenedFile
+	version int64
 }
 
 // pendingSnapshot is a queued SnapshotPut; version tells a re-put of the
@@ -75,14 +87,16 @@ type pendingSessionEntry struct {
 // the queue, then closes inner.
 func NewAsyncWrites(inner Backend) *AsyncWrites {
 	writes := &AsyncWrites{
-		Backend:        inner,
-		queue:          make(chan func(), asyncWriteQueueSize),
-		done:           make(chan struct{}),
-		pendingPuts:    map[int64]pendingSnapshot{},
-		pendingDeletes: map[int64]int{},
-		pendingDrafts:  map[string]pendingDraftEntry{},
-		pendingTabs:    map[string]pendingTabsEntry{},
-		corpusVersions: map[string]int64{},
+		Backend:             inner,
+		queue:               make(chan func(), asyncWriteQueueSize),
+		done:                make(chan struct{}),
+		pendingPuts:         map[int64]pendingSnapshot{},
+		pendingDeletes:      map[int64]int{},
+		pendingDrafts:       map[string]pendingDraftEntry{},
+		pendingTabs:         map[string]pendingTabsEntry{},
+		pendingOpened:       map[string]pendingOpenedEntry{},
+		pendingOpenedDelete: map[string]int64{},
+		corpusVersions:      map[string]int64{},
 	}
 	go writes.write()
 	return writes
@@ -95,7 +109,16 @@ func (w *AsyncWrites) write() {
 	}
 }
 
-func (w *AsyncWrites) enqueue(run func()) { w.queue <- run }
+func (w *AsyncWrites) enqueue(run func()) bool {
+	w.sendMu.RLock()
+	if w.closed {
+		w.sendMu.RUnlock()
+		return false
+	}
+	w.queue <- run
+	w.sendMu.RUnlock()
+	return true
+}
 
 // Connections reports the wrapped store's connections.
 func (w *AsyncWrites) Connections() []ConnectionStatus {
@@ -106,11 +129,15 @@ func (w *AsyncWrites) Connections() []ConnectionStatus {
 }
 
 // flush waits until every write queued before it is in the db: the writer
-// reaches its marker only after them. Safe from any goroutine.
-func (w *AsyncWrites) flush() {
+// reaches its marker only after them. Safe from any goroutine, including
+// concurrently with Close (returning false once closed).
+func (w *AsyncWrites) flush() bool {
 	reached := make(chan struct{})
-	w.queue <- func() { close(reached) }
+	if !w.enqueue(func() { close(reached) }) {
+		return false
+	}
 	<-reached
+	return true
 }
 
 func cloneDraft(draft Draft) Draft {
@@ -132,12 +159,16 @@ func cloneSession(session Session) Session {
 
 func (w *AsyncWrites) TouchOpened(f OpenedFile) error {
 	w.mu.Lock()
-	w.pendingOpenedWrites++
+	w.openedVersion++
+	version := w.openedVersion
+	w.pendingOpened[f.Path] = pendingOpenedEntry{file: f, version: version}
 	w.mu.Unlock()
 	w.enqueue(func() {
 		_ = w.Backend.TouchOpened(f)
 		w.mu.Lock()
-		w.pendingOpenedWrites--
+		if pending, ok := w.pendingOpened[f.Path]; ok && pending.version == version {
+			delete(w.pendingOpened, f.Path)
+		}
 		w.mu.Unlock()
 	})
 	return nil
@@ -145,25 +176,86 @@ func (w *AsyncWrites) TouchOpened(f OpenedFile) error {
 
 func (w *AsyncWrites) DeleteOpenedUnder(rel string) error {
 	w.mu.Lock()
-	w.pendingOpenedWrites++
+	w.openedVersion++
+	version := w.openedVersion
+	w.pendingOpenedDelete[rel] = version
+	for path := range w.pendingOpened {
+		if pathUnder(path, rel) {
+			delete(w.pendingOpened, path)
+		}
+	}
 	w.mu.Unlock()
 	w.enqueue(func() {
 		_ = w.Backend.DeleteOpenedUnder(rel)
 		w.mu.Lock()
-		w.pendingOpenedWrites--
+		if delVersion, ok := w.pendingOpenedDelete[rel]; ok && delVersion == version {
+			delete(w.pendingOpenedDelete, rel)
+		}
 		w.mu.Unlock()
 	})
 	return nil
 }
 
 func (w *AsyncWrites) RecentFiles(limit int) []OpenedFile {
-	w.mu.Lock()
-	pending := w.pendingOpenedWrites > 0
-	w.mu.Unlock()
-	if pending {
-		w.flush()
+	if limit <= 0 {
+		return nil
 	}
-	return w.Backend.RecentFiles(limit)
+	w.mu.Lock()
+	hasPending := len(w.pendingOpened) > 0 || len(w.pendingOpenedDelete) > 0
+	var touched []pendingOpenedEntry
+	var deleted map[string]int64
+	if hasPending {
+		touched = make([]pendingOpenedEntry, 0, len(w.pendingOpened))
+		for _, entry := range w.pendingOpened {
+			touched = append(touched, entry)
+		}
+		if len(w.pendingOpenedDelete) > 0 {
+			deleted = maps.Clone(w.pendingOpenedDelete)
+		}
+	}
+	w.mu.Unlock()
+	if !hasPending {
+		return w.Backend.RecentFiles(limit)
+	}
+	fetchLimit := limit + len(touched)
+	if len(deleted) > 0 {
+		fetchLimit = max(fetchLimit, limit+200)
+	}
+	persisted := w.Backend.RecentFiles(fetchLimit)
+	byPath := make(map[string]OpenedFile, len(persisted)+len(touched))
+	for _, entry := range persisted {
+		skip := false
+		for rel := range deleted {
+			if pathUnder(entry.Path, rel) {
+				skip = true
+				break
+			}
+		}
+		if !skip {
+			byPath[entry.Path] = entry
+		}
+	}
+	for _, entry := range touched {
+		byPath[entry.file.Path] = entry.file
+	}
+	merged := make([]OpenedFile, 0, len(byPath))
+	for _, entry := range byPath {
+		merged = append(merged, entry)
+	}
+	slices.SortFunc(merged, func(a, b OpenedFile) int {
+		if c := cmp.Compare(b.LastOpenedAt, a.LastOpenedAt); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Path, b.Path)
+	})
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	return merged
+}
+
+func pathUnder(path, prefix string) bool {
+	return path == prefix || strings.HasPrefix(path, prefix+"/")
 }
 
 func (w *AsyncWrites) SnapshotPut(path string, seq int64, kind, content string) error {
@@ -442,19 +534,28 @@ func (w *AsyncWrites) Maintenance() (DBInfo, error) {
 }
 
 func (w *AsyncWrites) Compact() error {
-	w.flush()
+	if !w.flush() {
+		return errors.New("store closed")
+	}
 	return w.Backend.Compact()
 }
 
 func (w *AsyncWrites) RelieveBlobs() error {
-	w.flush()
+	if !w.flush() {
+		return errors.New("store closed")
+	}
 	return w.Backend.RelieveBlobs()
 }
 
 // Close writes what is queued, stops the writer, and closes the inner
-// backend. Nothing may be called after it.
+// backend. Safe to call alongside in-flight background maintenance.
 func (w *AsyncWrites) Close() error {
-	close(w.queue)
+	w.sendMu.Lock()
+	if !w.closed {
+		w.closed = true
+		close(w.queue)
+	}
+	w.sendMu.Unlock()
 	<-w.done
 	return w.Backend.Close()
 }

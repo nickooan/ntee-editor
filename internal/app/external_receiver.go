@@ -6,7 +6,9 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -300,7 +302,7 @@ func (r *ExternalReceiver) Handle(text string) string {
 		select {
 		case outcome := <-reply: // answered just as the wait ran out
 			return replyFromOutcome(outcome) + historyWarning
-		default:
+		case reply <- "": // claim the 1-slot buffer so a late delivery cannot land unread
 		}
 		if isWait {
 			r.notify(sessionWaitExpiredMsg{reply: reply})
@@ -350,7 +352,7 @@ func replyFromOutcome(outcome string) string {
 // /private/var), so a lexical miss retries with symlinks resolved. A path
 // outside the workspace comes back starting with "..".
 func (r *ExternalReceiver) relativeToWorkspace(absolute string) string {
-	if rel, err := filepath.Rel(r.workspaceRoot, absolute); err == nil && !filetree.IsEscapingRel(rel) {
+	if rel, ok := relativeInsideDir(r.workspaceRoot, absolute); ok {
 		return rel
 	}
 	realRoot, err := filepath.EvalSymlinks(r.workspaceRoot)
@@ -361,7 +363,8 @@ func (r *ExternalReceiver) relativeToWorkspace(absolute string) string {
 	existing, missing := absolute, ""
 	for {
 		if resolved, err := filepath.EvalSymlinks(existing); err == nil {
-			if rel, err := filepath.Rel(realRoot, filepath.Join(resolved, missing)); err == nil {
+			candidate := filepath.Join(resolved, missing)
+			if rel, ok := relativeInsideDir(realRoot, candidate); ok {
 				return rel
 			}
 			return ".."
@@ -373,6 +376,39 @@ func (r *ExternalReceiver) relativeToWorkspace(absolute string) string {
 		missing = filepath.Join(filepath.Base(existing), missing)
 		existing = parent
 	}
+}
+
+// relativeInsideDir reports target's path relative to dir when target lies
+// inside dir. On darwin it also matches differing-case spellings that refer to
+// the same directory (case-insensitive APFS), verified with os.SameFile so
+// case-sensitive volumes are never conflated.
+func relativeInsideDir(dir, target string) (string, bool) {
+	dir = filepath.Clean(dir)
+	target = filepath.Clean(target)
+	if rel, err := filepath.Rel(dir, target); err == nil && !filetree.IsEscapingRel(rel) {
+		return rel, true
+	}
+	if runtime.GOOS != "darwin" {
+		return "", false
+	}
+	if len(target) < len(dir) || !strings.EqualFold(target[:len(dir)], dir) {
+		return "", false
+	}
+	if len(target) > len(dir) && target[len(dir)] != filepath.Separator {
+		return "", false
+	}
+	dirInfo, err := os.Stat(dir)
+	if err != nil {
+		return "", false
+	}
+	prefixInfo, err := os.Stat(target[:len(dir)])
+	if err != nil || !os.SameFile(dirInfo, prefixInfo) {
+		return "", false
+	}
+	if len(target) == len(dir) {
+		return ".", true
+	}
+	return target[len(dir)+1:], true
 }
 
 // resolvePath maps a sender's path — absolute, or relative to the opened

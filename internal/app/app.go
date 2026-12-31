@@ -517,6 +517,7 @@ type grepState struct {
 	cursor     int // rune offset into query
 	index      int
 	results    []grepHit
+	corpus     []string       // snapshot of m.corpus at openGrep; released on close
 	files      []grepFile     // streams in per grepBatchMsg; released on close
 	fileIndex  map[string]int // rel → files index; the renderer looks up per frame
 	loading    bool           // snapshot batches still arriving
@@ -2023,9 +2024,14 @@ func (m Model) showFile(rel string, f filetree.OpenViewFile, landing *jumpLandin
 	if client, ok := m.lsp.ClientFor(f.Path); ok {
 		client.DidOpen(f.Path, f.Content)
 	}
-	m = m.startEditSession(f.Content, false) // DidOpen just sent this content
+	m.mode = modeEdit
+	m = m.initEditSession(f.Content, false) // DidOpen just sent this content
+	// Reuse the LF-normalized string newEditorAtRevision already built so
+	// undo/redo, draft restore, and :revert can compare directly without
+	// re-scanning or re-allocating on large files.
+	m.openFile.Content = m.edit.contentJoined()
 	if d, ok := m.db.LoadDraft(rel); ok {
-		m = m.restoreDraft(d)
+		m = m.restoreDraftState(d)
 	}
 	m = m.addTab(rel)
 	switch p, remembered := m.cursorMem[rel]; {
@@ -2040,7 +2046,7 @@ func (m Model) showFile(rel string, f filetree.OpenViewFile, landing *jumpLandin
 		m.edit.clampCursor()
 		m = m.anchorCursorLine()
 	}
-	m.mode = modeEdit
+	m = m.refreshFileHighlights()
 	if notice := m.stagedFileNotice(); notice != "" || m.notice == m.agentEdits.openNotice {
 		m.notice, m.agentEdits.openNotice = notice, notice
 	}
@@ -2131,6 +2137,7 @@ func (m Model) invalidateHighlightCaches() Model {
 	}
 	m.grep.hlRel, m.grep.hl = "", nil // refreshGrepPreview recomputes on next selection
 	m.defPickPrevRel, m.defPickPrevLines, m.defPickPrevHl = "", nil, nil
+	m.outsideEdits.renderCache.clear()
 	return m
 }
 

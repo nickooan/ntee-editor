@@ -210,6 +210,9 @@ func groupByTag(doc *Document) []tagGroup {
 	var untagged []pathOp
 	for _, p := range doc.Paths.Keys {
 		item := doc.Paths.Vals[p]
+		if item == nil {
+			continue
+		}
 		for _, mo := range item.Operations() {
 			po := pathOp{path: p, item: item, method: mo.Method, op: mo.Op}
 			if len(mo.Op.Tags) == 0 {
@@ -331,10 +334,13 @@ func (rd *renderer) parameters(doc *Document, params []*Parameter) {
 
 	var rows []paramRow
 	for _, p := range params {
+		if p == nil {
+			continue
+		}
 		owner := doc
 		if p.Ref != "" {
 			resolved, rdoc, reason := rd.r.ResolveParameter(doc, p.Ref)
-			if reason != "" {
+			if reason != "" || resolved == nil {
 				rd.emit(SourceRef{File: doc.File, Line: p.Line},
 					sp(6), dim("unresolved: "+p.Ref+" ("+reason+")"))
 				continue
@@ -376,10 +382,13 @@ func (rd *renderer) parameters(doc *Document, params []*Parameter) {
 }
 
 func (rd *renderer) requestBody(doc *Document, body *RequestBody) {
+	if body == nil {
+		return
+	}
 	owner := doc
 	if body.Ref != "" {
 		resolved, rdoc, reason := rd.r.ResolveRequestBody(doc, body.Ref)
-		if reason != "" {
+		if reason != "" || resolved == nil {
 			rd.blank()
 			rd.emit(SourceRef{File: doc.File, Line: body.Line},
 				sp(4), boldSeg("Request body", ""), sp(2),
@@ -402,7 +411,7 @@ func (rd *renderer) requestBody(doc *Document, body *RequestBody) {
 		} else {
 			rd.emit(mtSrc, sp(4), dim("("+ct+")"))
 		}
-		if mt.Schema != nil {
+		if mt != nil && mt.Schema != nil {
 			rd.schemaRoot(owner, mt.Schema, 3, mtSrc)
 		}
 	}
@@ -421,10 +430,14 @@ func (rd *renderer) responses(doc *Document, op *Operation) {
 	for _, code := range op.Responses.Keys {
 		resp := op.Responses.Vals[code]
 		src := SourceRef{File: doc.File, Line: op.Responses.Line(code)}
+		if resp == nil {
+			rd.emit(src, sp(6), boldSeg(code, statusColor(code)))
+			continue
+		}
 		owner := doc
 		if resp.Ref != "" {
 			resolved, rdoc, reason := rd.r.ResolveResponse(doc, resp.Ref)
-			if reason != "" {
+			if reason != "" || resolved == nil {
 				rd.emit(src, sp(6), boldSeg(code, statusColor(code)),
 					sp(2), dim("unresolved: "+resp.Ref+" ("+reason+")"))
 				continue
@@ -444,7 +457,7 @@ func (rd *renderer) responses(doc *Document, op *Operation) {
 			} else {
 				rd.emit(mtSrc, sp(6), dim("("+ct+")"))
 			}
-			if mt.Schema != nil {
+			if mt != nil && mt.Schema != nil {
 				rd.schemaRoot(owner, mt.Schema, 4, mtSrc)
 			}
 		}
@@ -494,28 +507,50 @@ func (rd *renderer) schemaTree(doc *Document, s *Schema, prefix []view.Highlight
 		src = SourceRef{File: doc.File, Line: s.Line}
 	}
 	if s.Ref != "" {
-		key := rd.r.RefKey(doc, s.Ref)
-		name := RefName(s.Ref)
-		if seen[key] {
-			rd.emitS(src, depth, append(prefix, seg("↩ "+name+" (recursive)", "cyan"))...)
+		owner, resolved, name, addedKeys, stopLine := rd.resolveSchemaChain(doc, s, seen)
+		defer func() {
+			for _, key := range addedKeys {
+				delete(seen, key)
+			}
+		}()
+		if len(stopLine) > 0 {
+			rd.emitS(src, depth, append(prefix, stopLine...)...)
 			return
 		}
-		resolved, owner, reason := rd.r.ResolveSchema(doc, s.Ref)
-		if reason != "" {
-			rd.emitS(src, depth, append(prefix, dim("unresolved: "+s.Ref+" ("+reason+")"))...)
-			return
-		}
-		seen[key] = true
 		rd.schemaNode(owner, resolved, prefix, name, depth, seen, src)
-		delete(seen, key)
 		return
 	}
 	rd.schemaNode(doc, s, prefix, "", depth, seen, src)
 }
 
+// resolveSchemaChain follows one or more $ref hops until a concrete schema is
+// reached, recording every visited key in seen to break cycles.
+func (rd *renderer) resolveSchemaChain(doc *Document, s *Schema, seen map[string]bool) (owner *Document, resolved *Schema, refName string, addedKeys []string, stopLine []view.HighlightSegment) {
+	owner, resolved = doc, s
+	for resolved != nil && resolved.Ref != "" {
+		key := rd.r.RefKey(owner, resolved.Ref)
+		name := RefName(resolved.Ref)
+		if seen[key] {
+			return nil, nil, "", addedKeys, []view.HighlightSegment{seg("↩ "+name+" (recursive)", "cyan")}
+		}
+		next, nextOwner, reason := rd.r.ResolveSchema(owner, resolved.Ref)
+		if reason != "" || next == nil {
+			return nil, nil, "", addedKeys, []view.HighlightSegment{dim("unresolved: " + resolved.Ref + " (" + reason + ")")}
+		}
+		seen[key] = true
+		addedKeys = append(addedKeys, key)
+		owner, resolved, refName = nextOwner, next, name
+	}
+	return owner, resolved, refName, addedKeys, nil
+}
+
 // schemaNode renders a resolved (non-ref) schema. refName is the display name
 // when the node was reached through a $ref.
 func (rd *renderer) schemaNode(doc *Document, s *Schema, prefix []view.HighlightSegment, refName string, depth int, seen map[string]bool, src SourceRef) {
+	if s == nil {
+		rd.emitS(src, depth, append(prefix, dim("(any)"))...)
+		return
+	}
 	switch {
 	case len(s.AllOf) > 0:
 		rd.allOfNode(doc, s, prefix, refName, depth, seen, src)
@@ -683,6 +718,10 @@ func (rd *renderer) variantsNode(doc *Document, s *Schema, kind string, variants
 }
 
 func (rd *renderer) arrayNode(doc *Document, s *Schema, prefix []view.HighlightSegment, refName string, depth int, seen map[string]bool, src SourceRef) {
+	if depth > maxSchemaDepth {
+		rd.emitS(src, depth, append(prefix, dim("… (max depth)"))...)
+		return
+	}
 	it := s.Items
 	label := refName
 	if label == "" {
@@ -694,23 +733,28 @@ func (rd *renderer) arrayNode(doc *Document, s *Schema, prefix []view.HighlightS
 		return
 	}
 	if it.Ref != "" {
-		key := rd.r.RefKey(doc, it.Ref)
-		name := RefName(it.Ref)
-		if seen[key] {
-			rd.emitS(src, depth, append(prefix, seg("array of ", "cyan"), seg("↩ "+name+" (recursive)", "cyan"))...)
+		owner, resolved, name, addedKeys, stopLine := rd.resolveSchemaChain(doc, it, seen)
+		defer func() {
+			for _, key := range addedKeys {
+				delete(seen, key)
+			}
+		}()
+		if len(stopLine) > 0 {
+			rd.emitS(src, depth, append(append(prefix, seg("array of ", "cyan")), stopLine...)...)
 			return
 		}
-		resolved, owner, reason := rd.r.ResolveSchema(doc, it.Ref)
-		if reason != "" {
-			rd.emitS(src, depth, append(prefix, seg("array", "cyan"), dim("  unresolved: "+it.Ref+" ("+reason+")"))...)
-			return
-		}
-		seen[key] = true
 		rd.schemaNode(owner, resolved, append(prefix, seg("array of ", "cyan")), name, depth, seen, src)
-		delete(seen, key)
 		return
 	}
-	if isPlainObject(it) || len(it.AllOf) > 0 || len(it.OneOf) > 0 || len(it.AnyOf) > 0 || it.Type == "array" {
+	if it.Type == "array" {
+		if depth+1 > maxSchemaDepth {
+			rd.emitS(src, depth, append(prefix, seg("array of ", "cyan"), dim("… (max depth)"))...)
+			return
+		}
+		rd.arrayNode(doc, it, append(prefix, seg("array of ", "cyan")), "", depth+1, seen, src)
+		return
+	}
+	if isPlainObject(it) || len(it.AllOf) > 0 || len(it.OneOf) > 0 || len(it.AnyOf) > 0 {
 		rd.schemaNode(doc, it, append(prefix, seg("array of ", "cyan")), "", depth, seen, src)
 		return
 	}

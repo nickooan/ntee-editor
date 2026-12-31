@@ -82,6 +82,39 @@ func TestSignalForwarderQuitsThroughTheEditorThenAtOnce(t *testing.T) {
 	}
 }
 
+type blockingProgram struct {
+	unblock chan struct{}
+}
+
+func (p *blockingProgram) Send(tea.Msg) { <-p.unblock }
+func (p *blockingProgram) Quit()        { <-p.unblock }
+
+func TestSignalForwarderForceExitsWhenProgramIsWedged(t *testing.T) {
+	signals := make(chan os.Signal, 2)
+	program := &blockingProgram{unblock: make(chan struct{})}
+	defer close(program.unblock)
+
+	exited := make(chan int, 1)
+	forwarder := &signalForwarder{
+		forceExit:      func(code int) { exited <- code },
+		forceExitDelay: 10 * time.Millisecond,
+	}
+	done := make(chan struct{})
+	defer close(done)
+	go forwarder.run(signals, program, done)
+
+	signals <- syscall.SIGTERM
+	signals <- syscall.SIGINT
+	select {
+	case code := <-exited:
+		if code != 128+int(syscall.SIGTERM) {
+			t.Fatalf("force exit code = %d, want %d", code, 128+int(syscall.SIGTERM))
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("second signal did not force-exit a wedged program")
+	}
+}
+
 func TestExitCodeForSignal(t *testing.T) {
 	for received, want := range map[os.Signal]int{syscall.SIGINT: 130, syscall.SIGTERM: 143, syscall.SIGHUP: 129} {
 		if got := exitCodeForSignal(received); got != want {

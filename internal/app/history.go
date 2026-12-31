@@ -27,12 +27,19 @@ func (m Model) beginEditSession(content string) Model {
 // startEditSession is beginEditSession; syncLSP false skips telling the
 // language server the content, when it was just opened with it (DidOpen).
 func (m Model) startEditSession(content string, syncLSP bool) Model {
+	m = m.initEditSession(content, syncLSP)
+	return m.refreshFileHighlights()
+}
+
+// initEditSession initializes the editor buffer and baseline undo snapshot
+// without refreshing highlights yet (for callers that still restore a draft or
+// landing cursor before highlighting once).
+func (m Model) initEditSession(content string, syncLSP bool) Model {
 	m.edit = newEditor(content)
 	m.undoSeqs = nil
 	m.undoCursor = 0
 	m.snapDirty = false
 	m.snapMeta = map[int64]snapMetaEntry{}
-	m = m.refreshFileHighlights()
 	return m.checkpoint("edit", syncLSP)
 }
 

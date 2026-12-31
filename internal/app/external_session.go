@@ -131,6 +131,8 @@ func (m Model) handleSessionMessage(msg externalMessageMsg) (tea.Model, tea.Cmd)
 	if m.choice.kind == choiceRemovePath {
 		m.confirmRm, m.confirmRmDir = "", false
 		m.notice = "rm cancelled"
+	} else if m.choice.kind == choiceJumpBackToAgent {
+		m, _ = m.finishJumpBack(false)
 	}
 	var rexTarget *rexterm.Location
 	if resolved, ok := resolveRexTargetFromWire(m.rexEnv, msg.rexAgent); ok {
@@ -252,6 +254,8 @@ func (m Model) showSessionStep(index int) (Model, tea.Cmd) {
 		if m.choice.kind == choiceRemovePath {
 			m.confirmRm, m.confirmRmDir = "", false
 			m.notice = "rm cancelled"
+		} else if m.choice.kind == choiceJumpBackToAgent {
+			m, _ = m.finishJumpBack(false)
 		}
 		m.choice = choiceOverlay{}
 		var superseded []tea.Cmd

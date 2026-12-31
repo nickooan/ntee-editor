@@ -40,29 +40,64 @@ func containedPath(root, rel string) (lexical, real string, ok bool) {
 	return containedPathResolved(resolvedRoot, realRoot, rel)
 }
 
+const maxSymlinkHops = 40
+
 func containedPathResolved(resolvedRoot, realRoot, rel string) (lexical, real string, ok bool) {
+	if path.IsAbs(rel) || filepath.IsAbs(filepath.FromSlash(rel)) {
+		return "", "", false
+	}
 	lexical = filepath.Join(resolvedRoot, filepath.FromSlash(rel))
 	if !isInsideRoot(resolvedRoot, lexical) {
 		return "", "", false
 	}
-	// Resolve the deepest existing ancestor of the target, carrying the
-	// missing tail along verbatim (the lexical join above is cleaned, so the
-	// tail contains no ".." segments).
-	p, suffix := lexical, ""
+	real, ok = resolveInsideRealRoot(realRoot, lexical, maxSymlinkHops)
+	if !ok {
+		return "", "", false
+	}
+	return lexical, real, true
+}
+
+// resolveInsideRealRoot resolves the deepest existing ancestor of target
+// inside realRoot, following dangling symlinks so an escaping dangling link
+// cannot bypass the jail.
+func resolveInsideRealRoot(realRoot, target string, maxHops int) (string, bool) {
+	p, suffix := filepath.Clean(target), ""
 	for {
 		resolved, err := filepath.EvalSymlinks(p)
 		if err == nil {
 			if !isInsideRoot(realRoot, resolved) {
-				return "", "", false
+				return "", false
 			}
-			return lexical, filepath.Join(resolved, suffix), true
+			return filepath.Join(resolved, suffix), true
 		}
 		if !errors.Is(err, fs.ErrNotExist) {
-			return "", "", false
+			return "", false
+		}
+		if info, lstatErr := os.Lstat(p); lstatErr == nil && info.Mode()&os.ModeSymlink != 0 {
+			if maxHops <= 0 {
+				return "", false
+			}
+			linkTarget, readErr := os.Readlink(p)
+			if readErr != nil {
+				return "", false
+			}
+			var nextTarget string
+			if filepath.IsAbs(linkTarget) {
+				nextTarget = filepath.Join(linkTarget, suffix)
+			} else {
+				parentResolved, ok := resolveInsideRealRoot(realRoot, filepath.Dir(p), maxHops-1)
+				if !ok {
+					return "", false
+				}
+				nextTarget = filepath.Join(parentResolved, linkTarget, suffix)
+			}
+			return resolveInsideRealRoot(realRoot, nextTarget, maxHops-1)
+		} else if lstatErr != nil && !errors.Is(lstatErr, fs.ErrNotExist) {
+			return "", false
 		}
 		parent := filepath.Dir(p)
 		if parent == p {
-			return "", "", false
+			return "", false
 		}
 		suffix = filepath.Join(filepath.Base(p), suffix)
 		p = parent

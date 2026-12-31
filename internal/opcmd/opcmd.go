@@ -39,6 +39,10 @@ type segment struct {
 	fragmentPrefix, fragmentReference, fragmentSuffix string
 }
 
+// MaxArgIndex caps the highest positional argument number ($1..$MaxArgIndex)
+// a template may reference, preventing huge slice allocations on malformed input.
+const MaxArgIndex = 32
+
 // fragmentOpen starts a fragment. The quote is part of it so shell's ${#var}
 // stays literal.
 const fragmentOpen = `{#"`
@@ -118,17 +122,19 @@ func Parse(source string) (Template, error) {
 }
 
 const (
-	unquoted     = 0
-	singleQuoted = '\''
-	doubleQuoted = '"'
-	ansiCQuoted  = '$' // $'…'
+	unquoted       = 0
+	singleQuoted   = '\''
+	doubleQuoted   = '"'
+	ansiCQuoted    = '$' // $'…'
+	backtickQuoted = '`'
 )
 
 // quoteTracker follows sh quoting through a template's literal text. Render
 // quotes each value as a standalone word, which is only safe outside quotes
 // and not glued to a preceding \ or $: inside "…" the added '…' is literal
-// (so $(…) in a value would run), \ would escape the opening ', and $ would
-// turn it into a $'…' string that interprets backslashes in the value.
+// (so $(…) in a value would run), inside `…` backticks terminate the command
+// substitution before inner single quotes, \ would escape the opening ', and $
+// would turn it into a $'…' string that interprets backslashes in the value.
 type quoteTracker struct {
 	quote   byte
 	pending byte // an unescaped \ or $ ending the latest literal
@@ -146,7 +152,7 @@ func (tracker *quoteTracker) advance(literal string) {
 					tracker.pending = character
 				}
 				index++
-			case '\'', '"':
+			case '\'', '"', '`':
 				tracker.quote = character
 			case '$':
 				switch {
@@ -166,7 +172,8 @@ func (tracker *quoteTracker) advance(literal string) {
 			case character == '\\':
 				index++
 			case character == '"' && tracker.quote == doubleQuoted,
-				character == '\'' && tracker.quote == ansiCQuoted:
+				character == '\'' && tracker.quote == ansiCQuoted,
+				character == '`' && tracker.quote == backtickQuoted:
 				tracker.quote = unquoted
 			}
 		}
@@ -178,6 +185,8 @@ func (tracker quoteTracker) check(placeholder string) error {
 	switch {
 	case tracker.quote == doubleQuoted:
 		return fmt.Errorf(`%s is inside "…" quotes — remove them, values are quoted for you`, placeholder)
+	case tracker.quote == backtickQuoted:
+		return fmt.Errorf("%s is inside `…` backticks — use $(…) instead, values are quoted for you", placeholder)
 	case tracker.quote != unquoted:
 		return fmt.Errorf(`%s is inside '…' quotes — remove them, values are quoted for you`, placeholder)
 	case tracker.pending != 0:
@@ -319,6 +328,9 @@ func scanFragment(source string, start int) (segment, int, error) {
 			if err != nil || argIndex < 1 {
 				return segment{}, 0, fmt.Errorf("%s: invalid argument %s (args start at $1)", label, body[index:digitsEnd])
 			}
+			if argIndex > MaxArgIndex {
+				return segment{}, 0, fmt.Errorf("%s: invalid argument %s (at most $%d)", label, body[index:digitsEnd], MaxArgIndex)
+			}
 			placeholder.argIndex = argIndex
 			referenceStart = index
 			placeholder.fragmentPrefix = body[:index]
@@ -373,6 +385,9 @@ func parsePlaceholder(name string) (segment, error) {
 		index, err := strconv.Atoi(name)
 		if err != nil || index < 1 {
 			return segment{}, fmt.Errorf("invalid argument placeholder {$%s} (args start at {$1})", name)
+		}
+		if index > MaxArgIndex {
+			return segment{}, fmt.Errorf("invalid argument placeholder {$%s} (at most {$%d})", name, MaxArgIndex)
 		}
 		return segment{argIndex: index}, nil
 	}

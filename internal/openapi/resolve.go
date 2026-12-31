@@ -164,7 +164,7 @@ func (r *Resolver) ResolveSchema(from *Document, ref string) (*Schema, *Document
 		return nil, nil, "unsupported pointer: " + pointer
 	}
 	s, ok := doc.Components.Schemas.Get(name)
-	if !ok {
+	if !ok || s == nil {
 		return nil, nil, "not found: " + ref
 	}
 	return s, doc, ""
@@ -180,7 +180,7 @@ func (r *Resolver) ResolveParameter(from *Document, ref string) (*Parameter, *Do
 		return nil, nil, "unsupported pointer in " + ref
 	}
 	p, ok := doc.Components.Parameters.Get(name)
-	if !ok {
+	if !ok || p == nil {
 		return nil, nil, "not found: " + ref
 	}
 	return p, doc, ""
@@ -196,7 +196,7 @@ func (r *Resolver) ResolveResponse(from *Document, ref string) (*Response, *Docu
 		return nil, nil, "unsupported pointer in " + ref
 	}
 	resp, ok := doc.Components.Responses.Get(name)
-	if !ok {
+	if !ok || resp == nil {
 		return nil, nil, "not found: " + ref
 	}
 	return resp, doc, ""
@@ -212,7 +212,7 @@ func (r *Resolver) ResolveRequestBody(from *Document, ref string) (*RequestBody,
 		return nil, nil, "unsupported pointer in " + ref
 	}
 	b, ok := doc.Components.RequestBodies.Get(name)
-	if !ok {
+	if !ok || b == nil {
 		return nil, nil, "not found: " + ref
 	}
 	return b, doc, ""

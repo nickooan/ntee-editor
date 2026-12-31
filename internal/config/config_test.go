@@ -464,3 +464,26 @@ func TestSetKeybinds(t *testing.T) {
 		t.Fatal("expected a .bak backup")
 	}
 }
+
+func TestPartialUserConfigPreservesDefaultsOnRewrite(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("XDG_CONFIG_HOME", dir)
+	writeUserConfigFile(t, dir, "editor:\n  tab_width: 2\n")
+
+	if _, err := SetThemeSyntax("nord"); err != nil {
+		t.Fatal(err)
+	}
+	out := Load(t.TempDir())
+	if !out.LSP.Enabled {
+		t.Fatal("partial config rewrite must preserve default lsp.enabled: true")
+	}
+	if len(out.Tree.Ignore) == 0 {
+		t.Fatal("partial config rewrite must preserve default tree.ignore")
+	}
+	if out.Editor.TabWidth != 2 {
+		t.Fatalf("explicit tab_width lost: got %d", out.Editor.TabWidth)
+	}
+	if out.Theme.Syntax != "nord" {
+		t.Fatalf("theme = %q, want nord", out.Theme.Syntax)
+	}
+}

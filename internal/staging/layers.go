@@ -131,13 +131,15 @@ func hasUnsettledLayer(sessions []store.AgentEditSession, rel string) bool {
 }
 
 func (r *Registry) readDisk(rel string) (content string, exists bool, err error) {
-	data, binary, err := filetree.ReadContainedFile(r.workspaceRoot, rel)
+	data, binary, err := filetree.ReadContainedFileMax(r.workspaceRoot, rel, MaxFileBytes)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if !filetree.IsContained(r.workspaceRoot, rel) {
 			return "", false, fmt.Errorf("path outside the project: %s", rel)
 		}
 		return "", false, nil
+	case errors.Is(err, filetree.ErrFileTooLarge):
+		return "", true, fmt.Errorf("%s is over %d MiB", rel, MaxFileBytes>>20)
 	case err != nil:
 		return "", false, fmt.Errorf("cannot read %s: %w", rel, err)
 	case binary:
@@ -177,7 +179,7 @@ func topLayer(sessions []store.AgentEditSession, rel, disk string, diskExists bo
 	for range layers {
 		next := -1
 		for index, candidate := range layers {
-			if candidate.file.BaseSession == current.session {
+			if candidate.file.BaseSession == current.session && candidate.file.BaseContent == current.file.Content {
 				next = index
 				break
 			}
@@ -278,6 +280,9 @@ func (r *Registry) SettleFile(session, rel string, result FileResult) error {
 	}
 	set.saveMu.Lock()
 	defer set.saveMu.Unlock()
+	if !r.isPending(session, set) {
+		return r.noSession(session)
+	}
 	record := set.snapshot()
 	files := make([]store.AgentEditFile, len(record.Files))
 	copy(files, record.Files)

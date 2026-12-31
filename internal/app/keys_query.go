@@ -112,8 +112,15 @@ func (m Model) dispatchQueryKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 
 	case "tab":
 		if m.openFile != nil {
-			m = m.beginEditSession(m.openFile.Content)
 			m.mode = modeEdit
+			if len(m.undoSeqs) == 0 {
+				m = m.beginEditSession(m.openFile.Content)
+				if draft, ok := m.db.LoadDraft(m.openRel); ok {
+					m = m.restoreDraft(draft)
+				}
+			} else {
+				m = m.refreshFileHighlights()
+			}
 		}
 
 	case "backspace":

@@ -358,7 +358,7 @@ func TestWatchExitReportsCrashWithStderr(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.exited = make(chan struct{})
-	go c.watchExit(cmd)
+	go c.watchExit(cmd, nil)
 	<-c.exited
 
 	c.mu.Lock()
@@ -393,7 +393,7 @@ func TestWatchExitSilentOnDeliberateStop(t *testing.T) {
 		t.Fatal(err)
 	}
 	c.exited = make(chan struct{})
-	go c.watchExit(cmd)
+	go c.watchExit(cmd, nil)
 	<-c.exited
 
 	select {
@@ -652,5 +652,29 @@ func TestStopDuringStartDoesNotResurrect(t *testing.T) {
 	}
 	if c.cmd != nil {
 		t.Fatal("a stopped client must not register its process")
+	}
+}
+
+func TestEnqueueDoesNotCoalesceChangeAcrossSaveOrClose(t *testing.T) {
+	c := newServerClient("go", config.LSPServerConfig{Command: "noop"}, t.TempDir(), nil)
+	var order []string
+	c.enqueue(queuedOp{kind: opOpen, path: "a.go", do: func(*Conn) { order = append(order, "open1") }})
+	c.enqueue(queuedOp{kind: opChange, path: "a.go", do: func(*Conn) { order = append(order, "change1") }})
+	c.enqueue(queuedOp{kind: opSave, path: "a.go", do: func(*Conn) { order = append(order, "save") }})
+	c.enqueue(queuedOp{kind: opChange, path: "a.go", do: func(*Conn) { order = append(order, "change2") }})
+	c.enqueue(queuedOp{kind: opClose, path: "a.go", do: func(*Conn) { order = append(order, "close") }})
+	c.enqueue(queuedOp{kind: opOpen, path: "a.go", do: func(*Conn) { order = append(order, "open2") }})
+	c.enqueue(queuedOp{kind: opChange, path: "a.go", do: func(*Conn) { order = append(order, "change3") }})
+	c.enqueue(queuedOp{kind: opChange, path: "a.go", do: func(*Conn) { order = append(order, "change4") }})
+
+	c.mu.Lock()
+	queued := append([]queuedOp(nil), c.queue...)
+	c.mu.Unlock()
+	for _, op := range queued {
+		op.do(nil)
+	}
+	want := "open1,change1,save,change2,close,open2,change4"
+	if got := strings.Join(order, ","); got != want {
+		t.Fatalf("queue order = %q, want %q", got, want)
 	}
 }

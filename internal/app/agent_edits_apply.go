@@ -65,7 +65,9 @@ func (m Model) startAgentEditApply(id, policy string, replaceUnsaved bool, follo
 		sendExternalReply(reply, extmsg.ErrorReply("edit session "+id+" is already being applied"))
 		return m, nil
 	case record.AgentEndedAt.IsZero():
-		m.errText = agentsStillEditingText(record)
+		reason := agentsStillEditingText(record)
+		sendExternalReply(reply, extmsg.ErrorReply(reason))
+		m.errText = reason
 		return m, nil
 	}
 	record, err := registry.BeginApply(id)

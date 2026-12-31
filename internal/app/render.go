@@ -56,6 +56,7 @@ func (m Model) renderFramePieces() framePieces {
 	if showTabs {
 		innerH -= 2 // tab strip + divider row
 	}
+	innerH = max(0, innerH)
 
 	var mainBody string
 	var mainRows []string
@@ -833,7 +834,7 @@ func (m Model) lineSegments(i int) []view.HighlightSegment {
 }
 
 func plainWindow(line string, off, width, tabWidth int) string {
-	return plainWindowStyled(line, off, width, baseStyle, tabWidth)
+	return plainWindowRunEnds(line, off, width, cachedRunEnds.base, baseStyle, tabWidth)
 }
 
 // sliceRuneWindow slices the rune range [skipRunes, skipRunes+maxRunes) out of
@@ -876,10 +877,14 @@ func sliceRuneWindow(text string, skipRunes, maxRunes int) (chunk string, skippe
 // plainWindowStyled is plainWindow with the row's style threaded in, so a
 // diff row's background covers the text and the EOL padding alike.
 func plainWindowStyled(line string, off, width int, style lipgloss.Style, tabWidth int) string {
+	return plainWindowRunEnds(line, off, width, styledRunEnds(style), style, tabWidth)
+}
+
+func plainWindowRunEnds(line string, off, width int, ends runEnds, style lipgloss.Style, tabWidth int) string {
 	chunk, _, taken := sliceRuneWindow(line, max(0, off), width)
 	pad := max(0, width-taken)
 	if tabWidth >= 1 && !strings.ContainsAny(chunk, "\n\r") {
-		if ends := styledRunEnds(style); ends.ok {
+		if ends.ok {
 			var builder strings.Builder
 			builder.Grow(len(ends.open) + len(chunk) + pad + len(ends.close))
 			builder.WriteString(ends.open)
@@ -949,7 +954,20 @@ func renderSegmentsBg(segs []view.HighlightSegment, off, width int, bg string, p
 		builder.WriteString(openClose)
 	}
 	if pad := width - rendered; pad > 0 {
-		writeStyledSpaces(&builder, padStyle, pad)
+		var padEnds runEnds
+		switch bg {
+		case hexBg:
+			padEnds = cachedRunEnds.base
+		case hexDiffAddBg:
+			padEnds = cachedRunEnds.diffAdd
+		case hexDiffDelBg:
+			padEnds = cachedRunEnds.diffDel
+		}
+		if padEnds.ok {
+			writeRunEndsSpaces(&builder, padEnds, padStyle, pad)
+		} else {
+			writeStyledSpaces(&builder, padStyle, pad)
+		}
 	}
 	return builder.String()
 }

@@ -295,15 +295,21 @@ func (m Model) sendReviewComment() (Model, tea.Cmd) {
 		return m, tea.Batch(save, deliver)
 	case extmsg.SessionEdit:
 		// The session stays the user's: it goes back to editing only when
-		// an agent stages a change for the comment.
+		// an agent stages a change for the comment. Deliver only once the
+		// registry has saved the thread so an immediate follow-up edit sees
+		// the open thread and reopens the session instead of failing.
 		waiting := len(m.agentEdits.waiters[source.session]) > 0
-		m, deliver := m.deliverEditComments(source, nil)
 		if waiting {
 			m.notice = "💬 comment " + id + " sent — the agent is reading it"
 		} else {
 			m.notice = "💬 comment " + id + " queued — the agent reads it on its next wait or edit"
 		}
-		return m, tea.Batch(save, deliver)
+		if m.agentEdits.registry == nil {
+			m, deliver := m.deliverEditComments(source, nil)
+			return m, tea.Batch(save, deliver)
+		}
+		m, saveAndDeliver := m.saveEditThreadsCmdWithDeliver(source.session, threads, waiting)
+		return m, saveAndDeliver
 	}
 	return m, save
 }

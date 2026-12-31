@@ -21,4 +21,4 @@ Every path must be absolute. ntee's own state, `~/.ntee-editor`, is refused (`Is
 - `Apply` — re-checks the disk against the plan, then writes atomically (`filetree.WriteFileAtomic`, creating missing parent folders) or removes the file. A write through a symlink writes its target and keeps the link (`writeTarget`); a delete removes the link itself.
 - `IsProtected` — whether a path is inside ntee's own `~/.ntee-editor`.
 
-*Plus: `newChange` (line counts from `staging.LineChanges`), `readForChange`, `readCurrent`, `writeTarget`, `isWithin`, `ErrProtected`, `StaleError`.*
+*Plus: `newChange` (line counts from `staging.LineChanges`), `readForChange`, `readCurrent`, `writeTarget` / `resolveTargetPath` (walks ancestors and follows dangling symlinks), `isWithin` (case-insensitive on macOS/Windows), `ErrProtected`, `StaleError`.*

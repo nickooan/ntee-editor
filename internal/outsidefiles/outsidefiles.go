@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 
 	"github.com/nickooan/ntee-editor/internal/filetree"
@@ -56,6 +57,12 @@ func PlanWrite(path, content, expectVersion string) (Change, error) {
 }
 
 func PlanReplace(path string, replacement staging.Replacement) (Change, error) {
+	if replacement.Old == "" {
+		return Change{}, errors.New("old_text must not be empty")
+	}
+	if replacement.Old == replacement.New {
+		return Change{}, errors.New("old_text and new_text are the same — nothing to replace")
+	}
 	before, exists, err := readForChange(path, replacement.Expect)
 	if err != nil {
 		return Change{}, err
@@ -174,16 +181,47 @@ func readCurrent(path string) (string, bool, error) {
 	return string(data), true, nil
 }
 
+const maxSymlinkHops = 40
+
 func writeTarget(path string) string {
-	if resolved, err := filepath.EvalSymlinks(path); err == nil {
-		return resolved
+	return resolveTargetPath(path, maxSymlinkHops)
+}
+
+func resolveTargetPath(path string, maxHops int) string {
+	p, suffix := filepath.Clean(path), ""
+	for {
+		if resolved, err := filepath.EvalSymlinks(p); err == nil {
+			return filepath.Join(resolved, suffix)
+		}
+		if info, err := os.Lstat(p); err == nil && info.Mode()&os.ModeSymlink != 0 && maxHops > 0 {
+			if linkTarget, readErr := os.Readlink(p); readErr == nil {
+				var nextTarget string
+				if filepath.IsAbs(linkTarget) {
+					nextTarget = filepath.Join(linkTarget, suffix)
+				} else {
+					parentResolved := resolveTargetPath(filepath.Dir(p), maxHops-1)
+					nextTarget = filepath.Join(parentResolved, linkTarget, suffix)
+				}
+				return resolveTargetPath(nextTarget, maxHops-1)
+			}
+		}
+		parent := filepath.Dir(p)
+		if parent == p {
+			return filepath.Clean(path)
+		}
+		suffix = filepath.Join(filepath.Base(p), suffix)
+		p = parent
 	}
-	if resolvedFolder, err := filepath.EvalSymlinks(filepath.Dir(path)); err == nil {
-		return filepath.Join(resolvedFolder, filepath.Base(path))
-	}
-	return filepath.Clean(path)
 }
 
 func isWithin(root, path string) bool {
+	root = filepath.Clean(root)
+	path = filepath.Clean(path)
+	if runtime.GOOS == "darwin" || runtime.GOOS == "windows" {
+		if strings.EqualFold(path, root) {
+			return true
+		}
+		return len(path) > len(root) && path[len(root)] == filepath.Separator && strings.EqualFold(path[:len(root)], root)
+	}
 	return path == root || strings.HasPrefix(path, root+string(filepath.Separator))
 }

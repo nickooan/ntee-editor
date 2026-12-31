@@ -104,8 +104,7 @@ func (m Model) handleEditKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd) {
 			_ = m.db.DeleteDraft(m.openRel)
 			delete(m.draftSet, m.openRel)
 			prevRev := m.edit.rev
-			m.edit = newEditor(m.openFile.Content)
-			m.edit.rev = prevRev + 1
+			m.edit = newEditorAtRevision(m.openFile.Content, prevRev+1, "")
 			m.snapDirty = true
 			m = m.pushSnapshot("edit")
 			m.notice = "unsaved changes discarded"

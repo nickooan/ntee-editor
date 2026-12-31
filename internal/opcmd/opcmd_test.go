@@ -217,6 +217,15 @@ func TestQuotedPlaceholderRejected(t *testing.T) {
 	if _, err := Parse(`echo \{$1}`); err == nil || err.Error() != `{$1} can't directly follow \ — put a space between them` {
 		t.Errorf("backslash error = %v", err)
 	}
+	if _, err := Parse("echo `grep {$fpath} log`"); err == nil || !strings.Contains(err.Error(), "backticks") {
+		t.Errorf("backtick error = %v", err)
+	}
+	if _, err := Parse("echo {$9999999999}"); err == nil {
+		t.Error("oversized argument index should be refused")
+	}
+	if _, err := Parse(`echo {#"-n $9999999999"}`); err == nil {
+		t.Error("oversized fragment argument index should be refused")
+	}
 }
 
 func TestArgCountErrors(t *testing.T) {

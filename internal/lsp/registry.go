@@ -405,6 +405,11 @@ func (m *Manager) Statuses() []LangStatus {
 // no command) come back in reason; async crashes arrive as NoticeMsg.
 func (m *Manager) Enable(lang string) (bool, string) {
 	m.mu.Lock()
+	if reason := bridgeCycleReason(m.cfg.Languages, lang); reason != "" {
+		m.disabled[lang] = reason
+		m.mu.Unlock()
+		return false, reason
+	}
 	delete(m.disabled, lang)
 	m.restarts[lang] = 0
 	m.override[lang] = true

@@ -198,6 +198,9 @@ func TestLegacyTerminalFormOfCtrlBacktickMatches(t *testing.T) {
 	if action, _ := rebound.ActionFor("ctrl+space"); action != Exec {
 		t.Fatalf("an exact binding wins over a legacy form: %v", action)
 	}
+	if !rebound.Matches(Exec, "ctrl+space") || rebound.Matches(AutoDrive, "ctrl+space") {
+		t.Fatal("Matches must also prefer an exact binding over a legacy form")
+	}
 	if keymap.Matches(Find, "ctrl+space") {
 		t.Fatal("only the chords that share the NUL byte take it")
 	}

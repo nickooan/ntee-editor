@@ -67,6 +67,7 @@ type Conn struct {
 	// arrival order (publishDiagnostics must not be reordered).
 	notifications chan *Message
 	done          chan struct{}
+	readDone      chan struct{}
 
 	// reqSem caps concurrent server→client request handlers: acquisition
 	// happens on the read loop, so a flood of inbound requests applies
@@ -90,6 +91,7 @@ func NewConn(rw io.ReadWriteCloser, handler Handler) *Conn {
 		pending:       make(map[string]chan *Message),
 		notifications: make(chan *Message, 256),
 		done:          make(chan struct{}),
+		readDone:      make(chan struct{}),
 		reqSem:        make(chan struct{}, maxInflightRequests),
 	}
 	go c.readLoop()
@@ -171,7 +173,13 @@ func (c *Conn) write(msg *Message) error {
 	return writeMessage(c.rw, msg)
 }
 
+// ReadDone closes once readLoop has stopped reading from the underlying stream.
+func (c *Conn) ReadDone() <-chan struct{} {
+	return c.readDone
+}
+
 func (c *Conn) readLoop() {
+	defer close(c.readDone)
 	for {
 		msg, err := readMessage(c.reader)
 		if err != nil {

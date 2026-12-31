@@ -386,3 +386,30 @@ func TestPlacingAStagedFileKeepsItsMode(t *testing.T) {
 		t.Fatalf("a new file gets 0644: %v", info.Mode().Perm())
 	}
 }
+
+func TestDropSandboxRejectsTraversalSessionIDs(t *testing.T) {
+	registry, _, boxes, _ := sandboxWorkspace(t)
+	parentMarker := filepath.Join(filepath.Dir(boxes), "keep.txt")
+	must(t, os.WriteFile(parentMarker, []byte("important"), 0o644))
+	registry.DropSandbox("..")
+	registry.DropSandbox(".")
+	registry.DropSandbox(".trash-escape")
+	registry.WaitSandboxCleanup()
+	if _, err := os.Stat(parentMarker); err != nil {
+		t.Fatalf("parent directory must not be touched by traversal session ID: %v", err)
+	}
+	if _, err := os.Stat(boxes); err != nil {
+		t.Fatalf("sandbox root must not be removed by dot session ID: %v", err)
+	}
+}
+
+func TestSandboxSkipsIncludedSubdirAlreadyCoveredByExistingUnit(t *testing.T) {
+	registry, _, _, _ := sandboxWorkspace(t)
+	readySession(t, registry, "repoA/a.go", "repoB/b.go")
+	if _, err := registry.Sandbox("S", false, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Sandbox("S", false, []string{"repoA/node_modules"}); err != nil {
+		t.Fatalf("including a subdir inside an already-cloned unit must succeed: %v", err)
+	}
+}

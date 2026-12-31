@@ -270,7 +270,7 @@ func (m Model) handleAgentEditDetailKey(msg tea.KeyPressMsg) (tea.Model, tea.Cmd
 			}
 		}
 		return m.enterAgentEditReviewOver(record, !detail.pending)
-	case "a", "x", "f", "r":
+	case "a", "x", "f":
 		if !detail.pending {
 			return m, nil
 		}
@@ -286,6 +286,8 @@ func (m Model) agentEditSessionAction(key, id string) (tea.Model, tea.Cmd) {
 		return m.askApplyAgentEdits(id), nil
 	case "f":
 		return m.askForceEndAgentEdits(id), nil
+	case "x":
+		return m.askDiscardAgentEdits(id), nil
 	}
-	return m.askDiscardAgentEdits(id), nil
+	return m, nil
 }

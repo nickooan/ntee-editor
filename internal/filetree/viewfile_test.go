@@ -1,6 +1,7 @@
 package filetree
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -109,6 +110,12 @@ func TestWriteViewFileJailAndAtomicity(t *testing.T) {
 	if err := WriteViewFile(root, ".", "x"); err == nil {
 		t.Error("writing the root itself should be refused")
 	}
+	if err := os.Symlink(".", filepath.Join(root, "self")); err != nil {
+		t.Fatal(err)
+	}
+	if err := WriteViewFile(root, "self", "x"); err == nil {
+		t.Error("writing through a symlink to root should be refused")
+	}
 }
 
 func TestWriteViewFileFollowsInRootSymlink(t *testing.T) {
@@ -205,5 +212,18 @@ func TestJailedReaderReadTextMax(t *testing.T) {
 	}
 	if _, ok := reader.ReadTextMax("../secret.txt", 100); ok {
 		t.Fatal("lexical escape must be rejected")
+	}
+}
+
+func TestReadContainedFileMaxRejectsOversizedBeforeReading(t *testing.T) {
+	root := t.TempDir()
+	if err := os.WriteFile(filepath.Join(root, "big.txt"), []byte("0123456789abcdef"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := ReadContainedFileMax(root, "big.txt", 8); !errors.Is(err, ErrFileTooLarge) {
+		t.Fatalf("expected ErrFileTooLarge, got %v", err)
+	}
+	if data, binary, err := ReadContainedFileMax(root, "big.txt", 32); err != nil || binary || string(data) != "0123456789abcdef" {
+		t.Fatalf("within cap failed: %q %v %v", data, binary, err)
 	}
 }

@@ -250,7 +250,7 @@ func TestBridgeCycleDisablesLanguage(t *testing.T) {
 		t.Fatalf("self-bridge not disabled: %q", m.UnavailableReason("/p/a.vue"))
 	}
 
-	// Two-cycle: both ends disabled.
+	// Two-cycle: both ends disabled, and Enable cannot bypass the cycle guard.
 	m = NewManager(config.Config{Languages: map[string]config.LanguageConfig{
 		"a": {Extensions: []string{".aa"}, LSP: mk("b")},
 		"b": {Extensions: []string{".bb"}, LSP: mk("a")},
@@ -259,6 +259,9 @@ func TestBridgeCycleDisablesLanguage(t *testing.T) {
 		if !strings.Contains(m.UnavailableReason(f), "bridge cycle") {
 			t.Fatalf("cycle member not disabled for %s: %q", f, m.UnavailableReason(f))
 		}
+	}
+	if ok, reason := m.Enable("a"); ok || !strings.Contains(reason, "bridge cycle") {
+		t.Fatalf("Enable bypassed bridge cycle: ok=%v reason=%q", ok, reason)
 	}
 
 	// A chain merely reaching a cycle disables too; the valid vue→typescript

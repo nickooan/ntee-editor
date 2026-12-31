@@ -1,6 +1,8 @@
 package app
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/nickooan/ntee-editor/internal/store"
@@ -191,5 +193,23 @@ func TestStashDraftReadsNoSnapshotsOnTheCaller(t *testing.T) {
 	}
 	if d, ok := counter.LoadDraft(m.openRel); !ok || len(d.Steps) != 5 {
 		t.Fatalf("the queued stash lands whole: %+v %v", d, ok)
+	}
+}
+
+func TestUndoBackToBaselineClearsDirtyOnCRLFFile(t *testing.T) {
+	m, root := newTestModel(t, store.NewMemory())
+	if err := os.WriteFile(filepath.Join(root, "win.txt"), []byte("one\r\ntwo\r\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	m = m.openFileAt("win.txt")
+	m.edit.insert("X")
+	m.snapDirty = true
+	m = m.flushBurst()
+	if !m.edit.dirty {
+		t.Fatal("expected dirty after edit")
+	}
+	m = m.undo()
+	if m.edit.dirty {
+		t.Fatal("undoing back to CRLF baseline must clear dirty flag")
 	}
 }

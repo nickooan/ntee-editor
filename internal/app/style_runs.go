@@ -25,6 +25,13 @@ type coreRunEnds struct {
 	selectedEntry    runEnds
 	fuzzyBold        runEnds
 	dir              runEnds
+	file             runEnds
+	uncommittedDir   runEnds
+	uncommittedFile  runEnds
+	openFile         runEnds
+	ignoredFile      runEnds
+	diffAdd          runEnds
+	diffDel          runEnds
 	tabActive        runEnds
 	tabInactive      runEnds
 	tabDirtyActive   runEnds
@@ -51,6 +58,13 @@ func rebuildCoreRunEnds() {
 		selectedEntry:    runEndsOfStyle(selectedEntryStyle),
 		fuzzyBold:        runEndsOfStyle(fuzzyBoldStyle),
 		dir:              runEndsOfStyle(dirStyle),
+		file:             runEndsOfStyle(fileStyle),
+		uncommittedDir:   runEndsOfStyle(uncommittedDirStyle),
+		uncommittedFile:  runEndsOfStyle(uncommittedFileStyle),
+		openFile:         runEndsOfStyle(openFileStyle),
+		ignoredFile:      runEndsOfStyle(ignoredFileStyle),
+		diffAdd:          runEndsOfStyle(diffAddTextStyle),
+		diffDel:          runEndsOfStyle(diffDelTextStyle),
 		tabActive:        runEndsOfStyle(tabActiveStyle),
 		tabInactive:      runEndsOfStyle(tabInactiveStyle),
 		tabDirtyActive:   runEndsOfStyle(tabDirtyActiveStyle),

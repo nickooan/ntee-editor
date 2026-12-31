@@ -2026,6 +2026,10 @@ func (m Model) showFile(rel string, f filetree.OpenViewFile, landing *jumpLandin
 	}
 	m.mode = modeEdit
 	m = m.initEditSession(f.Content, false) // DidOpen just sent this content
+	// Reuse the LF-normalized string newEditorAtRevision already built so
+	// undo/redo, draft restore, and :revert can compare directly without
+	// re-scanning or re-allocating on large files.
+	m.openFile.Content = m.edit.contentJoined()
 	if d, ok := m.db.LoadDraft(rel); ok {
 		m = m.restoreDraftState(d)
 	}

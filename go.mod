@@ -7,7 +7,7 @@ require (
 	charm.land/lipgloss/v2 v2.0.6
 	github.com/alecthomas/chroma/v2 v2.27.0
 	github.com/charmbracelet/x/ansi v0.12.0
-	github.com/nickooan/ntee-db v0.5.1
+	github.com/nickooan/ntee-db v0.6.2
 	github.com/vektah/gqlparser/v2 v2.5.64
 	golang.org/x/sys v0.49.0
 	gopkg.in/yaml.v3 v3.0.1

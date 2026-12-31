@@ -131,13 +131,15 @@ func hasUnsettledLayer(sessions []store.AgentEditSession, rel string) bool {
 }
 
 func (r *Registry) readDisk(rel string) (content string, exists bool, err error) {
-	data, binary, err := filetree.ReadContainedFile(r.workspaceRoot, rel)
+	data, binary, err := filetree.ReadContainedFileMax(r.workspaceRoot, rel, MaxFileBytes)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if !filetree.IsContained(r.workspaceRoot, rel) {
 			return "", false, fmt.Errorf("path outside the project: %s", rel)
 		}
 		return "", false, nil
+	case errors.Is(err, filetree.ErrFileTooLarge):
+		return "", true, fmt.Errorf("%s is over %d MiB", rel, MaxFileBytes>>20)
 	case err != nil:
 		return "", false, fmt.Errorf("cannot read %s: %w", rel, err)
 	case binary:

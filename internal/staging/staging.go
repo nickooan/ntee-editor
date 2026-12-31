@@ -413,13 +413,15 @@ func (r *Registry) dropIfEmpty(session string, set *stagedSet) {
 // missing file is a new file.
 func (r *Registry) readBase(rel string) (store.AgentEditFile, error) {
 	file := store.AgentEditFile{Rel: rel, Edits: []store.AgentEdit{}}
-	data, binary, err := filetree.ReadContainedFile(r.workspaceRoot, rel)
+	data, binary, err := filetree.ReadContainedFileMax(r.workspaceRoot, rel, MaxFileBytes)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if !filetree.IsContained(r.workspaceRoot, rel) {
 			return file, fmt.Errorf("path outside the project: %s", rel)
 		}
 		return file, nil
+	case errors.Is(err, filetree.ErrFileTooLarge):
+		return file, fmt.Errorf("%s is over %d MiB — edits take files up to that size", rel, MaxFileBytes>>20)
 	case err != nil:
 		return file, fmt.Errorf("cannot read %s: %w", rel, err)
 	case binary:
@@ -856,10 +858,12 @@ func (r *Registry) finish(session string, keep int, allowWhileApplying bool, upd
 // when the file was first staged — applying over anything else would lose
 // someone's change.
 func DiskMatchesBase(workspaceRoot string, file store.AgentEditFile) (bool, error) {
-	data, _, err := filetree.ReadContainedFile(workspaceRoot, file.Rel)
+	data, _, err := filetree.ReadContainedFileMax(workspaceRoot, file.Rel, MaxFileBytes)
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		return !file.BaseExists, nil
+	case errors.Is(err, filetree.ErrFileTooLarge):
+		return false, nil
 	case err != nil:
 		return false, err
 	}

@@ -246,7 +246,7 @@ func runEditor(absRoot, startFile string, startLine int) int {
 	}
 	signals := make(chan os.Signal, 2)
 	signal.Notify(signals, terminationSignals...)
-	forwarder, forwarding := &signalForwarder{}, make(chan struct{})
+	forwarder, forwarding := &signalForwarder{forceExit: os.Exit}, make(chan struct{})
 	go forwarder.run(signals, program, forwarding)
 	_, err := program.Run()
 	if server != nil {

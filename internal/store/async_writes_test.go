@@ -297,6 +297,12 @@ func TestAsyncWritesQueueTabsSessionAndOpened(t *testing.T) {
 	must(t, writes.TouchOpened(OpenedFile{Path: "a.go", LastOpenedAt: 10}))
 	must(t, writes.TouchOpened(OpenedFile{Path: "b.go", LastOpenedAt: 20}))
 	must(t, writes.DeleteOpenedUnder("a.go"))
+	// Gate is still closed: RecentFiles must answer from the pending overlay
+	// without flushing the writer queue.
+	recentsBeforeFlush := writes.RecentFiles(10)
+	if len(recentsBeforeFlush) != 1 || recentsBeforeFlush[0].Path != "b.go" {
+		t.Fatalf("RecentFiles should answer without flushing while writer waits: %+v", recentsBeforeFlush)
+	}
 	close(inner.gate)
 
 	recents := writes.RecentFiles(10)

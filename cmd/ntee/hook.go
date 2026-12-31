@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/nickooan/ntee-editor/internal/extmsg"
+	"github.com/nickooan/ntee-editor/internal/store"
 )
 
 // hookTimeout bounds the editor check: a hook runs before every matched
@@ -76,8 +77,13 @@ func hookDecision(payload []byte, stagedIn func(path string) string) string {
 		return ""
 	}
 	path := input.ToolInput.FilePath
-	if !filepath.IsAbs(path) && input.Cwd != "" {
-		path = filepath.Join(input.Cwd, path)
+	if !filepath.IsAbs(path) {
+		if input.Cwd != "" {
+			path = filepath.Join(input.Cwd, path)
+		}
+		if abs, err := filepath.Abs(path); err == nil {
+			path = abs
+		}
 	}
 	session := stagedIn(path)
 	if session == "" {
@@ -95,9 +101,20 @@ func hookDecision(payload []byte, stagedIn func(path string) string) string {
 // stagedSession asks the running editor which session has staged edits to
 // path, "" for none or when there is no editor to ask.
 func stagedSession(editorRoot, path string) string {
-	socketPath, err := findEditorSocket(editorRoot, []string{path})
-	if err != nil {
-		return ""
+	var socketPath string
+	var err error
+	if editorRoot == "" && path != "" {
+		// Probe the target file's own directory before "." so a second editor
+		// open on another project is found instead of cwd's editor.
+		if _, found, discoverErr := extmsg.Discover(filepath.Dir(path), store.ExternalSocketPath); discoverErr == nil {
+			socketPath = found
+		}
+	}
+	if socketPath == "" {
+		socketPath, err = findEditorSocket(editorRoot, []string{path})
+		if err != nil {
+			return ""
+		}
 	}
 	request, err := extmsg.EditRequest(extmsg.CommandStaged, "", "", path, "")
 	if err != nil {

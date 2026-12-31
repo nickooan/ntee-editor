@@ -154,6 +154,7 @@ func TestMatchGlobDoubleStar(t *testing.T) {
 		{"*.graphql", "a/b.graphql", false},
 		{"a/*.graphql", "a/b.graphql", true},
 		{"a/*.graphql", "a/b/c.graphql", false},
+		{"**/a/**/b/**/c/**/d/**", "x/x/x/x/x/x/x/x/x/x/x/x/x/x/x/x/z.graphql", false},
 	}
 	for _, c := range cases {
 		if got := matchGlob(c.pattern, c.rel); got != c.want {

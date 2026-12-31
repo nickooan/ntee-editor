@@ -113,9 +113,6 @@ func leaseDBAt(options nteedb.Options, use connectionUse, run func(db *nteedb.DB
 func (c *dbConnection) with(options nteedb.Options, use connectionUse, run func(db *nteedb.DB) error) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if use.begin != "" {
-		c.active[use.begin] = true
-	}
 	if c.db != nil && !sameIndexes(c.options.Indexes, options.Indexes) {
 		c.closeLocked()
 	}
@@ -135,6 +132,9 @@ func (c *dbConnection) with(options nteedb.Options, use connectionUse, run func(
 		}
 		c.updateStats(func(stats *ConnectionStatus) { stats.Reconnects++ })
 		err = run(c.db)
+	}
+	if err == nil && use.begin != "" {
+		c.active[use.begin] = true
 	}
 	c.finishLocked(use, err)
 	return err

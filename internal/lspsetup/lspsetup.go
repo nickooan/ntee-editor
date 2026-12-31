@@ -414,7 +414,7 @@ func (p *Preparer) Execute(confirm func() bool) error {
 		}
 	}
 
-	p.wireHybrid(prepared)
+	hybridTSDK, hybridPlugin := p.wireHybrid(prepared)
 
 	if len(prepared) == 0 {
 		fmt.Fprintln(p.out, "\nNo servers to configure.")
@@ -424,10 +424,22 @@ func (p *Preparer) Execute(confirm func() bool) error {
 	if err != nil {
 		return fmt.Errorf("writing config: %w", err)
 	}
+	updatedTS := false
+	if hybridPlugin != nil {
+		updatedTS, err = config.EnsureUserLanguageHybridPlugin("typescript", hybridTSDK, hybridPlugin)
+		if err != nil {
+			return fmt.Errorf("updating typescript hybrid config: %w", err)
+		}
+	}
 	path, _ := config.ConfigPath()
-	if len(added) > 0 {
+	switch {
+	case len(added) > 0 && updatedTS:
+		fmt.Fprintf(p.out, "\nAdded to %s: %s (updated typescript with @vue/typescript-plugin)\n", path, strings.Join(added, ", "))
+	case len(added) > 0:
 		fmt.Fprintf(p.out, "\nAdded to %s: %s\n", path, strings.Join(added, ", "))
-	} else {
+	case updatedTS:
+		fmt.Fprintf(p.out, "\nUpdated typescript in %s with @vue/typescript-plugin.\n", path)
+	default:
 		fmt.Fprintf(p.out, "\n%s already covers these languages; left unchanged.\n", path)
 	}
 	return nil
@@ -458,7 +470,7 @@ func genConfig(lc config.LanguageConfig, resolvedCommand string) config.Language
 // the typescript server's init. If the toolchain can't be resolved (no classic
 // TS, plugin missing, or typescript not being configured), it drops the bridge
 // so Vue degrades to template-only rather than crashing, and says so.
-func (p *Preparer) wireHybrid(prepared map[string]config.LanguageConfig) {
+func (p *Preparer) wireHybrid(prepared map[string]config.LanguageConfig) (hybridTSDK string, hybridPlugin map[string]any) {
 	ts, hasTS := prepared["typescript"]
 	vue, hasVue := prepared["vue"]
 	vueHybrid := hasVue && vue.LSP != nil && vue.LSP.Bridge != nil
@@ -471,25 +483,39 @@ func (p *Preparer) wireHybrid(prepared map[string]config.LanguageConfig) {
 		}
 	}
 
-	if !hasTS || ts.LSP == nil {
+	// When preparing vue alone (e.g. --prepare-lsp vue), honor an already
+	// configured or installed typescript server instead of dropping the bridge.
+	existingTS := false
+	if !hasTS && vueHybrid {
+		loaded := config.Load("")
+		if existing, ok := loaded.Languages["typescript"]; ok && existing.IsEnabled() && existing.LSP != nil && existing.LSP.Command != "" {
+			if _, err := p.LookPath(existing.LSP.Command); err == nil {
+				existingTS = true
+			}
+		}
+	}
+
+	if (!hasTS || ts.LSP == nil) && !existingTS {
 		dropVueBridge("no typescript server configured")
-		return
+		return "", nil
 	}
 
 	tsdk, err := p.ensureClassicTS()
 	if err != nil {
 		fmt.Fprintf(p.out, "  · typescript: no classic TS (%v); tsserver may fail if the global typescript is the 7.x native preview\n", err)
 		dropVueBridge(err.Error())
-		return
+		return "", nil
 	}
 
 	// Point typescript-language-server at the private classic TS so it does not
 	// resolve the (possibly TS7-native) global typescript. Global stays untouched.
-	if ts.LSP.Init == nil {
-		ts.LSP.Init = map[string]any{}
+	if hasTS && ts.LSP != nil {
+		if ts.LSP.Init == nil {
+			ts.LSP.Init = map[string]any{}
+		}
+		ts.LSP.Init["tsserver"] = map[string]any{"path": tsdk}
+		fmt.Fprintf(p.out, "  ✓ typescript: using private classic TS at %s (global typescript untouched)\n", tsdk)
 	}
-	ts.LSP.Init["tsserver"] = map[string]any{"path": tsdk}
-	fmt.Fprintf(p.out, "  ✓ typescript: using private classic TS at %s (global typescript untouched)\n", tsdk)
 
 	if vueHybrid {
 		plugin, perr := p.Plugin(vue.LSP.Command)
@@ -498,15 +524,22 @@ func (p *Preparer) wireHybrid(prepared map[string]config.LanguageConfig) {
 		} else {
 			vue.LSP.Args = append(append([]string{}, vue.LSP.Args...), "--tsdk="+tsdk)
 			prepared["vue"] = vue
-			ts.LSP.Init["plugins"] = []any{map[string]any{
+			hybridTSDK = tsdk
+			hybridPlugin = map[string]any{
 				"name":      "@vue/typescript-plugin",
 				"location":  plugin,
 				"languages": []any{"vue"},
-			}}
+			}
+			if hasTS && ts.LSP != nil {
+				ts.LSP.Init["plugins"] = []any{hybridPlugin}
+			}
 			fmt.Fprintf(p.out, "  ✓ vue: hybrid TypeScript wired (--tsdk %s)\n", tsdk)
 		}
 	}
-	prepared["typescript"] = ts
+	if hasTS {
+		prepared["typescript"] = ts
+	}
+	return hybridTSDK, hybridPlugin
 }
 
 func installCmd(s config.InstallStrategy) (name string, args []string) {

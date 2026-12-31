@@ -333,6 +333,53 @@ func MergeUserLanguages(langs map[string]LanguageConfig) (added []string, err er
 	return added, nil
 }
 
+// EnsureUserLanguageHybridPlugin updates an existing language entry's
+// initializationOptions (for example adding @vue/typescript-plugin and classic
+// tsserver.path to an already-configured typescript server) without touching
+// the user's other fields. Returns true when the file was updated.
+func EnsureUserLanguageHybridPlugin(lang, tsdk string, plugin map[string]any) (bool, error) {
+	file, existing, path, err := readUserConfig()
+	if err != nil {
+		return false, err
+	}
+	entry, present := file.Languages[lang]
+	if !present || entry.LSP == nil {
+		return false, nil
+	}
+	if entry.LSP.Init == nil {
+		entry.LSP.Init = map[string]any{}
+	}
+	changed := false
+	if tsdk != "" {
+		if _, hasTSServer := entry.LSP.Init["tsserver"]; !hasTSServer {
+			entry.LSP.Init["tsserver"] = map[string]any{"path": tsdk}
+			changed = true
+		}
+	}
+	if pluginName, _ := plugin["name"].(string); pluginName != "" {
+		plugins, _ := entry.LSP.Init["plugins"].([]any)
+		found := false
+		for _, item := range plugins {
+			if m, ok := item.(map[string]any); ok && m["name"] == pluginName {
+				found = true
+				break
+			}
+		}
+		if !found {
+			entry.LSP.Init["plugins"] = append(plugins, plugin)
+			changed = true
+		}
+	}
+	if !changed {
+		return false, nil
+	}
+	file.Languages[lang] = entry
+	if err := writeUserConfig(path, &file, existing); err != nil {
+		return false, err
+	}
+	return true, nil
+}
+
 // SetLanguagesEnabled writes enable: <enabled> for the named languages into
 // the user config file, creating it if needed. The special name "all" toggles
 // the global lsp.enabled flag instead. Unlike MergeUserLanguages, existing

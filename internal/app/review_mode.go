@@ -585,9 +585,12 @@ func prefetchRepoBases(repoRoot, base string, repoRels []string) reviewRepoBases
 // and diffs it against the base, already resolved in the file's own repo.
 // It is safe to run concurrently.
 func loadReviewFile(workspaceRoot string, bases reviewRepoBases, file reviewFile, highlightLimit, tabWidth int) reviewFile {
-	data, binary, err := filetree.ReadContainedFile(workspaceRoot, file.workspaceRel)
+	data, binary, err := filetree.ReadContainedFileMax(workspaceRoot, file.workspaceRel, maxReviewFileBytes)
 	exists := err == nil
 	switch {
+	case errors.Is(err, filetree.ErrFileTooLarge):
+		file.status, file.problem = reviewTooLarge, fmt.Sprintf("larger than %d MB — not shown", maxReviewFileBytes>>20)
+		return file
 	case err != nil && !errors.Is(err, fs.ErrNotExist):
 		file.status, file.problem = reviewFailed, err.Error()
 		return file

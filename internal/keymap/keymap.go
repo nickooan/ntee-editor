@@ -113,9 +113,17 @@ func pressed(bound, key string) bool {
 }
 
 // Matches reports whether a key press (tea.KeyPressMsg.String()) triggers
-// action. Called per keystroke, so it is a plain compare.
+// action. An exact binding on another action wins over a legacy-terminal form,
+// matching ActionFor.
 func (k Keymap) Matches(action Action, key string) bool {
-	return pressed(k.keys[action], key)
+	if k.keys[action] == key {
+		return true
+	}
+	if !pressed(k.keys[action], key) {
+		return false
+	}
+	_, exactTaken := k.boundTo(key, action)
+	return !exactTaken
 }
 
 // ActionFor returns the action bound to a key press, if any. A linear scan

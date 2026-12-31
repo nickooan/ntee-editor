@@ -114,7 +114,11 @@ func TestCatFileBatchRejectsLineBreaksInNames(t *testing.T) {
 }
 
 func TestCatFileBatchOutsideARepoFails(t *testing.T) {
-	if _, err := CatFileBatch(t.TempDir(), []string{"HEAD^{commit}"}, 0); err == nil {
+	_, err := CatFileBatch(t.TempDir(), []string{"HEAD^{commit}"}, 0)
+	if err == nil {
 		t.Fatal("cat-file outside a repo must fail")
+	}
+	if !strings.Contains(err.Error(), "not a git repository") {
+		t.Fatalf("expected git stderr reason in error, got: %v", err)
 	}
 }

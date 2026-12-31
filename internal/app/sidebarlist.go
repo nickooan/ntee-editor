@@ -17,6 +17,7 @@ import (
 type sidebarSegment struct {
 	text         string
 	style        lipgloss.Style
+	ends         runEnds
 	minimumWidth int
 }
 
@@ -96,6 +97,7 @@ func renderSidebarRow(row sidebarRow, width int, selected bool) string {
 			ends = cachedRunEnds.selectedEntry
 		} else if len(row.segments) == 1 {
 			style = row.segments[0].style
+			ends = row.segments[0].ends
 		}
 		var text string
 		if len(row.segments) == 1 && row.segments[0].minimumWidth <= 0 {
@@ -134,7 +136,11 @@ func renderSidebarRow(row sidebarRow, width int, selected bool) string {
 			chunk, _, taken := sliceRuneWindow(text, 0, remaining)
 			pad := max(0, remaining-taken)
 			if !strings.ContainsAny(chunk, "\t\n\r") {
-				if ends := styledRunEnds(segment.style); ends.ok {
+				ends := segment.ends
+				if !ends.ok {
+					ends = styledRunEnds(segment.style)
+				}
+				if ends.ok {
 					built.WriteString(ends.open)
 					built.WriteString(chunk)
 					writeSpaces(&built, pad)
@@ -203,18 +209,19 @@ func (m Model) fileTreeSidebarList(width int) sidebarList {
 	stagedFiles := m.agentEdits.stagedFiles
 	rowAt := func(index int) sidebarRow {
 		entry := entries[index]
-		label, style := filetree.FormatFileTreeEntryLabel(entry, width), fileTreeEntryStyleFor(entry, openRel)
+		label := filetree.FormatFileTreeEntryLabel(entry, width)
+		style, ends := fileTreeEntryStyleAndEndsFor(entry, openRel)
 		if file, staged := stagedFiles[entry.RelativePath]; staged && entry.Type != "directory" {
-			return stagedFileTreeRow(label, entry.Depth, style, file.stale)
+			return stagedFileTreeRow(label, entry.Depth, style, ends, file.stale)
 		}
-		return sidebarRow{segments: []sidebarSegment{{text: label, style: style}}}
+		return sidebarRow{segments: []sidebarSegment{{text: label, style: style, ends: ends}}}
 	}
 	return sidebarList{rowCount: len(entries), rowAt: rowAt, selectedIndex: m.highlightedEntryIndex(entries)}
 }
 
 // stagedFileTreeRow puts the staged mark in a file row's marker column
 // (two spaces for a file, after the indent).
-func stagedFileTreeRow(label string, depth int, style lipgloss.Style, stale bool) sidebarRow {
+func stagedFileTreeRow(label string, depth int, style lipgloss.Style, ends runEnds, stale bool) sidebarRow {
 	markStyle := stagedFileMarkStyle
 	if stale {
 		markStyle = staleStagedFileMarkStyle
@@ -222,12 +229,12 @@ func stagedFileTreeRow(label string, depth int, style lipgloss.Style, stale bool
 	runes := []rune(label)
 	markAt := 2 * depth
 	if len(runes) < markAt+2 {
-		return sidebarRow{segments: []sidebarSegment{{text: label, style: style}}}
+		return sidebarRow{segments: []sidebarSegment{{text: label, style: style, ends: ends}}}
 	}
 	return sidebarRow{segments: []sidebarSegment{
-		{text: string(runes[:markAt]), style: style},
+		{text: string(runes[:markAt]), style: style, ends: ends},
 		{text: "✎ ", style: markStyle},
-		{text: string(runes[markAt+2:]), style: style},
+		{text: string(runes[markAt+2:]), style: style, ends: ends},
 	}}
 }
 
@@ -236,21 +243,26 @@ func (m Model) fileTreeEntryStyle(entry filetree.FileTreeEntry) lipgloss.Style {
 }
 
 func fileTreeEntryStyleFor(entry filetree.FileTreeEntry, openRel string) lipgloss.Style {
+	style, _ := fileTreeEntryStyleAndEndsFor(entry, openRel)
+	return style
+}
+
+func fileTreeEntryStyleAndEndsFor(entry filetree.FileTreeEntry, openRel string) (lipgloss.Style, runEnds) {
 	switch {
 	// Uncommitted outranks the open-file green: "yellow instead of green"
 	// is the signal that the open file has unsaved-to-git work.
 	case entry.Uncommitted && entry.Type == "directory":
-		return uncommittedDirStyle
+		return uncommittedDirStyle, cachedRunEnds.uncommittedDir
 	case entry.Uncommitted:
-		return uncommittedFileStyle
+		return uncommittedFileStyle, cachedRunEnds.uncommittedFile
 	case entry.RelativePath == openRel && openRel != "":
-		return openFileStyle
+		return openFileStyle, cachedRunEnds.openFile
 	case entry.Dimmed:
-		return ignoredFileStyle
+		return ignoredFileStyle, cachedRunEnds.ignoredFile
 	case entry.Type == "directory":
-		return dirStyle
+		return dirStyle, cachedRunEnds.dir
 	default:
-		return fileStyle
+		return fileStyle, cachedRunEnds.file
 	}
 }
 

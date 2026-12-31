@@ -1,10 +1,16 @@
 package filetree
 
 import (
+	"errors"
+	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
 )
+
+// ErrFileTooLarge is returned by ReadContainedFileMax when a file exceeds the
+// caller's byte cap before being read into memory.
+var ErrFileTooLarge = errors.New("file too large")
 
 // OpenViewFile is a file loaded for viewing/editing.
 type OpenViewFile struct {
@@ -111,6 +117,13 @@ func (reader *JailedReader) ReadTextMax(relativePath string, maxBytes int) (stri
 // a deleted file from a read failure) and a jail escape reports
 // fs.ErrInvalid. binary is the same NUL sniff ReadViewFile uses.
 func ReadContainedFile(root, rel string) (data []byte, binary bool, err error) {
+	return ReadContainedFileMax(root, rel, 0)
+}
+
+// ReadContainedFileMax is ReadContainedFile with an optional byte cap
+// (maxBytes > 0) and a regular-file check run via os.Stat before reading so
+// huge files and named pipes never exhaust RAM or block indefinitely.
+func ReadContainedFileMax(root, rel string, maxBytes int64) (data []byte, binary bool, err error) {
 	if root == "" || rel == "" {
 		return nil, false, fs.ErrInvalid
 	}
@@ -118,9 +131,22 @@ func ReadContainedFile(root, rel string) (data []byte, binary bool, err error) {
 	if !ok {
 		return nil, false, fs.ErrInvalid
 	}
+	info, err := os.Stat(real)
+	if err != nil {
+		return nil, false, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, false, fmt.Errorf("%s is not a regular file", rel)
+	}
+	if maxBytes > 0 && info.Size() > maxBytes {
+		return nil, false, ErrFileTooLarge
+	}
 	data, err = os.ReadFile(real)
 	if err != nil {
 		return nil, false, err
+	}
+	if maxBytes > 0 && int64(len(data)) > maxBytes {
+		return nil, false, ErrFileTooLarge
 	}
 	return data, looksBinary(data), nil
 }

@@ -416,7 +416,7 @@ func (h *ExternalHistory) SaveExternalRecord(record ExternalRecord, limit int) e
 				return err
 			}
 			// ntee-db refuses a key the cap would evict at once.
-			if len(keys) >= limit && record.Key < keys[0] {
+			if len(keys) >= limit && record.Key < keys[len(keys)-limit] {
 				return nil
 			}
 		}
@@ -483,14 +483,14 @@ func (m *MemoryExternalHistory) UpdateExternalStatus(key string, status External
 func (m *MemoryExternalHistory) SaveExternalRecord(record ExternalRecord, limit int) error {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if _, found := m.records[record.Key]; !found && len(m.records) >= ClampExternalHistoryLimit(limit) {
-		oldest := ""
+	clamped := ClampExternalHistoryLimit(limit)
+	if _, found := m.records[record.Key]; !found && len(m.records) >= clamped {
+		keys := make([]string, 0, len(m.records))
 		for key := range m.records {
-			if oldest == "" || key < oldest {
-				oldest = key
-			}
+			keys = append(keys, key)
 		}
-		if record.Key < oldest {
+		sort.Strings(keys)
+		if record.Key < keys[len(keys)-clamped] {
 			return nil
 		}
 	}
@@ -630,8 +630,10 @@ func (c *CachedExternalSettings) SaveExternalSettings(settings ExternalSettings)
 		c.mu.Unlock()
 		return err
 	}
-	stamp, stamped := c.currentStamp()
-	c.remember(settings.withDefaults(), stamp, stamped) // what a load of it would answer
+	// Do not stamp after saving: another window could write right after our
+	// save and we would cache our stale settings under its newer stamp for
+	// stampedAge. Keeping stamped=false limits staleness to maxAge.
+	c.remember(settings.withDefaults(), fileStamp{}, false)
 	return nil
 }
 

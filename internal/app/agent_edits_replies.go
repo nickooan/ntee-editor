@@ -231,19 +231,29 @@ func gitFollowUpLabel(followUp store.AgentEditGitFollowUp) string {
 // answerAgentEditWaiters answers every agent waiting on the session with
 // reply, a "waiting — …" that says what changed; they wait again.
 func (m Model) answerAgentEditWaiters(id, reply string) Model {
+	next, _ := m.answerAgentEditWaitersDelivered(id, reply)
+	return next
+}
+
+// answerAgentEditWaitersDelivered answers parked waiters and reports whether
+// at least one live waiter accepted the reply (expired waiters have already
+// claimed their 1-slot buffer).
+func (m Model) answerAgentEditWaitersDelivered(id, reply string) (Model, bool) {
 	if len(m.agentEdits.waiters[id]) == 0 {
-		return m
+		return m, false
 	}
+	delivered := false
 	for _, waiter := range m.agentEdits.waiters[id] {
 		select {
 		case waiter <- reply:
+			delivered = true
 		default:
 		}
 	}
 	waiters := cloneWaiters(m.agentEdits.waiters)
 	delete(waiters, id)
 	m.agentEdits.waiters = waiters
-	return m
+	return m, delivered
 }
 
 // handleAgentEditsLayerChanged tells the waiting agents of a session that

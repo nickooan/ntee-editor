@@ -23,7 +23,7 @@ func fastTokenizerFor(filename string) fastTokenizer {
 		return tokenizeGo
 	case ".json":
 		return tokenizeJSON
-	case ".ts", ".tsx", ".mts", ".cts", ".js", ".jsx", ".mjs", ".cjs":
+	case ".ts", ".mts", ".cts", ".js", ".mjs", ".cjs":
 		return tokenizeTS
 	case ".yaml", ".yml":
 		return tokenizeYAML
@@ -176,7 +176,10 @@ func tokenizeGo(content string, emit func(chroma.TokenType, string)) {
 		}
 		var tokLen int
 		switch {
-		case tok == token.COMMENT || tok.IsLiteral() || tok == token.ILLEGAL:
+		case tok == token.ILLEGAL:
+			_, size := utf8.DecodeRuneInString(content[offset:])
+			tokLen = max(1, size)
+		case tok == token.COMMENT || tok.IsLiteral():
 			tokLen = len(lit)
 		default:
 			tokLen = len(tok.String())
@@ -259,7 +262,7 @@ func tokenizeJSON(content string, emit func(chroma.TokenType, string)) {
 			start := i
 			i++
 			for i < n && content[i] != '"' && content[i] != '\n' {
-				if content[i] == '\\' && i+1 < n {
+				if content[i] == '\\' && i+1 < n && content[i+1] != '\n' {
 					i += 2
 					continue
 				}
@@ -379,10 +382,17 @@ var tsBuiltinTypes = map[string]bool{
 	"number": true, "object": true, "string": true, "symbol": true, "unknown": true,
 }
 
+var tsRegexPrefixKeywords = map[string]bool{
+	"await": true, "case": true, "delete": true, "do": true, "else": true,
+	"in": true, "instanceof": true, "new": true, "of": true, "return": true,
+	"throw": true, "typeof": true, "void": true, "yield": true,
+}
+
 func tokenizeTS(content string, emit func(chroma.TokenType, string)) {
 	n := len(content)
 	// templateBraces tracks open `${...}` brace depths for nested template literals.
 	var templateBraces []int
+	canStartRegex := true
 	for i := 0; i < n; {
 		b := content[i]
 		switch {
@@ -411,12 +421,22 @@ func tokenizeTS(content string, emit func(chroma.TokenType, string)) {
 				i = n
 			}
 			emit(chroma.CommentMultiline, content[start:i])
+		case b == '/' && canStartRegex:
+			if end, ok := scanTSRegexLiteral(content, i); ok {
+				emit(chroma.LiteralStringRegex, content[i:end])
+				i = end
+				canStartRegex = false
+				continue
+			}
+			emit(chroma.Operator, "/")
+			i++
+			canStartRegex = true
 		case b == '\'' || b == '"':
 			quote := b
 			start := i
 			i++
 			for i < n && content[i] != quote && content[i] != '\n' {
-				if content[i] == '\\' && i+1 < n {
+				if content[i] == '\\' && i+1 < n && content[i+1] != '\n' {
 					i += 2
 					continue
 				}
@@ -426,24 +446,31 @@ func tokenizeTS(content string, emit func(chroma.TokenType, string)) {
 				i++
 			}
 			emit(chroma.LiteralString, content[start:i])
+			canStartRegex = false
 		case b == '`':
+			prevDepth := len(templateBraces)
 			i = scanTemplateSegment(content, i, true, &templateBraces, emit)
+			canStartRegex = len(templateBraces) > prevDepth
 		case b == '}' && len(templateBraces) > 0 && templateBraces[len(templateBraces)-1] == 0:
 			emit(chroma.LiteralStringInterpol, "}")
 			templateBraces = templateBraces[:len(templateBraces)-1]
+			prevDepth := len(templateBraces)
 			i = scanTemplateSegment(content, i+1, false, &templateBraces, emit)
+			canStartRegex = len(templateBraces) > prevDepth
 		case b == '{':
 			if len(templateBraces) > 0 {
 				templateBraces[len(templateBraces)-1]++
 			}
 			emit(chroma.Punctuation, "{")
 			i++
+			canStartRegex = true
 		case b == '}':
 			if len(templateBraces) > 0 {
 				templateBraces[len(templateBraces)-1]--
 			}
 			emit(chroma.Punctuation, "}")
 			i++
+			canStartRegex = true
 		case '0' <= b && b <= '9':
 			start := i
 			if b == '0' && i+1 < n && (content[i+1] == 'x' || content[i+1] == 'X' || content[i+1] == 'b' || content[i+1] == 'B' || content[i+1] == 'o' || content[i+1] == 'O') {
@@ -475,6 +502,7 @@ func tokenizeTS(content string, emit func(chroma.TokenType, string)) {
 				i++
 			}
 			emit(chroma.LiteralNumber, content[start:i])
+			canStartRegex = false
 		case b == '@' && i+1 < n && isTSIdentStart(content[i+1]):
 			start := i
 			i++
@@ -482,6 +510,7 @@ func tokenizeTS(content string, emit func(chroma.TokenType, string)) {
 				i++
 			}
 			emit(chroma.NameDecorator, content[start:i])
+			canStartRegex = false
 		case isTSIdentStart(b):
 			start := i
 			i++
@@ -492,23 +521,30 @@ func tokenizeTS(content string, emit func(chroma.TokenType, string)) {
 			switch {
 			case tsKeywords[word]:
 				emit(chroma.Keyword, word)
+				canStartRegex = tsRegexPrefixKeywords[word]
 			case tsConstants[word]:
 				emit(chroma.KeywordConstant, word)
+				canStartRegex = false
 			case tsBuiltinTypes[word]:
 				emit(chroma.KeywordType, word)
+				canStartRegex = false
 			case nextNonSpaceByte(content[i:]) == '(':
 				emit(chroma.NameFunction, word)
+				canStartRegex = false
 			default:
 				emit(chroma.Name, word)
+				canStartRegex = false
 			}
 		case b == '(' || b == ')' || b == '[' || b == ']' || b == ',' || b == ';' || b == '.':
 			if b == '.' && i+2 < n && content[i+1] == '.' && content[i+2] == '.' {
 				emit(chroma.Operator, "...")
 				i += 3
+				canStartRegex = true
 				continue
 			}
 			emit(chroma.Punctuation, content[i:i+1])
 			i++
+			canStartRegex = b == '(' || b == '[' || b == ',' || b == ';'
 		case isOperatorByte(b):
 			start := i
 			i++
@@ -516,12 +552,50 @@ func tokenizeTS(content string, emit func(chroma.TokenType, string)) {
 				i++
 			}
 			emit(chroma.Operator, content[start:i])
+			canStartRegex = true
 		default:
 			_, size := utf8.DecodeRuneInString(content[i:])
 			emit(chroma.Text, content[i:i+size])
 			i += size
 		}
 	}
+}
+
+func scanTSRegexLiteral(content string, start int) (int, bool) {
+	n := len(content)
+	inClass := false
+	for i := start + 1; i < n; {
+		c := content[i]
+		if c == '\n' {
+			return 0, false
+		}
+		if c == '\\' {
+			if i+1 >= n || content[i+1] == '\n' {
+				return 0, false
+			}
+			i += 2
+			continue
+		}
+		if c == '[' {
+			inClass = true
+			i++
+			continue
+		}
+		if c == ']' && inClass {
+			inClass = false
+			i++
+			continue
+		}
+		if c == '/' && !inClass {
+			i++
+			for i < n && isASCIIAlpha(content[i]) {
+				i++
+			}
+			return i, true
+		}
+		i++
+	}
+	return 0, false
 }
 
 func scanTemplateSegment(content string, start int, includeOpening bool, templateBraces *[]int, emit func(chroma.TokenType, string)) int {
@@ -615,9 +689,9 @@ func tokenizeYAML(content string, emit func(chroma.TokenType, string)) {
 			inBlockScalar = false
 		}
 
-		if startsBlock := tokenizeYAMLLine(line, indent, emit); startsBlock {
+		if startsBlock, nextBlockIndent := tokenizeYAMLLine(line, indent, emit); startsBlock {
 			inBlockScalar = true
-			blockIndent = indent
+			blockIndent = nextBlockIndent
 		}
 
 		if !hasNewline {
@@ -628,24 +702,25 @@ func tokenizeYAML(content string, emit func(chroma.TokenType, string)) {
 	}
 }
 
-func tokenizeYAMLLine(line string, indent int, emit func(chroma.TokenType, string)) (startsBlockScalar bool) {
+func tokenizeYAMLLine(line string, indent int, emit func(chroma.TokenType, string)) (startsBlockScalar bool, blockIndent int) {
+	blockIndent = indent
 	if indent > 0 {
 		emit(chroma.Text, line[:indent])
 	}
 	rest := line[indent:]
 	if rest == "" {
-		return false
+		return false, blockIndent
 	}
 	if indent == 0 && (rest == "---" || rest == "..." || strings.HasPrefix(rest, "--- ") || strings.HasPrefix(rest, "... ")) {
 		emit(chroma.NameNamespace, rest[:3])
 		if len(rest) > 3 {
 			tokenizeYAMLValue(rest[3:], emit)
 		}
-		return false
+		return false, blockIndent
 	}
 	if rest[0] == '#' {
 		emit(chroma.CommentSingle, rest)
-		return false
+		return false, blockIndent
 	}
 	// Strip leading list marker "- " so "- key: val" highlights key and val too.
 	if rest[0] == '-' && (len(rest) == 1 || rest[1] == ' ' || rest[1] == '\t') {
@@ -660,11 +735,14 @@ func tokenizeYAMLLine(line string, indent int, emit func(chroma.TokenType, strin
 			rest = rest[spaceEnd:]
 		}
 		if rest == "" {
-			return false
+			return false, blockIndent
 		}
 		if rest[0] == '#' {
 			emit(chroma.CommentSingle, rest)
-			return false
+			return false, blockIndent
+		}
+		if colon := findYAMLMappingColon(rest); colon >= 0 {
+			blockIndent = indent + 1 + spaceEnd
 		}
 	}
 
@@ -674,9 +752,9 @@ func tokenizeYAMLLine(line string, indent int, emit func(chroma.TokenType, strin
 		emit(chroma.NameTag, keyPart)
 		emit(chroma.Punctuation, ":")
 		after := rest[colon+1:]
-		return tokenizeYAMLValue(after, emit)
+		return tokenizeYAMLValue(after, emit), blockIndent
 	}
-	return tokenizeYAMLValue(rest, emit)
+	return tokenizeYAMLValue(rest, emit), blockIndent
 }
 
 func findYAMLMappingColon(s string) int {
@@ -686,10 +764,17 @@ func findYAMLMappingColon(s string) int {
 	if s[0] == '"' || s[0] == '\'' {
 		quote := s[0]
 		i := 1
-		for i < len(s) && s[i] != quote {
+		for i < len(s) {
 			if quote == '"' && s[i] == '\\' && i+1 < len(s) {
 				i += 2
 				continue
+			}
+			if quote == '\'' && s[i] == '\'' && i+1 < len(s) && s[i+1] == '\'' {
+				i += 2
+				continue
+			}
+			if s[i] == quote {
+				break
 			}
 			i++
 		}

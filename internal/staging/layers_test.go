@@ -308,3 +308,54 @@ func TestStagedTopsNameADiscardedBase(t *testing.T) {
 		t.Fatalf("B is orphaned: %+v", top)
 	}
 }
+
+func TestTopLayerSkipsConflictedStackAndRebaseIsTransitive(t *testing.T) {
+	registry, root, _ := newTestRegistry(t)
+	must(t, os.WriteFile(filepath.Join(root, "multi.go"), []byte("alpha\nbeta\ngamma\n"), 0o644))
+	_, err := registry.Replace("A", "", "multi.go", Replacement{Old: "alpha", New: "ALPHA"})
+	must(t, err)
+	_, err = registry.Replace("B", "", "multi.go", Replacement{Old: "beta", New: "BETA"})
+	must(t, err)
+	_, err = registry.Replace("C", "", "multi.go", Replacement{Old: "gamma", New: "GAMMA"})
+	must(t, err)
+
+	// Editing A transitively rebases B and C.
+	_, err = registry.Replace("A", "", "multi.go", Replacement{Old: "ALPHA", New: "FIRST"})
+	must(t, err)
+	latest, session, _, err := registry.Latest("multi.go")
+	must(t, err)
+	if session != "C" || latest != "FIRST\nBETA\nGAMMA\n" {
+		t.Fatalf("transitive rebase failed: session=%q latest=%q", session, latest)
+	}
+
+	// If B ends (PhaseReady) and A changes again, B cannot rebase, so topLayer
+	// must stop at A instead of returning conflicted B/C.
+	_, _, err = registry.MarkAgentEnded("B", "")
+	must(t, err)
+	_, err = registry.Replace("A", "", "multi.go", Replacement{Old: "FIRST", New: "ZERO"})
+	must(t, err)
+	latest, session, _, err = registry.Latest("multi.go")
+	must(t, err)
+	if session != "A" || latest != "ZERO\nbeta\ngamma\n" {
+		t.Fatalf("topLayer must stop at A when B is conflicted: session=%q latest=%q", session, latest)
+	}
+}
+
+func TestDiscardRefusedWhileApplyingAndReplaceTextRejectsEmptyOld(t *testing.T) {
+	registry, _, _ := newTestRegistry(t)
+	_, err := registry.Write("A", "", "a.go", "updated\n")
+	must(t, err)
+	_, _, err = registry.MarkAgentEnded("A", "")
+	must(t, err)
+	if _, err := registry.BeginApply("A"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := registry.Discard("A", "agent", 20); err == nil {
+		t.Fatal("Discard must fail while session is being applied")
+	}
+	registry.EndApply("A")
+
+	if _, _, err := ReplaceText("hello", "a.go", Replacement{Old: "", New: "x"}); err == nil {
+		t.Fatal("ReplaceText with empty Old must return an error")
+	}
+}

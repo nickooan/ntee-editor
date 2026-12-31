@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"time"
 
 	"github.com/nickooan/ntee-editor/internal/input"
@@ -90,7 +91,7 @@ func (m Model) restoreDraftState(d store.Draft) Model {
 	m.edit = newEditorAtRevision(d.Content, prevRev+1, draftHash)
 	m.edit.cx, m.edit.cy = d.Cx, d.Cy
 	m.edit.clampCursor()
-	m.edit.dirty = d.Content != m.openFile.Content
+	m.edit.dirty = d.Content != strings.ReplaceAll(m.openFile.Content, "\r\n", "\n")
 	m.fileScrollY = input.Clamp(d.ScrollY, 0, max(0, len(m.edit.lines)-1))
 	m.snapDirty = false
 

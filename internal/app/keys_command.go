@@ -87,7 +87,7 @@ func (m Model) executeCommand(cmd string) (tea.Model, tea.Cmd) {
 			m = m.beginEditSession(m.openFile.Content)
 		}
 		m.edit = newEditor(snap.Content)
-		m.edit.dirty = snap.Content != m.openFile.Content
+		m.edit.dirty = snap.Content != strings.ReplaceAll(m.openFile.Content, "\r\n", "\n")
 		m.snapDirty = true
 		m = m.pushSnapshot("edit") // the revert itself is undoable
 		m.mode = modeEdit

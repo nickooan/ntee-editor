@@ -177,7 +177,7 @@ func topLayer(sessions []store.AgentEditSession, rel, disk string, diskExists bo
 	for range layers {
 		next := -1
 		for index, candidate := range layers {
-			if candidate.file.BaseSession == current.session {
+			if candidate.file.BaseSession == current.session && candidate.file.BaseContent == current.file.Content {
 				next = index
 				break
 			}
@@ -278,6 +278,9 @@ func (r *Registry) SettleFile(session, rel string, result FileResult) error {
 	}
 	set.saveMu.Lock()
 	defer set.saveMu.Unlock()
+	if !r.isPending(session, set) {
+		return r.noSession(session)
+	}
 	record := set.snapshot()
 	files := make([]store.AgentEditFile, len(record.Files))
 	copy(files, record.Files)

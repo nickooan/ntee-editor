@@ -205,9 +205,10 @@ func (m Model) refreshDefPickPreview() (Model, tea.Cmd) {
 		}
 		msg.lines = view.NormalizeLines(f.Content)
 		if maxKB <= 0 || len(f.Content) <= maxKB*1024 {
-			msg.key = highlightKey{path: f.Path, hash: store.ContentHash(f.Content), styleEpoch: styleEpoch}
-			msg.contentBytes = len(f.Content)
-			msg.hl = syntax.HighlightLines(filepath.Base(rel), f.Content)
+			normalized := strings.ReplaceAll(f.Content, "\r\n", "\n")
+			msg.key = highlightKey{path: f.Path, hash: store.ContentHash(normalized), styleEpoch: styleEpoch}
+			msg.contentBytes = len(normalized)
+			msg.hl = syntax.HighlightLines(filepath.Base(rel), normalized)
 		}
 		return msg
 	}

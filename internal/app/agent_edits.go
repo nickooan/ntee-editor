@@ -594,6 +594,7 @@ func (m Model) agentEditSessionOver(id string, record store.AgentEditSession) Mo
 	if m.agentEdits.choiceSession == id && m.choice.open() {
 		m.choice = choiceOverlay{}
 	}
+	m = m.releaseEditThreads(id, record.Threads)
 	return m.refreshAgentEditsPending()
 }
 

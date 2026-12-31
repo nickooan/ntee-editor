@@ -486,6 +486,12 @@ func (r *Registry) Finished(session string) (store.AgentEditSession, bool) {
 	return record, ok
 }
 
+func (r *Registry) isPending(session string, set *stagedSet) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.pending[session] == set
+}
+
 // MarkAgentEnded records one agent's end: its part is done. Once no agent
 // in the session is still editing, the session is ready for the user
 // (allEnded, and AgentEndedAt is set).
@@ -496,6 +502,9 @@ func (r *Registry) MarkAgentEnded(session, agent string) (record store.AgentEdit
 	}
 	set.saveMu.Lock()
 	defer set.saveMu.Unlock()
+	if !r.isPending(session, set) {
+		return store.AgentEditSession{}, false, r.noSession(session)
+	}
 	record = set.snapshot().WithAgents()
 	if !record.AgentEndedAt.IsZero() {
 		return record, true, nil
@@ -533,6 +542,9 @@ func (r *Registry) ForceEnd(session string) (record store.AgentEditSession, wait
 	}
 	set.saveMu.Lock()
 	defer set.saveMu.Unlock()
+	if !r.isPending(session, set) {
+		return store.AgentEditSession{}, nil, r.noSession(session)
+	}
 	record = set.snapshot().WithAgents()
 	if record.Phase() == store.PhaseReady {
 		return record, nil, nil
@@ -582,6 +594,9 @@ func (r *Registry) SaveThreads(session string, threads []store.ReviewThread) (st
 	}
 	set.saveMu.Lock()
 	defer set.saveMu.Unlock()
+	if !r.isPending(session, set) {
+		return store.AgentEditSession{}, r.noSession(session)
+	}
 	if set.applying {
 		return store.AgentEditSession{}, fmt.Errorf("edit session %s is being applied", session)
 	}
@@ -615,6 +630,9 @@ func (r *Registry) RecordCheck(session, agent string, result store.AgentEditChec
 	}
 	set.saveMu.Lock()
 	defer set.saveMu.Unlock()
+	if !r.isPending(session, set) {
+		return store.AgentEditSession{}, false, r.noSession(session)
+	}
 	record = set.snapshot().WithAgents()
 	switch record.Phase() {
 	case store.PhaseEditing:
@@ -687,6 +705,9 @@ func (r *Registry) BeginApply(session string) (store.AgentEditSession, error) {
 	}
 	set.saveMu.Lock()
 	defer set.saveMu.Unlock()
+	if !r.isPending(session, set) {
+		return store.AgentEditSession{}, r.noSession(session)
+	}
 	record := set.snapshot()
 	switch {
 	case set.applying:
@@ -717,7 +738,7 @@ func (r *Registry) Finish(session, policy string, followUp store.AgentEditGitFol
 // FinishWithGitBranches is Finish, also recording each repo's checked-out
 // branch for the agent's git follow-up.
 func (r *Registry) FinishWithGitBranches(session, policy string, followUp store.AgentEditGitFollowUp, branches map[string]string, results map[string]FileResult, keep int) (store.AgentEditSession, error) {
-	return r.finish(session, keep, func(record store.AgentEditSession) store.AgentEditSession {
+	return r.finish(session, keep, true, func(record store.AgentEditSession) store.AgentEditSession {
 		record.GitFollowUp = cmp.Or(followUp, store.GitFollowUpNone)
 		if record.GitFollowUp != store.GitFollowUpNone && len(branches) > 0 {
 			record.GitBranches = branches
@@ -787,7 +808,7 @@ func (r *Registry) RecordGitReport(session string, report store.AgentEditGitRepo
 // Discard drops the session's staged edits; the record stays, marked
 // discarded with who did it.
 func (r *Registry) Discard(session, by string, keep int) (store.AgentEditSession, error) {
-	return r.finish(session, keep, func(record store.AgentEditSession) store.AgentEditSession {
+	return r.finish(session, keep, false, func(record store.AgentEditSession) store.AgentEditSession {
 		record.Status = store.AgentEditDiscarded
 		record.Outcome = "discarded by " + by
 		record.GitFollowUp = store.GitFollowUpNone
@@ -795,7 +816,7 @@ func (r *Registry) Discard(session, by string, keep int) (store.AgentEditSession
 	})
 }
 
-func (r *Registry) finish(session string, keep int, update func(store.AgentEditSession) store.AgentEditSession) (store.AgentEditSession, error) {
+func (r *Registry) finish(session string, keep int, allowWhileApplying bool, update func(store.AgentEditSession) store.AgentEditSession) (store.AgentEditSession, error) {
 	r.mu.Lock()
 	set, ok := r.pending[session]
 	r.mu.Unlock()
@@ -804,6 +825,12 @@ func (r *Registry) finish(session string, keep int, update func(store.AgentEditS
 	}
 	set.saveMu.Lock()
 	defer set.saveMu.Unlock()
+	if !r.isPending(session, set) {
+		return store.AgentEditSession{}, r.noSession(session)
+	}
+	if !allowWhileApplying && set.applying {
+		return store.AgentEditSession{}, fmt.Errorf("edit session %s is being applied", session)
+	}
 	record := update(set.snapshot())
 	record.EndedAt = r.now()
 	if err := r.log.FinishAgentEdit(record, keep); err != nil {
@@ -844,6 +871,12 @@ func DiskMatchesBase(workspaceRoot string, file store.AgentEditFile) (bool, erro
 // they are.
 func replaceText(content, rel string, replacement Replacement) (string, store.AgentEdit, int, error) {
 	edit := store.AgentEdit{Op: OpReplace, Old: replacement.Old, New: replacement.New, All: replacement.All}
+	if replacement.Old == "" {
+		return "", edit, 0, errors.New("old_text must not be empty")
+	}
+	if replacement.All && replacement.HintLine > 0 {
+		return "", edit, 0, errors.New("replace_all and line cannot both be set")
+	}
 	offsets := matchOffsets(content, replacement.Old)
 	switch {
 	case len(offsets) == 0:

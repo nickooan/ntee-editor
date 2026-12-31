@@ -756,3 +756,15 @@ func TestClickingACommentBoxKeepsWhatWasTyped(t *testing.T) {
 		t.Fatalf("the clicked thread's conversation opens: %+v panel %+v", m.review.comment, m.review.threadsPanel)
 	}
 }
+
+func TestExpiredWaiterDoesNotMarkCommentDelivered(t *testing.T) {
+	m, _, wait := stagedReview(t)
+	// Simulate the wait timer expiring and claiming the 1-slot reply buffer
+	// before sessionWaitExpiredMsg reaches Update.
+	wait <- ""
+	m = writeComment(t, m, "keep queued")
+	threads := reviewThreads(m)
+	if len(threads) != 1 || threads[0].State != store.ThreadQueued {
+		t.Fatalf("comment must remain queued when waiter already expired: %+v", threads)
+	}
+}

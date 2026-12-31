@@ -107,6 +107,8 @@ func (m Model) handleExternalMessage(msg externalMessageMsg) (tea.Model, tea.Cmd
 		// never confirmed.
 		m.confirmRm, m.confirmRmDir = "", false
 		m.notice = "rm cancelled"
+	} else if m.choice.kind == choiceJumpBackToAgent {
+		m, _ = m.finishJumpBack(false)
 	}
 	m.external.pending = &pending
 	m.choice = m.externalChoice(pending)

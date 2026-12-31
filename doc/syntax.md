@@ -19,7 +19,7 @@ The pipeline is short: filename → lexer → tokens → per-line segments.
 File map:
 
 - `syntax.go` — lexer resolution and the tokenize-and-bucket entry point.
-- `fast_lexers.go` — native zero-regex tokenizers for high-frequency languages (Go via `go/scanner`, JSON, TypeScript/JavaScript/TSX/JSX, and YAML) plus the shared `lineHighlightBuilder` slab coalescer.
+- `fast_lexers.go` — native zero-regex tokenizers for high-frequency languages (Go via `go/scanner`, JSON, TypeScript/JavaScript, and YAML) plus the shared `lineHighlightBuilder` slab coalescer.
 - `theme.go` — active chroma style, style selection, token-type → segment mapping.
 - `ntee.go` — lexical fragments shared by the two ntee-r1quest languages (comments, macros, strings, primitives).
 - `nts.go` — lexer for `.nts` request scripts.
@@ -35,7 +35,7 @@ File map:
 
 ### fast_lexers.go
 
-- `fastTokenizerFor(filename)` — selects the native tokenizer for `.go` (`tokenizeGo` via stdlib `go/scanner`), `.json` (`tokenizeJSON`), `.ts`/`.tsx`/`.js`/`.jsx`/`.mts`/`.cts`/`.mjs`/`.cjs` (`tokenizeTS`, tracking nested `${...}` template literal interpolation), and `.yaml`/`.yml` (`tokenizeYAML`, tracking block scalars `|`/`>`). Returns nil for all other extensions so chroma handles them.
+- `fastTokenizerFor(filename)` — selects the native tokenizer for `.go` (`tokenizeGo` via stdlib `go/scanner`), `.json` (`tokenizeJSON`), `.ts`/`.js`/`.mts`/`.cts`/`.mjs`/`.cjs` (`tokenizeTS`, tracking nested `${...}` template literal interpolation and regex literals), and `.yaml`/`.yml` (`tokenizeYAML`, tracking block scalars `|`/`>`). Returns nil for `.tsx`/`.jsx` and all other extensions so chroma handles them.
 - `lineHighlightBuilder` — shared per-line segment slab builder (`emit`, `finish`) used by both native tokenizers and chroma's token iterator.
 
 *Plus small helpers: `classifyGoToken`, `scanTemplateSegment`, `tokenizeYAMLLine`, `findYAMLMappingColon`, `tokenizeYAMLValue`, `classifyYAMLScalar`, `isYAMLNumber` — per-language token classification and scanning helpers.*

@@ -1,6 +1,7 @@
 package app
 
 import (
+	"strings"
 	"time"
 
 	"github.com/nickooan/ntee-editor/internal/store"
@@ -188,7 +189,7 @@ func (m Model) loadSnapshot(seq int64) Model {
 	m.edit.cx, m.edit.cy = cx, cy
 	m.edit.clampCursor()
 	if m.openFile != nil {
-		m.edit.dirty = snap.Content != m.openFile.Content
+		m.edit.dirty = snap.Content != strings.ReplaceAll(m.openFile.Content, "\r\n", "\n")
 	}
 	m.snapDirty = false
 	return m.refreshFileHighlights()

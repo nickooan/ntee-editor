@@ -57,6 +57,12 @@ func PlanWrite(path, content, expectVersion string) (Change, error) {
 }
 
 func PlanReplace(path string, replacement staging.Replacement) (Change, error) {
+	if replacement.Old == "" {
+		return Change{}, errors.New("old_text must not be empty")
+	}
+	if replacement.Old == replacement.New {
+		return Change{}, errors.New("old_text and new_text are the same — nothing to replace")
+	}
 	before, exists, err := readForChange(path, replacement.Expect)
 	if err != nil {
 		return Change{}, err

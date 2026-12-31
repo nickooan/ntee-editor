@@ -216,25 +216,39 @@ type RebaseResult struct {
 // A session finalising or ready is left as it is (its checks or review
 // saw the old copy); its apply then refuses the file.
 func (r *Registry) rebaseDependents(session, rel string) []RebaseResult {
-	lower, ok := r.Snapshot(session)
-	if !ok {
-		return nil
-	}
-	lowerFile, ok := fileIn([]store.AgentEditSession{lower}, session, rel)
-	if !ok {
-		return nil
-	}
 	var results []RebaseResult
-	for _, record := range r.Pending() {
-		file, ok := fileIn([]store.AgentEditSession{record}, record.Session, rel)
-		if !ok || file.BaseSession != session || file.Result != "" || file.BaseContent == lowerFile.Content {
+	queue := []string{session}
+	visited := map[string]bool{session: true}
+	for len(queue) > 0 {
+		baseSession := queue[0]
+		queue = queue[1:]
+		baseRecord, ok := r.Snapshot(baseSession)
+		if !ok {
 			continue
 		}
-		if record.Phase() != store.PhaseEditing {
-			results = append(results, RebaseResult{Session: record.Session, Reason: "edit session " + record.Session + " is " + string(record.Phase()) + ", so it was left as it was"})
+		baseFile, ok := fileIn([]store.AgentEditSession{baseRecord}, baseSession, rel)
+		if !ok {
 			continue
 		}
-		results = append(results, r.rebase(record.Session, rel, lowerFile.Content))
+		for _, record := range r.Pending() {
+			if visited[record.Session] {
+				continue
+			}
+			file, ok := fileIn([]store.AgentEditSession{record}, record.Session, rel)
+			if !ok || file.BaseSession != baseSession || file.Result != "" || file.BaseContent == baseFile.Content {
+				continue
+			}
+			if record.Phase() != store.PhaseEditing {
+				results = append(results, RebaseResult{Session: record.Session, Reason: "edit session " + record.Session + " is " + string(record.Phase()) + ", so it was left as it was"})
+				continue
+			}
+			res := r.rebase(record.Session, rel, baseFile.Content)
+			results = append(results, res)
+			if res.Rebased {
+				visited[record.Session] = true
+				queue = append(queue, record.Session)
+			}
+		}
 	}
 	return results
 }
@@ -248,7 +262,19 @@ func (r *Registry) rebase(session, rel, lowerContent string) RebaseResult {
 	}
 	set.saveMu.Lock()
 	defer set.saveMu.Unlock()
+	if !r.isPending(session, set) {
+		result.Reason = "the session is gone"
+		return result
+	}
+	if set.applying {
+		result.Reason = "edit session " + session + " is being applied"
+		return result
+	}
 	record := set.snapshot()
+	if record.Phase() != store.PhaseEditing {
+		result.Reason = "edit session " + session + " is " + string(record.Phase()) + ", so it was left as it was"
+		return result
+	}
 	files := make([]store.AgentEditFile, len(record.Files))
 	copy(files, record.Files)
 	index := -1
@@ -262,6 +288,10 @@ func (r *Registry) rebase(session, rel, lowerContent string) RebaseResult {
 		return result
 	}
 	file := files[index]
+	if file.Result != "" {
+		result.Reason = "the file was already settled"
+		return result
+	}
 	content := lowerContent
 	replayed := make([]store.AgentEdit, 0, len(file.Edits))
 	for number, edit := range file.Edits {

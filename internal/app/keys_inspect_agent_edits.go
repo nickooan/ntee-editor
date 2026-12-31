@@ -82,7 +82,7 @@ func (m Model) handleAgentEditsPickerKey(msg tea.KeyPressMsg) (tea.Model, tea.Cm
 			return m, nil
 		}
 		return m.openAgentEditDetail(record, pending)
-	case "a", "x", "f", "r":
+	case "a", "x", "f":
 		record, pending, ok := m.agentEditsSessionAt(picker.index)
 		if !ok || !pending {
 			return m, nil

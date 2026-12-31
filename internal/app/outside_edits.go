@@ -305,6 +305,15 @@ func newOutsideLogRenderCache() *outsideLogRenderCache {
 	return &outsideLogRenderCache{entries: map[outsideLogCacheKey][]string{}}
 }
 
+func (cache *outsideLogRenderCache) clear() {
+	if cache == nil {
+		return
+	}
+	cache.mu.Lock()
+	cache.entries = map[outsideLogCacheKey][]string{}
+	cache.mu.Unlock()
+}
+
 func (cache *outsideLogRenderCache) lines(action store.OutsideAction, number, width int, render func() []string) []string {
 	if cache == nil {
 		return render()

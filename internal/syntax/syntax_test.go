@@ -531,6 +531,92 @@ func TestFastLexersHandleIncompleteInputSafely(t *testing.T) {
 	}
 }
 
+func TestFastLexersAndNtdEdgeCases(t *testing.T) {
+	SetStyle("gruvbox")
+	t.Cleanup(func() { SetStyle("gruvbox") })
+
+	// Go invalid UTF-8 byte must not swallow the following newline or tokens.
+	goSrc := "\xff\nfunc main() {}\n"
+	goLines := HighlightLines("bad.go", goSrc)
+	if len(goLines) != 3 {
+		t.Fatalf("go lines = %d, want 3", len(goLines))
+	}
+	if got := keywordColor(t, goLines[1:2]); got != "#fb4934" {
+		t.Fatalf("func after invalid UTF-8 not highlighted as keyword: %q", got)
+	}
+
+	// TS regex literal containing quotes, comments, or '}' inside template interpolation.
+	tsSrc := "const re = /https?:\\/\\//;\nconst s = `${x.replace(/}/g, '')}`;\nconst ok = 1;\n"
+	tsLines := HighlightLines("re.ts", tsSrc)
+	if len(tsLines) != 4 {
+		t.Fatalf("ts lines = %d, want 4", len(tsLines))
+	}
+	foundConst := false
+	for _, seg := range tsLines[2] {
+		if seg.Text == "const" && seg.Color == "#fb4934" {
+			foundConst = true
+		}
+	}
+	if !foundConst {
+		t.Fatalf("line after TS regex/template was corrupted: %+v", tsLines[2])
+	}
+
+	// YAML block scalar in list mapping and doubled single-quote key escape.
+	yamlSrc := "steps:\n  - run: |\n      echo hi\n    name: Build\n'it''s': value\n"
+	yamlLines := HighlightLines("ci.yaml", yamlSrc)
+	if len(yamlLines) != 6 {
+		t.Fatalf("yaml lines = %d, want 6", len(yamlLines))
+	}
+	nameKeyColored := false
+	for _, seg := range yamlLines[3] {
+		if seg.Text == "name" && seg.Color == segmentFor(chroma.NameTag).Color {
+			nameKeyColored = true
+		}
+	}
+	if !nameKeyColored {
+		t.Fatalf("sibling YAML key after '- run: |' mis-highlighted: %+v", yamlLines[3])
+	}
+	quotedKeyColored := false
+	for _, seg := range yamlLines[4] {
+		if seg.Text == "'it''s'" && seg.Color == segmentFor(chroma.NameTag).Color {
+			quotedKeyColored = true
+		}
+	}
+	if !quotedKeyColored {
+		t.Fatalf("single-quoted YAML key with '' escape not highlighted: %+v", yamlLines[4])
+	}
+
+	// JSON trailing backslash at EOL must not bleed string highlighting to next line.
+	jsonLines := HighlightLines("bad.json", "{\"a\": \"unterminated\\\n\"b\": true}\n")
+	if len(jsonLines) != 3 {
+		t.Fatalf("json lines = %d, want 3", len(jsonLines))
+	}
+	foundBool := false
+	for _, seg := range jsonLines[1] {
+		if seg.Text == "true" && seg.Color == segmentFor(chroma.KeywordConstant).Color {
+			foundBool = true
+		}
+	}
+	if !foundBool {
+		t.Fatalf("JSON line after trailing backslash bled string state: %+v", jsonLines[1])
+	}
+
+	// .ntd key named query: must lex as key (NameAttribute), not enter gqlHead.
+	ntdLines := HighlightLines("req.ntd", "query: \"select 1\"\ncount: 42\n")
+	if len(ntdLines) != 3 {
+		t.Fatalf("ntd lines = %d, want 3", len(ntdLines))
+	}
+	foundNum := false
+	for _, seg := range ntdLines[1] {
+		if seg.Text == "42" && seg.Color == segmentFor(chroma.LiteralNumber).Color {
+			foundNum = true
+		}
+	}
+	if !foundNum {
+		t.Fatalf(".ntd line after query: key was corrupted: %+v", ntdLines[1])
+	}
+}
+
 // BenchmarkHighlightLines measures a whole-file tokenize at the sizes that
 // decide whether the editor highlights synchronously or off the UI goroutine.
 func BenchmarkHighlightLines(b *testing.B) {

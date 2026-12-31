@@ -517,6 +517,7 @@ type grepState struct {
 	cursor     int // rune offset into query
 	index      int
 	results    []grepHit
+	corpus     []string       // snapshot of m.corpus at openGrep; released on close
 	files      []grepFile     // streams in per grepBatchMsg; released on close
 	fileIndex  map[string]int // rel → files index; the renderer looks up per frame
 	loading    bool           // snapshot batches still arriving
@@ -2132,6 +2133,7 @@ func (m Model) invalidateHighlightCaches() Model {
 	}
 	m.grep.hlRel, m.grep.hl = "", nil // refreshGrepPreview recomputes on next selection
 	m.defPickPrevRel, m.defPickPrevLines, m.defPickPrevHl = "", nil, nil
+	m.outsideEdits.renderCache.clear()
 	return m
 }
 

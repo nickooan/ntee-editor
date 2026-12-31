@@ -302,7 +302,7 @@ func (r *ExternalReceiver) Handle(text string) string {
 		select {
 		case outcome := <-reply: // answered just as the wait ran out
 			return replyFromOutcome(outcome) + historyWarning
-		default:
+		case reply <- "": // claim the 1-slot buffer so a late delivery cannot land unread
 		}
 		if isWait {
 			r.notify(sessionWaitExpiredMsg{reply: reply})

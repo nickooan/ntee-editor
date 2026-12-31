@@ -18,8 +18,8 @@ func ntdRules() chroma.Rules {
 	return nteeSharedRules().Merge(chroma.Rules{
 		"root": {
 			chroma.Include("commentsAndSpace"),
-			chroma.Include("gqlStart"),
 			chroma.Include("keyColon"),
+			chroma.Include("gqlStart"),
 			chroma.Include("macroAndValue"),
 			rule(`\{`, chroma.Punctuation, chroma.Push("object")),
 			rule(`[\[\],}]`, chroma.Punctuation, nil),
@@ -29,8 +29,8 @@ func ntdRules() chroma.Rules {
 			chroma.Include("commentsAndSpace"),
 			rule(`\{`, chroma.Punctuation, chroma.Push()),
 			rule(`\}`, chroma.Punctuation, chroma.Pop(1)),
-			chroma.Include("gqlStart"),
 			chroma.Include("keyColon"),
+			chroma.Include("gqlStart"),
 			chroma.Include("macroAndValue"),
 			rule(`[\[\],]`, chroma.Punctuation, nil),
 			rule(`.`, chroma.Text, nil),

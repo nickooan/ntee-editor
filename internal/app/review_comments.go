@@ -180,11 +180,16 @@ func (gate *threadSaveGate) run(key string, generation int, save func() error) e
 // editThreadsSavedMsg lands an edit session's thread save.
 type editThreadsSavedMsg struct {
 	session string
+	deliver bool
 	err     error
 }
 
 // saveEditThreadsCmd stores an edit session's threads in its record.
 func (m Model) saveEditThreadsCmd(session string, threads []store.ReviewThread) (Model, tea.Cmd) {
+	return m.saveEditThreadsCmdWithDeliver(session, threads, false)
+}
+
+func (m Model) saveEditThreadsCmdWithDeliver(session string, threads []store.ReviewThread, deliver bool) (Model, tea.Cmd) {
 	registry := m.agentEdits.registry
 	if registry == nil {
 		return m, nil
@@ -192,7 +197,7 @@ func (m Model) saveEditThreadsCmd(session string, threads []store.ReviewThread) 
 	m.threadSaveGeneration++
 	generation, gate := m.threadSaveGeneration, m.threadSaves
 	return m, func() tea.Msg {
-		saved := editThreadsSavedMsg{session: session}
+		saved := editThreadsSavedMsg{session: session, deliver: deliver}
 		saved.err = gate.run("edit:"+session, generation, func() error {
 			_, err := registry.SaveThreads(session, threads)
 			return err
@@ -201,11 +206,15 @@ func (m Model) saveEditThreadsCmd(session string, threads []store.ReviewThread) 
 	}
 }
 
-// handleEditThreadsSaved surfaces a failed save.
+// handleEditThreadsSaved surfaces a failed save and delivers queued comments
+// once the registry record holds the new thread.
 func (m Model) handleEditThreadsSaved(msg editThreadsSavedMsg) (tea.Model, tea.Cmd) {
 	if msg.err != nil {
 		m.errText = "edit session " + msg.session + ": " + msg.err.Error()
 		return m.refreshAgentEditsPending(), nil
+	}
+	if msg.deliver {
+		return m.deliverEditComments(threadSource{kind: extmsg.SessionEdit, session: msg.session}, nil)
 	}
 	return m, nil
 }
@@ -338,16 +347,25 @@ func (m Model) deliverReviewSessionComments(reply chan<- string) (Model, tea.Cmd
 	if text == "" {
 		return m, nil, false
 	}
+	delivered := false
 	if reply != nil {
-		sendExternalReply(reply, text)
+		select {
+		case reply <- text:
+			delivered = true
+		default:
+		}
 	} else {
 		for _, waiter := range m.session.waiters {
 			select { // one answer per channel: a sender that gave up never blocks the UI
 			case waiter <- text:
+				delivered = true
 			default:
 			}
 		}
 		m.session.waiters = nil
+	}
+	if !delivered {
+		return m, nil, false
 	}
 	m, save := m.withThreads(source, markDelivered(m.session.threads, ids))
 	return m, save, true
@@ -365,10 +383,18 @@ func (m Model) deliverEditComments(source threadSource, reply chan<- string) (Mo
 	if text == "" {
 		return m, nil
 	}
+	delivered := false
 	if reply != nil {
-		sendExternalReply(reply, text)
+		select {
+		case reply <- text:
+			delivered = true
+		default:
+		}
 	} else {
-		m = m.answerAgentEditWaiters(source.session, text)
+		m, delivered = m.answerAgentEditWaitersDelivered(source.session, text)
+	}
+	if !delivered {
+		return m, nil
 	}
 	return m.withThreads(source, markDelivered(m.threadsOf(source), ids))
 }

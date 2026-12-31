@@ -285,9 +285,9 @@ func (c *serverClient) start() {
 	c.cmd = cmd
 	c.exited = make(chan struct{})
 	c.mu.Unlock()
-	go c.watchExit(cmd)
 
 	conn := NewConn(stdioConn{stdout: stdout, stdin: stdin}, c.handle)
+	go c.watchExit(cmd, conn.ReadDone())
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	_, err = conn.Request(ctx, "initialize", initializeParams{
@@ -322,10 +322,14 @@ func (c *serverClient) start() {
 	}
 }
 
-// watchExit owns cmd.Wait(): when the server process exits it marks the client
-// dead, unblocks any in-flight request by closing the connection, and — unless
-// the exit was a deliberate stop — surfaces a crash notice with the reason.
-func (c *serverClient) watchExit(cmd *exec.Cmd) {
+// watchExit owns cmd.Wait(): after stdout reads complete, it waits for the
+// process to exit, marks the client dead, unblocks any in-flight request by
+// closing the connection, and — unless the exit was a deliberate stop —
+// surfaces a crash notice with the reason.
+func (c *serverClient) watchExit(cmd *exec.Cmd, readDone <-chan struct{}) {
+	if readDone != nil {
+		<-readDone
+	}
 	waitErr := cmd.Wait()
 
 	c.mu.Lock()
@@ -413,12 +417,16 @@ func (c *serverClient) enqueue(op queuedOp) {
 	}
 	if op.kind == opChange {
 		for i := len(c.queue) - 1; i >= 0; i-- {
-			if c.queue[i].kind == opChange && c.queue[i].path == op.path {
-				c.queue[i] = op
-				c.mu.Unlock()
-				c.poke()
-				return
+			if c.queue[i].path != op.path {
+				continue
 			}
+			if c.queue[i].kind != opChange {
+				break // do not coalesce across save/close/open barriers for this path
+			}
+			c.queue[i] = op
+			c.mu.Unlock()
+			c.poke()
+			return
 		}
 	}
 	if len(c.queue) >= maxQueuedOps && (op.kind == opChange || op.kind == opSave || op.kind == opReply) {
@@ -460,7 +468,11 @@ func (c *serverClient) writerLoop() {
 				break
 			}
 			op := c.queue[0]
+			c.queue[0] = queuedOp{}
 			c.queue = c.queue[1:]
+			if len(c.queue) == 0 {
+				c.queue = nil
+			}
 			conn := c.conn
 			c.mu.Unlock()
 			op.do(conn)

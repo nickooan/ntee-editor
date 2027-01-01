@@ -174,7 +174,7 @@ func (m Model) overlayConflictPopup(rows []string, blockIdx, start, gutterWidth,
 
 // renderConflictStatus is the single-line status row for conflict-solving
 // mode: file, remaining conflict count, position, transient feedback, hints.
-func (m Model) renderConflictStatus() string {
+func (m Model) renderConflictStatus(spans *[]statusMessageSpan) string {
 	name := ""
 	if m.openFile != nil {
 		name = m.openFile.FileName
@@ -187,10 +187,10 @@ func (m Model) renderConflictStatus() string {
 	}
 	line += statusTextStyle.Render(fmt.Sprintf("   Ln %d, Col %d", m.edit.cy+1, m.edit.cx+1))
 	if m.notice != "" {
-		line += statusTextStyle.Render("   ") + noticeStyle.Render(m.notice)
+		line = appendStatusMessage(line, "   ", m.notice, statusTextStyle, noticeStyle, statusSpanNotice, spans)
 	}
 	if m.errText != "" {
-		line += statusTextStyle.Render("   ") + errStyle.Render(m.errText)
+		line = appendStatusMessage(line, "   ", m.errText, statusTextStyle, errStyle, statusSpanError, spans)
 	}
 	return line + statusTextStyle.Render("   ") +
 		hintStyle.Render("←/→ pick · Enter apply · Shift+↑/↓ conflict · Esc done")

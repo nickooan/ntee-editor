@@ -323,6 +323,7 @@ func applyUIPalette(palette uiPalette) {
 	rebuildOpCommandStyles()
 	rebuildOpModeStyles()
 	rebuildOverlayStyles()
+	rebuildStatusMessageStyles()
 	rebuildChoiceStyles()
 	rebuildFloatPanelStyles()
 	rebuildLineNoteStyles()

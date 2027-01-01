@@ -50,10 +50,10 @@ func (m Model) renderPreview(width, height int) string {
 
 // renderPreviewStatus is the status row for the preview: search bar while
 // searching, otherwise file + document title + position + key hints.
-func (m Model) renderPreviewStatus() string {
+func (m Model) renderPreviewStatus(spans *[]statusMessageSpan) string {
 	k := m.previewDesc()
 	if m.preview.search.active {
-		return m.renderDocumentSearchStatus(k.name, m.preview.search, len(m.previewMatches()))
+		return m.renderDocumentSearchStatus(k.name, m.preview.search, len(m.previewMatches()), spans)
 	}
 
 	name := ""
@@ -70,10 +70,10 @@ func (m Model) renderPreviewStatus() string {
 		line += statusTextStyle.Render(fmt.Sprintf("   Ln %d/%d", m.preview.position.row+1, len(m.preview.lines)))
 	}
 	if m.notice != "" {
-		line += statusTextStyle.Render("   ") + noticeStyle.Render(m.notice)
+		line = appendStatusMessage(line, "   ", m.notice, statusTextStyle, noticeStyle, statusSpanNotice, spans)
 	}
 	if m.errText != "" {
-		line += statusTextStyle.Render("   ") + errStyle.Render(m.errText)
+		line = appendStatusMessage(line, "   ", m.errText, statusTextStyle, errStyle, statusSpanError, spans)
 	}
 	return line + statusTextStyle.Render("   ") +
 		hintStyle.Render("↑/↓ move · Shift+↑/↓ outline · Enter jump · / search · Esc exit")

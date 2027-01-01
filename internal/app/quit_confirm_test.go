@@ -146,7 +146,14 @@ func TestQuitConfirmIsAboveEveryOverlay(t *testing.T) {
 			m.choice = choiceOverlay{kind: choiceForceEndAgentEdits, title: "Stop waiting?", choices: []string{"Stop waiting", "Cancel"}}
 			return m
 		},
-		overlayMessage:          func(m Model) Model { m.messageOverlay = "big.bin looks like a binary file."; return m },
+		overlayMessage: func(m Model) Model { m.messageOverlay = "big.bin looks like a binary file."; return m },
+		overlayStatusMessage: func(m Model) Model {
+			m.statusMessage = statusMessageOverlay{
+				open:    true,
+				entries: []statusMessageEntry{{severity: statusMessageError, label: "Error", body: "long error"}},
+			}
+			return m
+		},
 		overlayFuzzy:            func(m Model) Model { m.fuzzyOpen = true; return m },
 		overlayDefinitionPicker: func(m Model) Model { m.defPickOpen = true; return m },
 		overlayGrep:             func(m Model) Model { m.grep.open = true; return m },

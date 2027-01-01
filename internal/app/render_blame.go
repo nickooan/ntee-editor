@@ -65,7 +65,7 @@ func (m Model) renderBlame(width, height int) string {
 
 // renderBlameStatus is the single-line status row for blame mode: file,
 // position, transient feedback, and key hints.
-func (m Model) renderBlameStatus() string {
+func (m Model) renderBlameStatus(spans *[]statusMessageSpan) string {
 	name := ""
 	if m.openFile != nil {
 		name = m.openFile.FileName
@@ -80,10 +80,10 @@ func (m Model) renderBlameStatus() string {
 		line += statusTextStyle.Render(fmt.Sprintf("   Ln %d/%d", m.blamePosition.row+1, len(m.blameRows)))
 	}
 	if m.notice != "" {
-		line += statusTextStyle.Render("   ") + noticeStyle.Render(m.notice)
+		line = appendStatusMessage(line, "   ", m.notice, statusTextStyle, noticeStyle, statusSpanNotice, spans)
 	}
 	if m.errText != "" {
-		line += statusTextStyle.Render("   ") + errStyle.Render(m.errText)
+		line = appendStatusMessage(line, "   ", m.errText, statusTextStyle, errStyle, statusSpanError, spans)
 	}
 	return line + statusTextStyle.Render("   ") +
 		hintStyle.Render("↑/↓ move · Shift+↑/↓ commit · PgUp/PgDn page · "+m.actionHints(

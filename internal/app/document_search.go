@@ -98,12 +98,12 @@ func (s documentSearch) focusedRow(matches []view.SearchMatch) (int, bool) {
 
 // renderDocumentSearchStatus is the status row while a document search bar is
 // open: "@<name> /query/   3/12" plus the bar's key hints.
-func (m Model) renderDocumentSearchStatus(name string, search documentSearch, matchCount int) string {
+func (m Model) renderDocumentSearchStatus(name string, search documentSearch, matchCount int, spans *[]statusMessageSpan) string {
 	summary := fmt.Sprintf("%d matches", matchCount)
 	if matchCount > 0 {
 		summary = fmt.Sprintf("%d/%d", min(search.focused+1, matchCount), matchCount)
 	}
 	line := promptStyle.Render("@"+name+" /") + statusTextStyle.Render(search.query+"/   "+summary)
-	return withNotice(m, line) + statusTextStyle.Render("   ") +
+	return withNoticeSpans(m, line, spans) + statusTextStyle.Render("   ") +
 		hintStyle.Render("↑/↓ next/prev · Enter go · Esc close")
 }

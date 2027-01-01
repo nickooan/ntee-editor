@@ -381,7 +381,7 @@ func renderDiffCursorLine(line string, cx, width int, lineStyle lipgloss.Style, 
 
 // renderDiffStatus is the single-line status row for diff review mode:
 // file, base, add/del counts, position, transient feedback, and key hints.
-func (m Model) renderDiffStatus() string {
+func (m Model) renderDiffStatus(spans *[]statusMessageSpan) string {
 	name := ""
 	if m.openFile != nil {
 		name = m.openFile.FileName
@@ -403,10 +403,10 @@ func (m Model) renderDiffStatus() string {
 			statusTextStyle.Render(fmt.Sprintf("   Ln %d/%d", m.diffPosition.row+1, len(m.diffDocument.rows)))
 	}
 	if m.notice != "" {
-		line += statusTextStyle.Render("   ") + noticeStyle.Render(m.notice)
+		line = appendStatusMessage(line, "   ", m.notice, statusTextStyle, noticeStyle, statusSpanNotice, spans)
 	}
 	if m.errText != "" {
-		line += statusTextStyle.Render("   ") + errStyle.Render(m.errText)
+		line = appendStatusMessage(line, "   ", m.errText, statusTextStyle, errStyle, statusSpanError, spans)
 	}
 	if m.sessionStepVisible() {
 		return line + statusTextStyle.Render("   ") + hintStyle.Render("↑/↓ review · Shift+↑/↓ hunk · PgUp/PgDn page · Esc end session")

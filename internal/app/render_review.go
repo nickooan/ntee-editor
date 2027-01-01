@@ -470,15 +470,19 @@ func padStyledTo(line string, width int, style lipgloss.Style) string {
 // renderReviewStatus is the status row: the search bar while searching,
 // otherwise position in the file set plus key hints.
 func (m Model) renderReviewStatus() string {
+	return m.renderReviewStatusWithSpans(nil)
+}
+
+func (m Model) renderReviewStatusWithSpans(spans *[]statusMessageSpan) string {
 	if m.review.comment.open && !m.review.comment.inPane {
-		return m.renderReviewCommentBar()
+		return m.renderReviewCommentBar(spans)
 	}
 	if m.review.search.active {
-		return m.renderDocumentSearchStatus("review", m.review.search, len(m.reviewMatchesFor(m.review.search.query)))
+		return m.renderDocumentSearchStatus("review", m.review.search, len(m.reviewMatchesFor(m.review.search.query)), spans)
 	}
 	// Notices and errors come right after the prompt: a review's status line
 	// is long, and its end is what a narrow window cuts.
-	line := withNotice(m, promptStyle.Render("@review"))
+	line := withNoticeSpans(m, promptStyle.Render("@review"), spans)
 	if thread, thinking := m.thinkingThread(); thinking {
 		line += statusTextStyle.Render("  ") + agentRobotChromeStyle.Render(m.threadsRobot()) + statusTextStyle.Render(" "+thread.ID)
 	}
@@ -604,13 +608,13 @@ func (m Model) reviewCommentBarRows() int {
 
 // renderReviewCommentBar is the status area while a comment is written: a
 // title row naming what it is on and the keys, then the text.
-func (m Model) renderReviewCommentBar() string {
+func (m Model) renderReviewCommentBar(spans *[]statusMessageSpan) string {
 	draft := m.review.comment
 	target := draft.anchor.rel + " " + draft.anchor.linesLabel()
 	if draft.thread != "" {
 		target = "reply on " + draft.thread + " · " + target
 	}
-	title := withNotice(m, promptStyle.Render("@comment")+statusTextStyle.Render(" "+target)) +
+	title := withNoticeSpans(m, promptStyle.Render("@comment")+statusTextStyle.Render(" "+target), spans) +
 		statusTextStyle.Render("   ") + hintStyle.Render("Enter send · Shift+Enter/Ctrl+J newline · Esc discard")
 	rows := draft.input.rows("› ", "… ", "", commentBarMaxRows, max(10, m.width))
 	return title + "\n" + strings.Join(rows, "\n")

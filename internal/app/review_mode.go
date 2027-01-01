@@ -211,6 +211,7 @@ func (m Model) leaveToEditOrQuery() Model {
 	}
 	m.defPickOpen = false
 	m.messageOverlay = ""
+	m.statusMessage = statusMessageOverlay{}
 	// Bars and views stack at most a few deep (inspect over exec over edit).
 	for range 4 {
 		switch m.mode {

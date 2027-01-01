@@ -154,9 +154,10 @@ type Model struct {
 	ready         bool
 	mode          mode
 
-	notice         string // transient status note, cleared on the next keypress
-	errText        string // transient error, cleared on the next keypress
-	messageOverlay string // dismissible centered message (e.g. binary file)
+	notice         string               // transient status note, cleared on the next keypress
+	errText        string               // transient error, cleared on the next keypress
+	messageOverlay string               // dismissible centered message (e.g. binary file)
+	statusMessage  statusMessageOverlay // full bottom-bar message/error modal opened on click
 
 	// :rm confirmation modal — armed by the query bar's rm command, resolved
 	// by enter/y (delete) or esc/n (cancel). "" = closed.
@@ -1486,6 +1487,9 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 			m.splash = false
 			return m, nil
 		}
+		if m.topOverlay() == overlayStatusMessage {
+			return m.handleStatusMessageKey(k)
+		}
 		m.notice = ""
 		m.errText = ""
 
@@ -1570,7 +1574,7 @@ func (m Model) updateMessage(msg tea.Msg) (tea.Model, tea.Cmd) {
 // bars take the paste with newlines collapsed to spaces.
 func (m Model) handlePaste(text string) (tea.Model, tea.Cmd) {
 	switch m.topOverlay() {
-	case overlayMessage, overlayDefinitionPicker, overlayChoice, overlayQuitConfirm:
+	case overlayMessage, overlayStatusMessage, overlayDefinitionPicker, overlayChoice, overlayQuitConfirm:
 		return m, nil
 	case overlayFuzzy:
 		m.fuzzyQuery += pasteLine(text)

@@ -68,6 +68,8 @@ func (m Model) renderFramePieces() framePieces {
 		mainBody = m.choice.render(mainWidth-4, bodyHeight-2)
 	case overlay == overlayMessage:
 		mainBody = m.renderMessageOverlay(mainWidth-4, bodyHeight-2)
+	case overlay == overlayStatusMessage:
+		mainBody = m.renderStatusMessageOverlay(mainWidth-4, bodyHeight-2)
 	case overlay == overlayFuzzy:
 		mainBody = m.renderFuzzyOverlay(mainWidth-4, bodyHeight-2)
 	case overlay == overlayDefinitionPicker:
@@ -147,6 +149,10 @@ func (m Model) padStatusRows(status string) string {
 }
 
 func (m Model) renderStatusLine() string {
+	return m.renderStatusLineWithSpans(nil)
+}
+
+func (m Model) renderStatusLineWithSpans(spans *[]statusMessageSpan) string {
 	switch m.mode {
 	case modeQuery:
 		// Navigation reflects the highlighted entry as a preview in the bar;
@@ -157,11 +163,11 @@ func (m Model) renderStatusLine() string {
 		} else {
 			line += renderInputLine(m.command, m.qCursor)
 		}
-		return withNotice(m, line) + "\n" +
+		return withNoticeSpans(m, line, spans) + "\n" +
 			hintStyle.Render("Enter open+edit · Shift+↑/↓ tree · Esc parent · :mkdir/:touch/:rm · "+
 				m.keys.Label(keymap.GotoFile)+" goto · "+m.keys.Label(keymap.RepoPicker)+" repo · "+m.keys.Label(keymap.Quit)+" quit")
 	case modeEdit:
-		return m.renderEditStatus()
+		return m.renderEditStatus(spans)
 	case modeExec:
 		// The @exec bar replaces the @edit status line while active (the @edit
 		// line returns on exit); its lighter dark background signals the mode.
@@ -170,10 +176,10 @@ func (m Model) renderStatusLine() string {
 		// Failed commands stay in the bar with errText set (so the input can be
 		// corrected) — it must render here or the failure is invisible.
 		if m.errText != "" {
-			bar += errStyle.Render(m.errText) + execTextStyle.Render("   ")
+			bar = appendStatusMessage(bar, "", m.errText, execTextStyle, errStyle, statusSpanError, spans) + execTextStyle.Render("   ")
 		}
 		if m.notice != "" {
-			bar += noticeStyle.Render(m.notice) + execTextStyle.Render("   ")
+			bar = appendStatusMessage(bar, "", m.notice, execTextStyle, noticeStyle, statusSpanNotice, spans) + execTextStyle.Render("   ")
 		}
 		bar += m.renderExecSugs()
 		// Pre-pad to full width in the exec background so padStatusRows (which
@@ -189,7 +195,7 @@ func (m Model) renderStatusLine() string {
 			summary = fmt.Sprintf("%d/%d", min(m.searchFocused+1, len(matches)), len(matches))
 		}
 		line := promptStyle.Render("@search /") + statusTextStyle.Render(m.searchInput+"/   "+summary)
-		return withNotice(m, line) + statusTextStyle.Render("   ") +
+		return withNoticeSpans(m, line, spans) + statusTextStyle.Render("   ") +
 			hintStyle.Render("↑/↓ next · Enter jump · "+m.keys.Label(keymap.Exec)+" replace · Esc back")
 	case modeSearchExec:
 		// The replace bar keeps the search view (and its highlights) as the
@@ -199,7 +205,7 @@ func (m Model) renderStatusLine() string {
 			renderInputLineStyled(m.searchExecInput, m.searchExecCursor, execTextStyle) +
 			statusTextStyle.Render("   ")
 		if m.errText != "" {
-			bar += errStyle.Render(m.errText) + statusTextStyle.Render("   ")
+			bar = appendStatusMessage(bar, "", m.errText, statusTextStyle, errStyle, statusSpanError, spans) + statusTextStyle.Render("   ")
 		}
 		if all, _, ok := m.searchExecPreview(); ok {
 			n := 1
@@ -213,26 +219,26 @@ func (m Model) renderStatusLine() string {
 		return promptStyle.Render(":") + renderInputLine(m.cmdInput, m.cmdCursor) +
 			statusTextStyle.Render("   ") + hintStyle.Render("jump <line|top|end> · tab <name|cl|cr> · revert")
 	case modeDiff:
-		return m.renderDiffStatus()
+		return m.renderDiffStatus(spans)
 	case modeBlame:
-		return m.renderBlameStatus()
+		return m.renderBlameStatus(spans)
 	case modeConflict:
-		return m.renderConflictStatus()
+		return m.renderConflictStatus(spans)
 	case modeOpenAPI, modeGraphQL:
-		return m.renderPreviewStatus()
+		return m.renderPreviewStatus(spans)
 	case modeReview:
-		return m.renderReviewStatus()
+		return m.renderReviewStatusWithSpans(spans)
 	case modeExternalHistory:
-		return m.renderExternalHistoryStatus()
+		return m.renderExternalHistoryStatus(spans)
 	case modeInspect:
 		bar := execPromptStyle.Render("@inspection >") +
 			m.renderInspectInput() +
 			execTextStyle.Render("   ")
 		if m.errText != "" {
-			bar += errStyle.Render(m.errText) + execTextStyle.Render("   ")
+			bar = appendStatusMessage(bar, "", m.errText, execTextStyle, errStyle, statusSpanError, spans) + execTextStyle.Render("   ")
 		}
 		if m.notice != "" {
-			bar += noticeStyle.Render(m.notice) + execTextStyle.Render("   ")
+			bar = appendStatusMessage(bar, "", m.notice, execTextStyle, noticeStyle, statusSpanNotice, spans) + execTextStyle.Render("   ")
 		}
 		if m.inspectBusy != "" {
 			bar += editingStyle.Render(m.inspectBusy+"…") + execTextStyle.Render("   ")
@@ -251,7 +257,7 @@ func (m Model) renderStatusLine() string {
 // renderEditStatus builds the single-line @edit status row: filename, saved/
 // editing state, transient feedback, diagnostics, position, and key hints.
 // Shared by modeEdit and modeExec (which stacks the @exec bar beneath it).
-func (m Model) renderEditStatus() string {
+func (m Model) renderEditStatus(spans *[]statusMessageSpan) string {
 	name := ""
 	if m.openFile != nil {
 		name = m.openFile.FileName
@@ -269,10 +275,10 @@ func (m Model) renderEditStatus() string {
 	// front so the terminal never truncates it, and where the user expects the
 	// "copied" note.
 	if m.notice != "" {
-		line += statusTextStyle.Render("   ") + noticeStyle.Render(m.notice)
+		line = appendStatusMessage(line, "   ", m.notice, statusTextStyle, noticeStyle, statusSpanNotice, spans)
 	}
 	if m.errText != "" {
-		line += statusTextStyle.Render("   ") + errStyle.Render(m.errText)
+		line = appendStatusMessage(line, "   ", m.errText, statusTextStyle, errStyle, statusSpanError, spans)
 	}
 	line += m.diagSummary() + statusTextStyle.Render("   "+pos)
 	if diag, ok := m.diagAtLine(m.edit.cy); ok {
@@ -280,7 +286,7 @@ func (m Model) renderEditStatus() string {
 		if diag.Severity == 1 {
 			style = errStyle
 		}
-		line += statusTextStyle.Render("   ") + style.Render(truncateRunes(diag.Message, 60))
+		line = appendStatusMessage(line, "   ", truncateRunes(statusBarSingleLine(diag.Message), 60), statusTextStyle, style, statusSpanDiagnostic, spans)
 	}
 	return line + statusTextStyle.Render("   ") +
 		hintStyle.Render(m.actionHints(
@@ -376,11 +382,15 @@ func (m Model) diagAtLine(line int) (lsp.Diagnostic, bool) {
 }
 
 func withNotice(m Model, line string) string {
+	return withNoticeSpans(m, line, nil)
+}
+
+func withNoticeSpans(m Model, line string, spans *[]statusMessageSpan) string {
 	if m.errText != "" {
-		line += statusTextStyle.Render("   ") + errStyle.Render(m.errText)
+		line = appendStatusMessage(line, "   ", m.errText, statusTextStyle, errStyle, statusSpanError, spans)
 	}
 	if m.notice != "" {
-		line += statusTextStyle.Render("   ") + noticeStyle.Render(m.notice)
+		line = appendStatusMessage(line, "   ", m.notice, statusTextStyle, noticeStyle, statusSpanNotice, spans)
 	}
 	return line
 }

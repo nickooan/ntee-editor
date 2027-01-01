@@ -290,7 +290,7 @@ func (m Model) renderExternalHistory(width, height int) string {
 	return strings.Join(lines[start:end], "\n")
 }
 
-func (m Model) renderExternalHistoryStatus() string {
+func (m Model) renderExternalHistoryStatus(spans *[]statusMessageSpan) string {
 	line := promptStyle.Render("@external history")
 	if count := len(m.externalHistory.records); count > 0 {
 		line += statusTextStyle.Render(fmt.Sprintf(" %d/%d", m.externalHistory.selection.index+1, count))
@@ -302,7 +302,7 @@ func (m Model) renderExternalHistoryStatus() string {
 		line += statusTextStyle.Render(fmt.Sprintf("  lines %d–%d of %d", top+1, min(top+span.height, span.total), span.total))
 		hint = "↑/↓ scroll · PgUp/PgDn page · Shift+↑/↓ message · ← list · Enter replay"
 	}
-	return withNotice(m, line) + statusTextStyle.Render("   ") + hintStyle.Render(hint)
+	return withNoticeSpans(m, line, spans) + statusTextStyle.Render("   ") + hintStyle.Render(hint)
 }
 
 func pluralize(noun string, count int) string {

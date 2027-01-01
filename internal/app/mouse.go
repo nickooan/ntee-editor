@@ -54,6 +54,7 @@ const (
 	overlayQuitConfirm
 	overlayChoice
 	overlayMessage
+	overlayStatusMessage
 	overlayFuzzy
 	overlayDefinitionPicker
 	overlayGrep
@@ -72,6 +73,8 @@ func (m Model) topOverlay() overlayKind {
 		return overlayChoice
 	case m.messageOverlay != "":
 		return overlayMessage
+	case m.statusMessage.open:
+		return overlayStatusMessage
 	case m.fuzzyOpen:
 		return overlayFuzzy
 	case m.defPickOpen:
@@ -132,6 +135,8 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 	// nothing is over them, and no clicks through a dialog above them.
 	switch m.topOverlay() {
 	case overlayNone:
+	case overlayStatusMessage:
+		return m.handleStatusMessageMouse(msg)
 	case overlayFuzzy:
 		return m.handleFuzzyMouse(msg)
 	case overlayGrep:
@@ -178,6 +183,11 @@ func (m Model) handleMouse(msg tea.MouseMsg) (tea.Model, tea.Cmd) {
 			}
 			if mo.Y == 0 && mo.Button == tea.MouseLeft && m.headerAgentLabelHit(mo.X) {
 				return m.openWorkingAgentEditReview()
+			}
+			if mo.Button == tea.MouseLeft {
+				if next, handled := m.handleStatusBarClick(mo.X, mo.Y); handled {
+					return next, nil
+				}
 			}
 			if next, handled := m.handleTabStripClick(mo.X, mo.Y); handled {
 				return next, nil
